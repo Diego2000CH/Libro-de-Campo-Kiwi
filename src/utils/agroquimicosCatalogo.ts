@@ -22,6 +22,8 @@ export interface SagProductoOficial {
   anioVencimiento?: number;
   esOrganico: boolean;
   categoriaSugerida?: string;
+  carenciaDias?: number;
+  reingresoHoras?: number;
 }
 
 export interface SagRegistryStatus {
@@ -44,6 +46,8 @@ export interface IngredienteLookupResult {
   nombreComercialOficial?: string;
   anioVencimiento?: number;
   esOrganico?: boolean;
+  carenciaDias?: number;
+  reingresoHoras?: number;
   fuente: 'inventario_local' | 'sag_oficial' | 'catalogo_sag' | 'gemini_ai';
 }
 
@@ -126,36 +130,48 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     ingredienteActivo: 'Pyraclostrobin 25.0% EC',
     categoria: 'fungicida',
     fabricante: 'BASF',
+    carenciaDias: 7,
+    reingresoHoras: 12,
   },
   {
     aliases: ['flint', 'trifloxistrobin', 'trifloxystrobin'],
     ingredienteActivo: 'Trifloxistrobin 50.0% WG',
     categoria: 'fungicida',
     fabricante: 'Bayer',
+    carenciaDias: 7,
+    reingresoHoras: 12,
   },
   {
     aliases: ['stroby', 'kresoxim'],
     ingredienteActivo: 'Kresoxim-metil 50.0% SC',
     categoria: 'fungicida',
     fabricante: 'BASF',
+    carenciaDias: 14,
+    reingresoHoras: 12,
   },
   {
     aliases: ['score', 'score 250', 'difenoconazol'],
     ingredienteActivo: 'Difenoconazol 25.0% EC',
     categoria: 'fungicida',
     fabricante: 'Syngenta',
+    carenciaDias: 14,
+    reingresoHoras: 12,
   },
   {
     aliases: ['folicur', 'horizont', 'tebuconazol', 'tebuconazole'],
     ingredienteActivo: 'Tebuconazol 25.0% / 43.0%',
     categoria: 'fungicida',
     fabricante: 'Bayer',
+    carenciaDias: 14,
+    reingresoHoras: 12,
   },
   {
     aliases: ['topas', 'penconazol'],
     ingredienteActivo: 'Penconazol 10.0% EC',
     categoria: 'fungicida',
     fabricante: 'Syngenta',
+    carenciaDias: 14,
+    reingresoHoras: 12,
   },
   {
     aliases: ['serenade', 'serenade max', 'serenade aso'],
@@ -209,28 +225,38 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     aliases: ['ziram', 'ziram 90'],
     ingredienteActivo: 'Ziram 76.0% - 90.0% WG',
     categoria: 'fungicida',
+    carenciaDias: 21,
+    reingresoHoras: 48,
   },
   {
     aliases: ['thiram', 'pomarsol', 'tiram'],
     ingredienteActivo: 'Thiram 80.0% WG/WP',
     categoria: 'fungicida',
+    carenciaDias: 14,
+    reingresoHoras: 24,
   },
   {
     aliases: ['mancozeb', 'dithane', 'manzate', 'penncozeb'],
     ingredienteActivo: 'Mancozeb 75.0% - 80.0% WP/WG',
     categoria: 'fungicida',
+    carenciaDias: 21,
+    reingresoHoras: 24,
   },
   {
     aliases: ['aliette', 'fosetil', 'fosetil aluminio', 'fosetyl'],
     ingredienteActivo: 'Fosetil-Aluminio 80.0% WG',
     categoria: 'fungicida',
     fabricante: 'Bayer',
+    carenciaDias: 14,
+    reingresoHoras: 12,
   },
   {
     aliases: ['ridomil', 'ridomil gold'],
     ingredienteActivo: 'Metalaxil-M 4.0% + Mancozeb 64.0%',
     categoria: 'fungicida',
     fabricante: 'Syngenta',
+    carenciaDias: 21,
+    reingresoHoras: 24,
   },
   {
     aliases: ['kumulus', 'tiovit', 'azufre mojable', 'microthiol', 'cosavet'],
@@ -244,45 +270,61 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     ingredienteActivo: 'Clorotalonilo 50.0% - 72.0%',
     categoria: 'fungicida',
     fabricante: 'Syngenta / Adama',
+    carenciaDias: 14,
+    reingresoHoras: 48,
   },
   {
     aliases: ['benlate', 'benomilo', 'carbendazim', 'bavistin'],
     ingredienteActivo: 'Carbendazima 50.0% SC',
     categoria: 'fungicida',
+    carenciaDias: 14,
+    reingresoHoras: 12,
   },
   {
     aliases: ['prolectus', 'fenpirazamina'],
     ingredienteActivo: 'Fenpirazamina 50.0% WG',
     categoria: 'fungicida',
     fabricante: 'Sumitomo / Valent',
+    carenciaDias: 3,
+    reingresoHoras: 12,
   },
   {
     aliases: ['geoxe'],
     ingredienteActivo: 'Fludioxonil 50.0% WG',
     categoria: 'fungicida',
     fabricante: 'Syngenta',
+    carenciaDias: 7,
+    reingresoHoras: 12,
   },
   {
     aliases: ['kenja'],
     ingredienteActivo: 'Isofetamida 40.0% SC',
     categoria: 'fungicida',
     fabricante: 'Summit Agro',
+    carenciaDias: 7,
+    reingresoHoras: 12,
   },
   {
     aliases: ['miravis'],
     ingredienteActivo: 'Pidiflumetofen 20.0% SC',
     categoria: 'fungicida',
     fabricante: 'Syngenta',
+    carenciaDias: 7,
+    reingresoHoras: 12,
   },
   {
     aliases: ['mycoshield'],
     ingredienteActivo: 'Oxitetraciclina Clorhidrato 17.0%',
     categoria: 'bactericida',
+    carenciaDias: 30,
+    reingresoHoras: 12,
   },
   {
     aliases: ['strepto', 'agrimicina', 'streptomicina', 'streptomycin'],
     ingredienteActivo: 'Estreptomicina Sulfato + Oxitetraciclina',
     categoria: 'bactericida',
+    carenciaDias: 30,
+    reingresoHoras: 12,
   },
 
   // ================= COBRES, BACTERICIDAS & CONTROL PSA =================
@@ -391,6 +433,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     ingredienteActivo: 'Spiromesifen 24.0% SC',
     categoria: 'acaricida',
     fabricante: 'Bayer',
+    carenciaDias: 14,
+    reingresoHoras: 12,
   },
   {
     aliases: ['abamectina', 'vertimec', 'abamex', 'acaramik', 'fast', 'dynamec'],
@@ -405,89 +449,119 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     ingredienteActivo: 'Etoxazol 11.0% SC',
     categoria: 'acaricida',
     fabricante: 'Sumitomo / Valent',
+    carenciaDias: 14,
+    reingresoHoras: 12,
   },
   {
     aliases: ['ortus', 'fenpiroximato'],
     ingredienteActivo: 'Fenpiroximato 5.0% SC',
     categoria: 'acaricida',
     fabricante: 'Nichino / Anasac',
+    carenciaDias: 14,
+    reingresoHoras: 12,
   },
   {
     aliases: ['danitol', 'fenpropatrin'],
     ingredienteActivo: 'Fenpropatrin 10.0% - 30.0% EC',
     categoria: 'acaricida',
+    carenciaDias: 14,
+    reingresoHoras: 24,
   },
   {
     aliases: ['movento', 'spirotetramat'],
     ingredienteActivo: 'Spirotetramat 15.0% OD',
     categoria: 'insecticida',
     fabricante: 'Bayer',
+    carenciaDias: 14,
+    reingresoHoras: 12,
   },
   {
     aliases: ['coragen', 'clorantraniliprol', 'altacor'],
     ingredienteActivo: 'Clorantraniliprol 20.0% SC / 35% WG',
     categoria: 'insecticida',
     fabricante: 'FMC',
+    carenciaDias: 14,
+    reingresoHoras: 4,
   },
   {
     aliases: ['delegate', 'spinetoram', 'radiant'],
     ingredienteActivo: 'Spinetoram 25.0% WG',
     categoria: 'insecticida',
     fabricante: 'Corteva',
+    carenciaDias: 7,
+    reingresoHoras: 4,
   },
   {
     aliases: ['success', 'entrust', 'spinosad'],
     ingredienteActivo: 'Spinosad 48.0% SC',
     categoria: 'insecticida',
     fabricante: 'Corteva',
+    carenciaDias: 7,
+    reingresoHoras: 4,
   },
   {
     aliases: ['karate', 'karate zeon', 'lambda cihalotrina', 'lambdacihalotrina', 'zero'],
     ingredienteActivo: 'Lambda-cihalotrina 5.0% CS',
     categoria: 'insecticida',
     fabricante: 'Syngenta',
+    carenciaDias: 14,
+    reingresoHoras: 24,
   },
   {
     aliases: ['engeo'],
     ingredienteActivo: 'Thiamethoxam 14.1% + Lambda-cihalotrina 10.6%',
     categoria: 'insecticida',
     fabricante: 'Syngenta',
+    carenciaDias: 21,
+    reingresoHoras: 24,
   },
   {
     aliases: ['calypso', 'thiacloprid'],
     ingredienteActivo: 'Thiacloprid 48.0% SC',
     categoria: 'insecticida',
     fabricante: 'Bayer',
+    carenciaDias: 14,
+    reingresoHoras: 12,
   },
   {
     aliases: ['confidor', 'imidacloprid', 'punto', 'gaucho'],
     ingredienteActivo: 'Imidacloprid 35.0% SC / 70% WP',
     categoria: 'insecticida',
     fabricante: 'Bayer',
+    carenciaDias: 21,
+    reingresoHoras: 12,
   },
   {
     aliases: ['mospilan', 'acetamiprid', 'rescate'],
     ingredienteActivo: 'Acetamiprid 20.0% SP / 70% WP',
     categoria: 'insecticida',
     fabricante: 'Anasac / Summit Agro',
+    carenciaDias: 14,
+    reingresoHoras: 12,
   },
   {
     aliases: ['sivanto', 'flupyradifurona'],
     ingredienteActivo: 'Flupyradifurona 20.0% SL',
     categoria: 'insecticida',
     fabricante: 'Bayer',
+    carenciaDias: 7,
+    reingresoHoras: 4,
   },
   {
     aliases: ['actara', 'thiamethoxam'],
     ingredienteActivo: 'Thiamethoxam 25.0% WG',
     categoria: 'insecticida',
     fabricante: 'Syngenta',
+    carenciaDias: 21,
+    reingresoHoras: 12,
   },
   {
     aliases: ['proclaim', 'benzoato de emamectina', 'emamectina'],
     ingredienteActivo: 'Benzoato de Emamectina 5.0% SG',
     categoria: 'insecticida',
     fabricante: 'Syngenta',
+    carenciaDias: 7,
+    reingresoHoras: 12,
   },
   {
     aliases: ['dipel', 'bacillus thuringiensis', 'thuricide', 'javeln', 'xentari'],
@@ -509,23 +583,31 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     ingredienteActivo: 'Buprofezin 25.0% WP',
     categoria: 'insecticida',
     fabricante: 'Nichino / Anasac',
+    carenciaDias: 14,
+    reingresoHoras: 12,
   },
   {
     aliases: ['admiral', 'pyriproxyfen'],
     ingredienteActivo: 'Piriproxifeno 10.0% EC',
     categoria: 'insecticida',
     fabricante: 'Sumitomo / Valent',
+    carenciaDias: 14,
+    reingresoHoras: 12,
   },
   {
     aliases: ['lorsban', 'clorpirifos', 'pirinex', 'clorpirifos metil'],
     ingredienteActivo: 'Clorpirifos 48.0% EC / 75% WG',
     categoria: 'insecticida',
+    carenciaDias: 21,
+    reingresoHoras: 24,
   },
   {
     aliases: ['decis', 'deltametrina'],
     ingredienteActivo: 'Deltametrina 2.5% - 10.0% EC',
     categoria: 'insecticida',
     fabricante: 'Bayer',
+    carenciaDias: 14,
+    reingresoHoras: 12,
   },
 
   // ================= HERBICIDAS =================
@@ -542,81 +624,109 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     ingredienteActivo: 'Paraquat Dicloruro 20.0% - 27.6% SL',
     categoria: 'herbicida',
     fabricante: 'Syngenta',
+    carenciaDias: 7,
+    reingresoHoras: 24,
   },
   {
     aliases: ['basta', 'glufosinato', 'liberty', 'finale', 'ignite'],
     ingredienteActivo: 'Glufosinato de Amonio 15.0% - 20.0% SL',
     categoria: 'herbicida',
     fabricante: 'BASF / Bayer',
+    carenciaDias: 7,
+    reingresoHoras: 12,
   },
   {
     aliases: ['alion', 'indaziflam', 'esplanade'],
     ingredienteActivo: 'Indaziflam 50.0% SC',
     categoria: 'herbicida',
     fabricante: 'Bayer',
+    carenciaDias: 14,
+    reingresoHoras: 12,
   },
   {
     aliases: ['goal', 'oxifluorfen', 'oxyfluorfen', 'galigan', 'kobe'],
     ingredienteActivo: 'Oxyfluorfen 24.0% EC / 48.0% SC',
     categoria: 'herbicida',
     fabricante: 'Corteva / Adama',
+    carenciaDias: 14,
+    reingresoHoras: 24,
   },
   {
     aliases: ['simazina', 'gesatop', 'simazin'],
     ingredienteActivo: 'Simazina 50.0% SC / 90.0% WG',
     categoria: 'herbicida',
     fabricante: 'Syngenta / Adama',
+    carenciaDias: 30,
+    reingresoHoras: 12,
   },
   {
     aliases: ['shark', 'spotlight', 'carfentrazone', 'aurora'],
     ingredienteActivo: 'Carfentrazone-etil 24.0% - 40.0%',
     categoria: 'herbicida',
     fabricante: 'FMC',
+    carenciaDias: 7,
+    reingresoHoras: 12,
   },
   {
     aliases: ['pledge', 'flumioxazin', 'sumisoya'],
     ingredienteActivo: 'Flumioxazin 50.0% WP/WG',
     categoria: 'herbicida',
     fabricante: 'Sumitomo / Valent',
+    carenciaDias: 14,
+    reingresoHoras: 12,
   },
   {
     aliases: ['select', 'cletodim', 'centurion'],
     ingredienteActivo: 'Cletodim 24.0% EC',
     categoria: 'herbicida',
     fabricante: 'UPL / Arysta',
+    carenciaDias: 14,
+    reingresoHoras: 24,
   },
   {
     aliases: ['h1 super', 'galant', 'haloxifop', 'verdict'],
     ingredienteActivo: 'Haloxifop-R-metil 10.4% - 54.0% EC',
     categoria: 'herbicida',
     fabricante: 'Corteva / Anasac',
+    carenciaDias: 14,
+    reingresoHoras: 12,
   },
   {
     aliases: ['prowl', 'stomp', 'pendimetalina', 'pendimethalin'],
     ingredienteActivo: 'Pendimetalina 33.0% - 45.5%',
     categoria: 'herbicida',
     fabricante: 'BASF',
+    carenciaDias: 30,
+    reingresoHoras: 24,
   },
   {
     aliases: ['mcpa', 'hierbax'],
     ingredienteActivo: 'Ácido MCPA 75.0% SL',
     categoria: 'herbicida',
+    carenciaDias: 14,
+    reingresoHoras: 48,
   },
   {
     aliases: ['2,4-d', '2 4 d', 'amina', 'esteron'],
     ingredienteActivo: '2,4-D (Sal Amina) 48.0% - 72.0% SL',
     categoria: 'herbicida',
+    carenciaDias: 14,
+    reingresoHoras: 48,
   },
   {
     aliases: ['diuron', 'karmex'],
     ingredienteActivo: 'Diurón 80.0% WG/WP',
     categoria: 'herbicida',
+    carenciaDias: 30,
+    reingresoHoras: 12,
   },
   {
     aliases: ['heat', 'saflufenacil'],
     ingredienteActivo: 'Saflufenacil 70.0% WG',
     categoria: 'herbicida',
     fabricante: 'BASF',
+    carenciaDias: 14,
+    reingresoHoras: 12,
   },
 
   // ================= FITORREGULADORES & ROMPEDORES DE DORMANCIA =================
@@ -649,18 +759,24 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     ingredienteActivo: 'Forclorfenurón (CPPU) 1.0% SL',
     categoria: 'fitorregulador',
     fabricante: 'AlzChem / Anasac',
+    carenciaDias: 0,
+    reingresoHoras: 4,
   },
   {
     aliases: ['progibb', 'giberelico', 'acido giberelico', 'ga3', 'gibb', 'activol'],
     ingredienteActivo: 'Ácido Giberélico (GA3) 10.0% - 40.0% SG/SL',
     categoria: 'fitorregulador',
     fabricante: 'Valent / Sumitomo',
+    carenciaDias: 0,
+    reingresoHoras: 4,
   },
   {
     aliases: ['promalin', 'perlan', 'maxcel'],
     ingredienteActivo: '6-Benciladenina 1.8% + Giberelinas (GA4+GA7) 1.8%',
     categoria: 'fitorregulador',
     fabricante: 'Valent / Fine Agrochemicals',
+    carenciaDias: 0,
+    reingresoHoras: 12,
   },
   {
     aliases: ['benefit', 'benefit pz'],
@@ -675,11 +791,15 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     ingredienteActivo: 'Etefón 48.0% SL',
     categoria: 'fitorregulador',
     fabricante: 'Bayer',
+    carenciaDias: 7,
+    reingresoHoras: 48,
   },
   {
     aliases: ['ana', 'acido naftalenacetico', 'fruitone'],
     ingredienteActivo: 'Ácido Alfa-Naftalenacético (ANA)',
     categoria: 'fitorregulador',
+    carenciaDias: 7,
+    reingresoHoras: 12,
   },
 
   // ================= COADYUVANTES =================
@@ -1006,6 +1126,14 @@ export function lookupCatalogoAgroquimico(
         composicionFertilizante: comp || undefined,
         categoriaSugerida: item.categoriaFito || item.categoria,
         fabricanteSugerido: item.fabricante,
+        numeroRegistroSAG:
+          item.numeroRegistroSAG && item.numeroRegistroSAG !== 'N/A'
+            ? item.numeroRegistroSAG
+            : undefined,
+        carenciaDias:
+          typeof item.periodoCarenciaDias === 'number' ? item.periodoCarenciaDias : undefined,
+        reingresoHoras:
+          typeof item.tiempoReingresoHoras === 'number' ? item.tiempoReingresoHoras : undefined,
         fuente: 'inventario_local',
       };
     }
@@ -1021,6 +1149,9 @@ export function lookupCatalogoAgroquimico(
           composicionFertilizante: entry.composicionFertilizante,
           categoriaSugerida: entry.categoria,
           fabricanteSugerido: entry.fabricante,
+          carenciaDias: entry.carenciaDias ?? (entry.categoria === 'fertilizante' ? 0 : undefined),
+          reingresoHoras:
+            entry.reingresoHoras ?? (entry.categoria === 'fertilizante' ? 0 : undefined),
           fuente: 'catalogo_sag',
         };
       }
@@ -1052,11 +1183,71 @@ export function lookupCatalogoAgroquimico(
       composicionFertilizante: bestEntry.composicionFertilizante,
       categoriaSugerida: bestEntry.categoria,
       fabricanteSugerido: bestEntry.fabricante,
+      carenciaDias:
+        bestEntry.carenciaDias ?? (bestEntry.categoria === 'fertilizante' ? 0 : undefined),
+      reingresoHoras:
+        bestEntry.reingresoHoras ?? (bestEntry.categoria === 'fertilizante' ? 0 : undefined),
       fuente: 'catalogo_sag',
     };
   }
 
   return null;
+}
+
+const SUBSTANCE_CARENCIA_RULES: Array<{
+  keywords: string[];
+  carenciaDias: number;
+  reingresoHoras: number;
+}> = [
+  { keywords: ['ciprodinil', 'fludioxonil', 'fluopyram', 'pirimetanil', 'pyrimethanil', 'boscalid', 'piraclostrobin', 'trifloxistrobin', 'fenpirazamina', 'isofetamida', 'pidiflumetofen', 'iprodiona'], carenciaDias: 7, reingresoHoras: 12 },
+  { keywords: ['fenhexamid', 'fenhexamida'], carenciaDias: 3, reingresoHoras: 12 },
+  { keywords: ['captan', 'clorotalonil'], carenciaDias: 14, reingresoHoras: 48 },
+  { keywords: ['ziram'], carenciaDias: 21, reingresoHoras: 48 },
+  { keywords: ['mancozeb', 'metiram', 'metalaxil', 'propineb'], carenciaDias: 21, reingresoHoras: 24 },
+  { keywords: ['difenoconazol', 'tebuconazol', 'penconazol', 'miclobutanil', 'kresoxim', 'azoxistrobin', 'fosetil', 'thiram', 'tiram', 'carbendazim'], carenciaDias: 14, reingresoHoras: 12 },
+  { keywords: ['sulfato de cobre'], carenciaDias: 7, reingresoHoras: 24 },
+  { keywords: ['oxicloruro de cobre', 'hidroxido de cobre', 'oxido cuproso', 'cuprocalcico', 'cobre'], carenciaDias: 14, reingresoHoras: 24 },
+  { keywords: ['kasugamicina'], carenciaDias: 21, reingresoHoras: 12 },
+  { keywords: ['oxitetraciclina', 'estreptomicina'], carenciaDias: 30, reingresoHoras: 12 },
+  { keywords: ['acibenzolar'], carenciaDias: 14, reingresoHoras: 12 },
+  { keywords: ['bacillus', 'trichoderma', 'aureobasidium', 'pythium', 'melaleuca', 'laminarina', 'quitosano', 'extracto'], carenciaDias: 0, reingresoHoras: 4 },
+  { keywords: ['azufre'], carenciaDias: 0, reingresoHoras: 24 },
+  { keywords: ['abamectina', 'espirodiclofen', 'spirodiclofen', 'spiromesifen', 'espiromesifeno', 'etoxazol', 'fenpiroximato', 'spirotetramat', 'espirotetramat', 'acetamiprid', 'tiacloprid', 'buprofezin', 'piriproxifen', 'deltametrina'], carenciaDias: 14, reingresoHoras: 12 },
+  { keywords: ['clorantraniliprol', 'spinetoram', 'spinosad', 'flupyradifurona'], carenciaDias: 7, reingresoHoras: 4 },
+  { keywords: ['imidacloprid', 'tiametoxam', 'thiamethoxam'], carenciaDias: 21, reingresoHoras: 12 },
+  { keywords: ['lambda cihalotrina', 'lambdacihalotrina', 'clorpirifos'], carenciaDias: 21, reingresoHoras: 24 },
+  { keywords: ['emamectina'], carenciaDias: 7, reingresoHoras: 12 },
+  { keywords: ['aceite mineral', 'aceite parafinico'], carenciaDias: 1, reingresoHoras: 12 },
+  { keywords: ['glifosato', 'glufosinato', 'carfentrazone'], carenciaDias: 7, reingresoHoras: 12 },
+  { keywords: ['paraquat', 'cletodim'], carenciaDias: 14, reingresoHoras: 24 },
+  { keywords: ['oxifluorfen', 'oxyfluorfen', 'pendimetalina'], carenciaDias: 14, reingresoHoras: 24 },
+  { keywords: ['indaziflam', 'flumioxazin', 'haloxifop', 'saflufenacil'], carenciaDias: 14, reingresoHoras: 12 },
+  { keywords: ['simazina', 'diuron'], carenciaDias: 30, reingresoHoras: 12 },
+  { keywords: ['mcpa', '2 4 d'], carenciaDias: 14, reingresoHoras: 48 },
+  { keywords: ['cianamida'], carenciaDias: 90, reingresoHoras: 48 },
+  { keywords: ['forclorfenuron', 'giberelico', 'giberelinas'], carenciaDias: 0, reingresoHoras: 4 },
+  { keywords: ['etefon'], carenciaDias: 7, reingresoHoras: 48 },
+];
+
+export function lookupCarenciaPorTexto(
+  texto: string,
+  categoria?: string
+): { carenciaDias?: number; reingresoHoras?: number } {
+  const norm = normalizeText(texto);
+  if (norm) {
+    for (const rule of SUBSTANCE_CARENCIA_RULES) {
+      if (rule.keywords.some((kw) => norm.includes(kw))) {
+        return { carenciaDias: rule.carenciaDias, reingresoHoras: rule.reingresoHoras };
+      }
+    }
+  }
+  if (categoria === 'fertilizante' || categoria === 'enmienda') {
+    return { carenciaDias: 0, reingresoHoras: 0 };
+  }
+  if (categoria === 'coadyuvante' || categoria === 'bioestimulante') {
+    return { carenciaDias: 0, reingresoHoras: 4 };
+  }
+  return {};
 }
 
 export async function lookupIngredienteViaApi(
@@ -1100,6 +1291,9 @@ export async function lookupIngredienteViaApi(
         anioVencimiento:
           typeof data.anioVencimiento === 'number' ? data.anioVencimiento : undefined,
         esOrganico: typeof data.esOrganico === 'boolean' ? data.esOrganico : undefined,
+        carenciaDias: typeof data.carenciaDias === 'number' ? data.carenciaDias : undefined,
+        reingresoHoras:
+          typeof data.reingresoHoras === 'number' ? data.reingresoHoras : undefined,
         fuente,
       };
     }

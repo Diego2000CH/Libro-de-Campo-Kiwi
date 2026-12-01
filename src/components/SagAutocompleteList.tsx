@@ -68,11 +68,16 @@ export const SagAutocompleteList: React.FC<SagAutocompleteListProps> = ({
                 <div className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 truncate">
                   {item.ingredienteActivoFormateado}
                 </div>
-                {item.titular && (
-                  <div className="text-[10px] text-stone-500 dark:text-stone-400 truncate">
-                    Titular: {item.titular}
-                  </div>
-                )}
+                <div className="flex items-center justify-between gap-2 text-[10px] text-stone-500 dark:text-stone-400">
+                  <span className="truncate">
+                    {item.titular ? `Titular: ${item.titular}` : ''}
+                  </span>
+                  {typeof item.carenciaDias === 'number' && (
+                    <span className="shrink-0 font-mono font-semibold text-amber-800 dark:text-amber-300">
+                      Carencia {item.carenciaDias}d · REI {item.reingresoHoras ?? 12}h
+                    </span>
+                  )}
+                </div>
               </button>
             </li>
           ))}

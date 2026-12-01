@@ -15,6 +15,8 @@ export interface SagProductoOficial {
   anioVencimiento?: number;
   esOrganico: boolean;
   categoriaSugerida?: string;
+  carenciaDias?: number;
+  reingresoHoras?: number;
 }
 
 export interface SagRegistryStatus {
@@ -181,14 +183,82 @@ function inferCategoriaFromSag(registroSag: string, sustanciasRaw: string): stri
   return undefined;
 }
 
+const SAG_CARENCIA_RULES: Array<{
+  keywords: string[];
+  carenciaDias: number;
+  reingresoHoras: number;
+}> = [
+  { keywords: ['ciprodinilo', 'fludioxonilo', 'fluopyram', 'pirimetanil', 'pyrimethanil', 'boscalid', 'piraclostrobin', 'trifloxistrobin', 'fenpirazamina', 'isofetamida', 'pidiflumetofen', 'iprodiona'], carenciaDias: 7, reingresoHoras: 12 },
+  { keywords: ['fenhexamid', 'fenhexamida'], carenciaDias: 3, reingresoHoras: 12 },
+  { keywords: ['captan', 'clorotalonil'], carenciaDias: 14, reingresoHoras: 48 },
+  { keywords: ['ziram'], carenciaDias: 21, reingresoHoras: 48 },
+  { keywords: ['mancozeb', 'metiram', 'metalaxil', 'propineb'], carenciaDias: 21, reingresoHoras: 24 },
+  { keywords: ['difenoconazol', 'tebuconazol', 'penconazol', 'miclobutanil', 'kresoxim', 'azoxistrobin', 'fosetil', 'thiram', 'tiram', 'carbendazim'], carenciaDias: 14, reingresoHoras: 12 },
+  { keywords: ['sulfato de cobre'], carenciaDias: 7, reingresoHoras: 24 },
+  { keywords: ['oxicloruro de cobre', 'hidroxido de cobre', 'oxido cuproso', 'cuprocalcico', 'cobre'], carenciaDias: 14, reingresoHoras: 24 },
+  { keywords: ['kasugamicina'], carenciaDias: 21, reingresoHoras: 12 },
+  { keywords: ['oxitetraciclina', 'estreptomicina'], carenciaDias: 30, reingresoHoras: 12 },
+  { keywords: ['acibenzolar'], carenciaDias: 14, reingresoHoras: 12 },
+  { keywords: ['bacillus', 'trichoderma', 'aureobasidium', 'pythium', 'melaleuca', 'laminarina', 'quitosano', 'extracto'], carenciaDias: 0, reingresoHoras: 4 },
+  { keywords: ['azufre'], carenciaDias: 0, reingresoHoras: 24 },
+  { keywords: ['abamectina', 'espirodiclofeno', 'spirodiclofen', 'spiromesifen', 'espiromesifeno', 'etoxazol', 'fenpiroximato', 'spirotetramat', 'espirotetramat', 'acetamiprid', 'tiacloprid', 'buprofezin', 'piriproxifeno', 'deltametrina'], carenciaDias: 14, reingresoHoras: 12 },
+  { keywords: ['clorantraniliprol', 'spinetoram', 'spinosad', 'flupyradifurona'], carenciaDias: 7, reingresoHoras: 4 },
+  { keywords: ['imidacloprid', 'tiametoxam', 'thiamethoxam'], carenciaDias: 21, reingresoHoras: 12 },
+  { keywords: ['lambda cihalotrina', 'lambdacihalotrina', 'clorpirifos'], carenciaDias: 21, reingresoHoras: 24 },
+  { keywords: ['emamectina'], carenciaDias: 7, reingresoHoras: 12 },
+  { keywords: ['aceite mineral', 'aceite parafinico'], carenciaDias: 1, reingresoHoras: 12 },
+  { keywords: ['glifosato', 'glufosinato', 'carfentrazone'], carenciaDias: 7, reingresoHoras: 12 },
+  { keywords: ['paraquat', 'cletodim'], carenciaDias: 14, reingresoHoras: 24 },
+  { keywords: ['oxifluorfen', 'oxyfluorfen', 'pendimetalina'], carenciaDias: 14, reingresoHoras: 24 },
+  { keywords: ['indaziflam', 'flumioxazin', 'haloxifop', 'saflufenacil'], carenciaDias: 14, reingresoHoras: 12 },
+  { keywords: ['simazina', 'diuron'], carenciaDias: 30, reingresoHoras: 12 },
+  { keywords: ['mcpa', '2 4 d'], carenciaDias: 14, reingresoHoras: 48 },
+  { keywords: ['cianamida'], carenciaDias: 90, reingresoHoras: 48 },
+  { keywords: ['forclorfenuron', 'giberelico', 'giberelinas'], carenciaDias: 0, reingresoHoras: 4 },
+  { keywords: ['etefon'], carenciaDias: 7, reingresoHoras: 48 },
+];
+
+function inferCarenciaReingresoChile(
+  sustanciasRaw: string,
+  esOrganico: boolean
+): { carenciaDias?: number; reingresoHoras?: number } {
+  const norm = normalizeText(sustanciasRaw);
+  if (norm) {
+    for (const rule of SAG_CARENCIA_RULES) {
+      if (rule.keywords.some((kw) => norm.includes(kw))) {
+        return { carenciaDias: rule.carenciaDias, reingresoHoras: rule.reingresoHoras };
+      }
+    }
+  }
+  if (esOrganico) {
+    return { carenciaDias: 0, reingresoHoras: 4 };
+  }
+  return {};
+}
+
+function enrichSagProducto(p: SagProductoOficial): SagProductoOficial {
+  if (typeof p.carenciaDias === 'number' && typeof p.reingresoHoras === 'number') {
+    return p;
+  }
+  const ref = inferCarenciaReingresoChile(p.sustanciasActivas, p.esOrganico);
+  return {
+    ...p,
+    carenciaDias: p.carenciaDias ?? ref.carenciaDias,
+    reingresoHoras: p.reingresoHoras ?? ref.reingresoHoras,
+  };
+}
+
 function buildNormalizedEntries(productos: SagProductoOficial[]): NormalizedSagEntry[] {
-  return productos.map((p) => ({
-    raw: p,
-    normNombre: normalizeText(p.nombreComercial),
-    strippedNombre: stripFormulationTokens(normalizeText(p.nombreComercial)),
-    normRegistro: normalizeText(p.registroSag),
-    normSustancias: normalizeText(`${p.sustanciasActivas} ${p.titular}`),
-  }));
+  return productos.map((rawItem) => {
+    const p = enrichSagProducto(rawItem);
+    return {
+      raw: p,
+      normNombre: normalizeText(p.nombreComercial),
+      strippedNombre: stripFormulationTokens(normalizeText(p.nombreComercial)),
+      normRegistro: normalizeText(p.registroSag),
+      normSustancias: normalizeText(`${p.sustanciasActivas} ${p.titular}`),
+    };
+  });
 }
 
 function loadDiskCacheIfFresh(): boolean {
@@ -316,6 +386,8 @@ export async function syncSagRegistry(force = false): Promise<SagRegistryStatus>
           ? `SAG ${registroSag}`
           : 'SAG Vigente';
 
+        const refCarencia = inferCarenciaReingresoChile(sustanciasActivas, esOrganico);
+
         productos.push({
           registroSag,
           numeroRegistroFormateado,
@@ -328,6 +400,8 @@ export async function syncSagRegistry(force = false): Promise<SagRegistryStatus>
           anioVencimiento: Number.isFinite(anioVenRaw) && anioVenRaw > 1900 ? anioVenRaw : undefined,
           esOrganico,
           categoriaSugerida: inferCategoriaFromSag(registroSag, sustanciasActivas),
+          carenciaDias: refCarencia.carenciaDias,
+          reingresoHoras: refCarencia.reingresoHoras,
         });
       }
 

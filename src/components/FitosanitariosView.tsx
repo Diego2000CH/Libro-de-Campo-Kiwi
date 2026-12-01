@@ -109,6 +109,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
 
   const [usarDiaExacto, setUsarDiaExacto] = useState<boolean>(false);
   const [ingredienteManualOverride, setIngredienteManualOverride] = useState<boolean>(false);
+  const [carenciaManualOverride, setCarenciaManualOverride] = useState<boolean>(false);
+  const [carenciaAutoDetected, setCarenciaAutoDetected] = useState<boolean>(false);
 
   // Registro oficial SAG Chile en vivo
   const [sagStatus, setSagStatus] = useState<SagRegistryStatus | null>(null);
@@ -227,6 +229,12 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     inventario: fitosanitarios,
     manualOverride: ingredienteManualOverride,
     onDetected: (match) => {
+      const hasRefCarencia =
+        !carenciaManualOverride &&
+        (typeof match.carenciaDias === 'number' || typeof match.reingresoHoras === 'number');
+      if (hasRefCarencia) {
+        setCarenciaAutoDetected(true);
+      }
       setFormFito((prev) => {
         const isFert = prev.categoriaFito === 'fertilizante';
         const detectedIng = match.ingredienteActivo || '';
@@ -251,6 +259,15 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
             canFillReg && match.numeroRegistroSAG
               ? match.numeroRegistroSAG
               : prev.numeroRegistroSAG,
+          ...(!carenciaManualOverride && typeof match.carenciaDias === 'number'
+            ? {
+                tieneCarencia: match.carenciaDias > 0,
+                periodoCarenciaDias: match.carenciaDias,
+              }
+            : {}),
+          ...(!carenciaManualOverride && typeof match.reingresoHoras === 'number'
+            ? { tiempoReingresoHoras: match.reingresoHoras }
+            : {}),
         };
       });
     },
@@ -318,6 +335,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
   const handleSelectSagSuggestion = (item: SagProductoOficial, applyCategory: boolean) => {
     sagSuggestionSelectedRef.current = true;
     setIngredienteManualOverride(false);
+    setCarenciaManualOverride(false);
     setAutoIngredienteSource('sag_oficial');
     setShowSagDropdown(false);
     setSagSuggestions([]);
@@ -343,6 +361,10 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         ? (item.categoriaSugerida as CategoriaFitosanitario)
         : null;
 
+    if (typeof item.carenciaDias === 'number' || typeof item.reingresoHoras === 'number') {
+      setCarenciaAutoDetected(true);
+    }
+
     setFormFito((prev) => ({
       ...prev,
       nombreComercial: item.nombreComercial,
@@ -350,6 +372,15 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       numeroRegistroSAG: item.numeroRegistroFormateado,
       fabricante: item.titular || prev.fabricante,
       ...(mappedCat ? { categoriaFito: mappedCat } : {}),
+      ...(typeof item.carenciaDias === 'number'
+        ? {
+            tieneCarencia: item.carenciaDias > 0,
+            periodoCarenciaDias: item.carenciaDias,
+          }
+        : {}),
+      ...(typeof item.reingresoHoras === 'number'
+        ? { tiempoReingresoHoras: item.reingresoHoras }
+        : {}),
     }));
   };
 
@@ -359,6 +390,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     const isExempt = defaultCat === 'fertilizante' || defaultCat === 'enmienda' || defaultCat === 'coadyuvante' || defaultCat === 'bioestimulante';
     setUsarDiaExacto(false);
     setIngredienteManualOverride(false);
+    setCarenciaManualOverride(false);
+    setCarenciaAutoDetected(false);
     resetAutoIngrediente();
     setFormFito({
       nombreComercial: '',
@@ -401,6 +434,10 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     setIngredienteManualOverride(
       Boolean((item.ingredienteActivo || '').trim() || (item.composicionFertilizante || '').trim())
     );
+    setCarenciaManualOverride(
+      typeof item.periodoCarenciaDias === 'number' || typeof item.tiempoReingresoHoras === 'number'
+    );
+    setCarenciaAutoDetected(false);
     resetAutoIngrediente();
 
     setFormFito({
@@ -1159,6 +1196,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                             type="button"
                             onClick={() => {
                               setIngredienteManualOverride(false);
+                              setCarenciaManualOverride(false);
                               void triggerIngredienteLookup();
                             }}
                             className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold hover:bg-emerald-200 dark:hover:bg-emerald-800 cursor-pointer"
@@ -1211,6 +1249,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                           type="button"
                           onClick={() => {
                             setIngredienteManualOverride(false);
+                            setCarenciaManualOverride(false);
                             void triggerIngredienteLookup();
                           }}
                           className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold hover:bg-emerald-200 dark:hover:bg-emerald-800 cursor-pointer"
@@ -1416,19 +1455,30 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
 
               {/* Carencia SAG y Reingreso */}
               <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-800 space-y-2.5">
-                <label className="flex items-center gap-2 cursor-pointer font-bold text-stone-800 dark:text-stone-200">
-                  <input
-                    type="checkbox"
-                    checked={formFito.tieneCarencia}
-                    onChange={(e) => setFormFito({
-                      ...formFito,
-                      tieneCarencia: e.target.checked,
-                      periodoCarenciaDias: e.target.checked ? (formFito.periodoCarenciaDias || 7) : 0
-                    })}
-                    className="w-4 h-4 rounded text-emerald-700 dark:text-emerald-400 cursor-pointer bg-white dark:bg-stone-800"
-                  />
-                  <span>¿Tiene período de carencia (LMR SAG)?</span>
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 cursor-pointer font-bold text-stone-800 dark:text-stone-200">
+                    <input
+                      type="checkbox"
+                      checked={formFito.tieneCarencia}
+                      onChange={(e) => {
+                        setCarenciaManualOverride(true);
+                        setCarenciaAutoDetected(false);
+                        setFormFito({
+                          ...formFito,
+                          tieneCarencia: e.target.checked,
+                          periodoCarenciaDias: e.target.checked ? (formFito.periodoCarenciaDias || 7) : 0
+                        });
+                      }}
+                      className="w-4 h-4 rounded text-emerald-700 dark:text-emerald-400 cursor-pointer bg-white dark:bg-stone-800"
+                    />
+                    <span>¿Tiene período de carencia (LMR SAG)?</span>
+                  </label>
+                  {carenciaAutoDetected && (
+                    <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                      ✓ Ref. Kiwi/SAG (editable según etiqueta)
+                    </span>
+                  )}
+                </div>
 
                 {formFito.tieneCarencia ? (
                   <div className="grid grid-cols-2 gap-3 pt-1">
@@ -1438,7 +1488,11 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                         integer
                         min="1"
                         value={formFito.periodoCarenciaDias}
-                        onValueChange={(val) => setFormFito({ ...formFito, periodoCarenciaDias: val })}
+                        onValueChange={(val) => {
+                          setCarenciaManualOverride(true);
+                          setCarenciaAutoDetected(false);
+                          setFormFito({ ...formFito, periodoCarenciaDias: val });
+                        }}
                         className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-amber-900 dark:text-amber-200"
                         placeholder="ej. 7, 14 días"
                         required={formFito.tieneCarencia}
@@ -1450,14 +1504,34 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                         integer
                         min="0"
                         value={formFito.tiempoReingresoHoras}
-                        onValueChange={(val) => setFormFito({ ...formFito, tiempoReingresoHoras: val })}
+                        onValueChange={(val) => {
+                          setCarenciaManualOverride(true);
+                          setCarenciaAutoDetected(false);
+                          setFormFito({ ...formFito, tiempoReingresoHoras: val });
+                        }}
                         className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
                       />
                     </div>
                   </div>
                 ) : (
-                  <div className="p-2 bg-emerald-50 dark:bg-emerald-950/40 rounded-lg border border-emerald-200 dark:border-emerald-800/80 text-[11px] text-emerald-800 dark:text-emerald-300 font-medium">
-                    ✓ Producto <strong>Exento de Carencia SAG (0 días)</strong>. Válido para fertilizantes, enmiendas, bioestimulantes, coadyuvantes u orgánicos sin LMR.
+                  <div className="space-y-2">
+                    <div className="p-2 bg-emerald-50 dark:bg-emerald-950/40 rounded-lg border border-emerald-200 dark:border-emerald-800/80 text-[11px] text-emerald-800 dark:text-emerald-300 font-medium">
+                      ✓ Producto <strong>Exento de Carencia SAG (0 días)</strong>. Válido para fertilizantes, enmiendas, bioestimulantes, coadyuvantes u orgánicos sin LMR.
+                    </div>
+                    <div className="max-w-xs">
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Reingreso (Horas REI):</label>
+                      <NumericInput
+                        integer
+                        min="0"
+                        value={formFito.tiempoReingresoHoras}
+                        onValueChange={(val) => {
+                          setCarenciaManualOverride(true);
+                          setCarenciaAutoDetected(false);
+                          setFormFito({ ...formFito, tiempoReingresoHoras: val });
+                        }}
+                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
+                      />
+                    </div>
                   </div>
                 )}
               </div>
@@ -1650,6 +1724,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                           type="button"
                           onClick={() => {
                             setIngredienteManualOverride(false);
+                            setCarenciaManualOverride(false);
                             void triggerIngredienteLookup();
                           }}
                           className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold hover:bg-emerald-200 dark:hover:bg-emerald-800 cursor-pointer"
@@ -1846,19 +1921,30 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
 
               {/* Carencia SAG y Reingreso */}
               <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-800 space-y-2.5">
-                <label className="flex items-center gap-2 cursor-pointer font-bold text-stone-800 dark:text-stone-200">
-                  <input
-                    type="checkbox"
-                    checked={formFito.tieneCarencia}
-                    onChange={(e) => setFormFito({
-                      ...formFito,
-                      tieneCarencia: e.target.checked,
-                      periodoCarenciaDias: e.target.checked ? (formFito.periodoCarenciaDias || 7) : 0
-                    })}
-                    className="w-4 h-4 rounded text-emerald-700 dark:text-emerald-400 cursor-pointer bg-white dark:bg-stone-800"
-                  />
-                  <span>¿Tiene período de carencia (LMR SAG)?</span>
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 cursor-pointer font-bold text-stone-800 dark:text-stone-200">
+                    <input
+                      type="checkbox"
+                      checked={formFito.tieneCarencia}
+                      onChange={(e) => {
+                        setCarenciaManualOverride(true);
+                        setCarenciaAutoDetected(false);
+                        setFormFito({
+                          ...formFito,
+                          tieneCarencia: e.target.checked,
+                          periodoCarenciaDias: e.target.checked ? (formFito.periodoCarenciaDias || 7) : 0
+                        });
+                      }}
+                      className="w-4 h-4 rounded text-emerald-700 dark:text-emerald-400 cursor-pointer bg-white dark:bg-stone-800"
+                    />
+                    <span>¿Tiene período de carencia (LMR SAG)?</span>
+                  </label>
+                  {carenciaAutoDetected && (
+                    <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                      ✓ Ref. Kiwi/SAG (editable según etiqueta)
+                    </span>
+                  )}
+                </div>
 
                 {formFito.tieneCarencia ? (
                   <div className="grid grid-cols-2 gap-3 pt-1">
@@ -1868,7 +1954,11 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                         integer
                         min="1"
                         value={formFito.periodoCarenciaDias}
-                        onValueChange={(val) => setFormFito({ ...formFito, periodoCarenciaDias: val })}
+                        onValueChange={(val) => {
+                          setCarenciaManualOverride(true);
+                          setCarenciaAutoDetected(false);
+                          setFormFito({ ...formFito, periodoCarenciaDias: val });
+                        }}
                         className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-amber-900 dark:text-amber-200"
                         placeholder="ej. 7, 14 días"
                         required={formFito.tieneCarencia}
@@ -1880,14 +1970,34 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                         integer
                         min="0"
                         value={formFito.tiempoReingresoHoras}
-                        onValueChange={(val) => setFormFito({ ...formFito, tiempoReingresoHoras: val })}
+                        onValueChange={(val) => {
+                          setCarenciaManualOverride(true);
+                          setCarenciaAutoDetected(false);
+                          setFormFito({ ...formFito, tiempoReingresoHoras: val });
+                        }}
                         className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
                       />
                     </div>
                   </div>
                 ) : (
-                  <div className="p-2 bg-emerald-50 dark:bg-emerald-950/40 rounded-lg border border-emerald-200 dark:border-emerald-800/80 text-[11px] text-emerald-800 dark:text-emerald-300 font-medium">
-                    ✓ Producto <strong>Exento de Carencia SAG (0 días)</strong>.
+                  <div className="space-y-2">
+                    <div className="p-2 bg-emerald-50 dark:bg-emerald-950/40 rounded-lg border border-emerald-200 dark:border-emerald-800/80 text-[11px] text-emerald-800 dark:text-emerald-300 font-medium">
+                      ✓ Producto <strong>Exento de Carencia SAG (0 días)</strong>.
+                    </div>
+                    <div className="max-w-xs">
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Reingreso (Horas REI):</label>
+                      <NumericInput
+                        integer
+                        min="0"
+                        value={formFito.tiempoReingresoHoras}
+                        onValueChange={(val) => {
+                          setCarenciaManualOverride(true);
+                          setCarenciaAutoDetected(false);
+                          setFormFito({ ...formFito, tiempoReingresoHoras: val });
+                        }}
+                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
+                      />
+                    </div>
                   </div>
                 )}
               </div>

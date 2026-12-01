@@ -5,6 +5,8 @@ export interface ServerIngredienteLookupResult {
   composicionFertilizante?: string;
   categoriaSugerida?: string;
   fabricanteSugerido?: string;
+  carenciaDias?: number;
+  reingresoHoras?: number;
 }
 
 const lookupCache = new Map<string, ServerIngredienteLookupResult>();
@@ -48,10 +50,10 @@ export async function lookupIngredienteActivoWithGemini(params: {
 Producto comercial ingresado: "${cleanName}"
 ${cleanCat ? `Categoría seleccionada en bodega: "${cleanCat}"` : ''}
 
-Devuelve en JSON el ingrediente activo oficial (con su concentración porcentual típica si es conocida en Chile), la composición N-P-K/mineral si corresponde a fertilizante o enmienda, y el fabricante comercial más común en Chile.
+Devuelve en JSON el ingrediente activo oficial (con su concentración porcentual típica si es conocida en Chile), la composición N-P-K/mineral si corresponde a fertilizante o enmienda, el fabricante comercial más común en Chile, y la carencia referencial en días para kiwi/frutales (0 si exento, o -1 si se desconoce) más las horas de reingreso REI referenciales (-1 si se desconoce).
 Reglas estrictas:
 - Responde en español técnico agronómico.
-- Si el texto no corresponde a ningún producto agrícola real o es demasiado ambiguo para saber con certeza su ingrediente activo, devuelve cadenas vacías "" en todos los campos (no inventes ni adivines).
+- Si el texto no corresponde a ningún producto agrícola real o es demasiado ambiguo para saber con certeza su ingrediente activo, devuelve cadenas vacías "" en los campos de texto y -1 en carenciaDias/reingresoHoras (no inventes ni adivines).
 - Para fertilizantes, coloca la fórmula N-P-K / nutrientes en "composicionFertilizante" y el nombre químico en "ingredienteActivo".`;
 
   const response = await ai.models.generateContent({
@@ -81,6 +83,14 @@ Reglas estrictas:
             type: Type.STRING,
             description: 'Fabricante o distribuidor principal en Chile (ej. Syngenta, Bayer, BASF, Anasac). Vacío si no se conoce.',
           },
+          carenciaDias: {
+            type: Type.INTEGER,
+            description: 'Días de carencia referencial SAG en frutales/kiwi (0 si exento, -1 si no aplica o desconocido).',
+          },
+          reingresoHoras: {
+            type: Type.INTEGER,
+            description: 'Horas de reingreso REI referenciales en etiqueta SAG (ej. 4, 12, 24, 48; -1 si desconocido).',
+          },
         },
         required: ['ingredienteActivo'],
       },
@@ -89,6 +99,9 @@ Reglas estrictas:
 
   const rawText = (response.text ?? '{}').trim();
   const parsed = JSON.parse(rawText) as Partial<ServerIngredienteLookupResult>;
+
+  const carenciaNum = typeof parsed.carenciaDias === 'number' ? parsed.carenciaDias : -1;
+  const reingresoNum = typeof parsed.reingresoHoras === 'number' ? parsed.reingresoHoras : -1;
 
   const result: ServerIngredienteLookupResult = {
     ingredienteActivo: String(parsed.ingredienteActivo || '').trim(),
@@ -101,6 +114,8 @@ Reglas estrictas:
     fabricanteSugerido: parsed.fabricanteSugerido
       ? String(parsed.fabricanteSugerido).trim()
       : undefined,
+    carenciaDias: Number.isFinite(carenciaNum) && carenciaNum >= 0 ? carenciaNum : undefined,
+    reingresoHoras: Number.isFinite(reingresoNum) && reingresoNum >= 0 ? reingresoNum : undefined,
   };
 
   if (result.ingredienteActivo || result.composicionFertilizante) {

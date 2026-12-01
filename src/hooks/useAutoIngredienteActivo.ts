@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InsumoInventario } from '../types/campo';
 import {
   type IngredienteLookupResult,
+  lookupCarenciaPorTexto,
   lookupCatalogoAgroquimico,
   lookupIngredienteViaApi,
 } from '../utils/agroquimicosCatalogo';
@@ -15,6 +16,28 @@ interface UseAutoIngredienteActivoOptions {
   inventario?: InsumoInventario[];
   manualOverride: boolean;
   onDetected: (result: IngredienteLookupResult) => void;
+}
+
+function enrichMatchCarencia(
+  match: IngredienteLookupResult,
+  nombreComercial: string,
+  categoria?: string,
+  localMatch?: IngredienteLookupResult | null
+): IngredienteLookupResult {
+  if (typeof match.carenciaDias === 'number' && typeof match.reingresoHoras === 'number') {
+    return match;
+  }
+  const bySubstance = lookupCarenciaPorTexto(
+    `${match.ingredienteActivo} ${nombreComercial}`,
+    match.categoriaSugerida || categoria
+  );
+  return {
+    ...match,
+    carenciaDias:
+      match.carenciaDias ?? localMatch?.carenciaDias ?? bySubstance.carenciaDias,
+    reingresoHoras:
+      match.reingresoHoras ?? localMatch?.reingresoHoras ?? bySubstance.reingresoHoras,
+  };
 }
 
 export function useAutoIngredienteActivo({
@@ -82,8 +105,9 @@ export function useAutoIngredienteActivo({
       setIsLookingUp(false);
 
       if (remoteMatch && (remoteMatch.ingredienteActivo || remoteMatch.composicionFertilizante)) {
-        setAutoSource(remoteMatch.fuente);
-        onDetectedRef.current(remoteMatch);
+        const enriched = enrichMatchCarencia(remoteMatch, cleanName, categoria, localMatch);
+        setAutoSource(enriched.fuente);
+        onDetectedRef.current(enriched);
       }
     }, debounceMs);
 
@@ -95,6 +119,8 @@ export function useAutoIngredienteActivo({
   const triggerManualLookup = useCallback(async () => {
     const cleanName = nombreComercial.trim();
     if (cleanName.length < 2) return null;
+
+    const localMatch = lookupCatalogoAgroquimico(cleanName, categoria, inventario);
 
     if (typeof navigator !== 'undefined' && navigator.onLine) {
       abortRef.current?.abort();
@@ -112,14 +138,14 @@ export function useAutoIngredienteActivo({
       if (!controller.signal.aborted) {
         setIsLookingUp(false);
         if (remoteMatch && (remoteMatch.ingredienteActivo || remoteMatch.composicionFertilizante)) {
-          setAutoSource(remoteMatch.fuente);
-          onDetectedRef.current(remoteMatch);
-          return remoteMatch;
+          const enriched = enrichMatchCarencia(remoteMatch, cleanName, categoria, localMatch);
+          setAutoSource(enriched.fuente);
+          onDetectedRef.current(enriched);
+          return enriched;
         }
       }
     }
 
-    const localMatch = lookupCatalogoAgroquimico(cleanName, categoria, inventario);
     if (localMatch) {
       setAutoSource(localMatch.fuente);
       onDetectedRef.current(localMatch);

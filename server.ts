@@ -320,6 +320,8 @@ async function startServer() {
             categoriaSugerida: sagMatch.categoriaSugerida,
             anioVencimiento: sagMatch.anioVencimiento,
             esOrganico: sagMatch.esOrganico,
+            carenciaDias: sagMatch.carenciaDias,
+            reingresoHoras: sagMatch.reingresoHoras,
           });
         }
       }

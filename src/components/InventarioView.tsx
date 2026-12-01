@@ -78,6 +78,8 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
 
   const [usarDiaExacto, setUsarDiaExacto] = useState<boolean>(false);
   const [ingredienteManualOverride, setIngredienteManualOverride] = useState<boolean>(false);
+  const [carenciaManualOverride, setCarenciaManualOverride] = useState<boolean>(false);
+  const [carenciaAutoDetected, setCarenciaAutoDetected] = useState<boolean>(false);
   const [sagSuggestions, setSagSuggestions] = useState<SagProductoOficial[]>([]);
   const [showSagDropdown, setShowSagDropdown] = useState<boolean>(false);
   const [isSearchingSag, setIsSearchingSag] = useState<boolean>(false);
@@ -157,6 +159,12 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
     inventario,
     manualOverride: ingredienteManualOverride,
     onDetected: (match) => {
+      if (
+        !carenciaManualOverride &&
+        (typeof match.carenciaDias === 'number' || typeof match.reingresoHoras === 'number')
+      ) {
+        setCarenciaAutoDetected(true);
+      }
       setFormData((prev) => {
         const isFert = prev.categoria === 'fertilizante';
         const val = isFert
@@ -176,6 +184,12 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
             canFillReg && match.numeroRegistroSAG
               ? match.numeroRegistroSAG
               : prev.numeroRegistroSAG,
+          ...(!carenciaManualOverride && typeof match.carenciaDias === 'number'
+            ? { periodoCarenciaDias: match.carenciaDias }
+            : {}),
+          ...(!carenciaManualOverride && typeof match.reingresoHoras === 'number'
+            ? { tiempoReingresoHoras: match.reingresoHoras }
+            : {}),
         };
       });
     },
@@ -222,9 +236,13 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
   const handleSelectSagSuggestion = (item: SagProductoOficial) => {
     sagSuggestionSelectedRef.current = true;
     setIngredienteManualOverride(false);
+    setCarenciaManualOverride(false);
     setAutoIngredienteSource('sag_oficial');
     setShowSagDropdown(false);
     setSagSuggestions([]);
+    if (typeof item.carenciaDias === 'number' || typeof item.reingresoHoras === 'number') {
+      setCarenciaAutoDetected(true);
+    }
 
     setFormData((prev) => ({
       ...prev,
@@ -233,6 +251,12 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
       especificacionTecnica: item.ingredienteActivoFormateado,
       numeroRegistroSAG: item.numeroRegistroFormateado,
       fabricante: item.titular || prev.fabricante,
+      ...(typeof item.carenciaDias === 'number'
+        ? { periodoCarenciaDias: item.carenciaDias }
+        : {}),
+      ...(typeof item.reingresoHoras === 'number'
+        ? { tiempoReingresoHoras: item.reingresoHoras }
+        : {}),
     }));
   };
 
@@ -245,6 +269,11 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
     setIngredienteManualOverride(
       Boolean((insumo.especificacionTecnica || insumo.ingredienteActivo || '').trim())
     );
+    setCarenciaManualOverride(
+      typeof insumo.periodoCarenciaDias === 'number' ||
+        typeof insumo.tiempoReingresoHoras === 'number'
+    );
+    setCarenciaAutoDetected(false);
     resetAutoIngrediente();
     setFormData({
       ...insumo,
@@ -260,6 +289,8 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
     const defaultCat = (selectedCategoria !== 'todos' ? selectedCategoria : 'insumo_riego') as CategoriaInventario;
     setUsarDiaExacto(false);
     setIngredienteManualOverride(false);
+    setCarenciaManualOverride(false);
+    setCarenciaAutoDetected(false);
     resetAutoIngrediente();
     setFormData({
       nombreComercial: '',
@@ -1008,24 +1039,39 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
 
               {/* Si es fitosanitario / fertilizante */}
               {(formData.categoria === 'fitosanitario' || formData.categoria === 'fertilizante') && (
-                <div className="p-3 bg-amber-50 dark:bg-amber-950/40 rounded-xl border border-amber-200 dark:border-amber-800/80 grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Carencia DGA/SAG (Días LMR):</label>
-                    <input
-                      type="number"
-                      value={formData.periodoCarenciaDias}
-                      onChange={(e) => setFormData({ ...formData, periodoCarenciaDias: parseInt(e.target.value) || 0 })}
-                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-amber-900 dark:text-amber-200"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Reingreso (Horas REI):</label>
-                    <input
-                      type="number"
-                      value={formData.tiempoReingresoHoras}
-                      onChange={(e) => setFormData({ ...formData, tiempoReingresoHoras: parseInt(e.target.value) || 0 })}
-                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
-                    />
+                <div className="p-3 bg-amber-50 dark:bg-amber-950/40 rounded-xl border border-amber-200 dark:border-amber-800/80 space-y-2">
+                  {carenciaAutoDetected && (
+                    <div className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                      ✓ Carencia y REI completados con referencia Kiwi/SAG (editable según etiqueta)
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Carencia DGA/SAG (Días LMR):</label>
+                      <input
+                        type="number"
+                        value={formData.periodoCarenciaDias}
+                        onChange={(e) => {
+                          setCarenciaManualOverride(true);
+                          setCarenciaAutoDetected(false);
+                          setFormData({ ...formData, periodoCarenciaDias: parseInt(e.target.value) || 0 });
+                        }}
+                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-amber-900 dark:text-amber-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Reingreso (Horas REI):</label>
+                      <input
+                        type="number"
+                        value={formData.tiempoReingresoHoras}
+                        onChange={(e) => {
+                          setCarenciaManualOverride(true);
+                          setCarenciaAutoDetected(false);
+                          setFormData({ ...formData, tiempoReingresoHoras: parseInt(e.target.value) || 0 });
+                        }}
+                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
+                      />
+                    </div>
                   </div>
                 </div>
               )}
@@ -1312,24 +1358,39 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
 
               {/* Si es agroquímico */}
               {(formData.categoria === 'fitosanitario' || formData.categoria === 'fertilizante') && (
-                <div className="p-3 bg-amber-50 dark:bg-amber-950/40 rounded-xl border border-amber-200 dark:border-amber-800/80 grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Carencia (Días LMR):</label>
-                    <input
-                      type="number"
-                      value={formData.periodoCarenciaDias}
-                      onChange={(e) => setFormData({ ...formData, periodoCarenciaDias: parseInt(e.target.value) || 0 })}
-                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-amber-900 dark:text-amber-200"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Reingreso (Horas REI):</label>
-                    <input
-                      type="number"
-                      value={formData.tiempoReingresoHoras}
-                      onChange={(e) => setFormData({ ...formData, tiempoReingresoHoras: parseInt(e.target.value) || 0 })}
-                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
-                    />
+                <div className="p-3 bg-amber-50 dark:bg-amber-950/40 rounded-xl border border-amber-200 dark:border-amber-800/80 space-y-2">
+                  {carenciaAutoDetected && (
+                    <div className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                      ✓ Carencia y REI completados con referencia Kiwi/SAG (editable según etiqueta)
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Carencia (Días LMR):</label>
+                      <input
+                        type="number"
+                        value={formData.periodoCarenciaDias}
+                        onChange={(e) => {
+                          setCarenciaManualOverride(true);
+                          setCarenciaAutoDetected(false);
+                          setFormData({ ...formData, periodoCarenciaDias: parseInt(e.target.value) || 0 });
+                        }}
+                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-amber-900 dark:text-amber-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Reingreso (Horas REI):</label>
+                      <input
+                        type="number"
+                        value={formData.tiempoReingresoHoras}
+                        onChange={(e) => {
+                          setCarenciaManualOverride(true);
+                          setCarenciaAutoDetected(false);
+                          setFormData({ ...formData, tiempoReingresoHoras: parseInt(e.target.value) || 0 });
+                        }}
+                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
+                      />
+                    </div>
                   </div>
                 </div>
               )}

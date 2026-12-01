@@ -90,6 +90,10 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
   const [ingredienteActivo, setIngredienteActivo] = useState('');
   const [composicionQuimica, setComposicionQuimica] = useState('');
   const [ingredienteManualOverride, setIngredienteManualOverride] = useState(false);
+  const [carenciaManualDias, setCarenciaManualDias] = useState<number>(0);
+  const [reingresoManualHoras, setReingresoManualHoras] = useState<number>(0);
+  const [carenciaManualOverride, setCarenciaManualOverride] = useState(false);
+  const [carenciaAutoDetected, setCarenciaAutoDetected] = useState(false);
   const [sagSuggestions, setSagSuggestions] = useState<SagProductoOficial[]>([]);
   const [showSagDropdown, setShowSagDropdown] = useState(false);
   const [isSearchingSag, setIsSearchingSag] = useState(false);
@@ -190,6 +194,13 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
       setObservaciones(initialLabor.observaciones || '');
       setFotoEvidenciaDataUrl(initialLabor.fotoEvidenciaDataUrl || '');
       setPhotoError(null);
+      setCarenciaManualDias(initialLabor.periodoCarenciaDias ?? 0);
+      setReingresoManualHoras(initialLabor.reingresoHoras ?? 0);
+      setCarenciaManualOverride(
+        typeof initialLabor.periodoCarenciaDias === 'number' ||
+          typeof initialLabor.reingresoHoras === 'number'
+      );
+      setCarenciaAutoDetected(false);
     } else {
       const targetTipo = defaultTipoLabor || 'fitosanitario';
       const pId = defaultParcelaId || parcelas[0]?.id || '';
@@ -235,6 +246,10 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
       setFotoEvidenciaDataUrl('');
       setPhotoError(null);
       setIngredienteManualOverride(false);
+      setCarenciaManualDias(initialProd?.periodoCarenciaDias ?? 0);
+      setReingresoManualHoras(initialProd?.tiempoReingresoHoras ?? 0);
+      setCarenciaManualOverride(false);
+      setCarenciaAutoDetected(false);
     }
   }, [initialLabor, defaultParcelaId, defaultTipoLabor, isOpen]);
 
@@ -262,6 +277,16 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
         if (comp) setComposicionQuimica(comp);
       } else {
         if (match.ingredienteActivo) setIngredienteActivo(match.ingredienteActivo);
+        if (!carenciaManualOverride) {
+          if (typeof match.carenciaDias === 'number') {
+            setCarenciaManualDias(match.carenciaDias);
+            setCarenciaAutoDetected(true);
+          }
+          if (typeof match.reingresoHoras === 'number') {
+            setReingresoManualHoras(match.reingresoHoras);
+            setCarenciaAutoDetected(true);
+          }
+        }
       }
     },
   });
@@ -306,11 +331,20 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
   const handleSelectSagSuggestion = (item: SagProductoOficial) => {
     sagSuggestionSelectedRef.current = true;
     setIngredienteManualOverride(false);
+    setCarenciaManualOverride(false);
     setAutoIngredienteSource('sag_oficial');
     setShowSagDropdown(false);
     setSagSuggestions([]);
     setNombreInsumoManual(item.nombreComercial);
     setIngredienteActivo(item.ingredienteActivoFormateado);
+    if (typeof item.carenciaDias === 'number') {
+      setCarenciaManualDias(item.carenciaDias);
+      setCarenciaAutoDetected(true);
+    }
+    if (typeof item.reingresoHoras === 'number') {
+      setReingresoManualHoras(item.reingresoHoras);
+      setCarenciaAutoDetected(true);
+    }
   };
 
   if (!isOpen) return null;
@@ -322,7 +356,12 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
   const totalInsumoCalculado = Number((superficieBase * (Number(dosisPorHa) || 0)).toFixed(2));
   const unidadMostrada =
     selectedInsumo?.unidad || unidadManual || (tipoLabor === 'fertilizacion' ? 'Kg' : 'Litros');
-  const carenciaMostrada = selectedInsumo?.periodoCarenciaDias ?? 0;
+  const carenciaMostrada = selectedInsumo
+    ? (selectedInsumo.periodoCarenciaDias ?? 0)
+    : carenciaManualDias;
+  const reingresoMostrado = selectedInsumo
+    ? (selectedInsumo.tiempoReingresoHoras ?? 0)
+    : reingresoManualHoras;
   const evalPulverizacion = evaluarVentanaPulverizacion(climaActual);
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -490,7 +529,7 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
       tractoristaMaquinaria: isFitoOrFert ? tractoristaMaquinaria : undefined,
       aplicadorNombre: isFitoOrFert ? (aplicadorNombreFinal || registradoPor.trim() || undefined) : undefined,
       periodoCarenciaDias: isFito ? carenciaMostrada : 0,
-      reingresoHoras: isFito ? (selectedInsumo?.tiempoReingresoHoras ?? 0) : 0,
+      reingresoHoras: isFito ? reingresoMostrado : 0,
       objetivoPlagaEnfermedad: isFitoOrFert ? objetivoPlaga : undefined,
       volumenM3: isRiego ? Number(volumenM3) || 0 : undefined,
       litrosAgua: isRiego ? (Number(volumenM3) || 0) * 1000 : undefined,
@@ -746,6 +785,7 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
                           type="button"
                           onClick={() => {
                             setIngredienteManualOverride(false);
+                            setCarenciaManualOverride(false);
                             void triggerIngredienteLookup();
                           }}
                           className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold hover:bg-emerald-200 cursor-pointer"
@@ -812,10 +852,35 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
                   </span>
                 </div>
                 <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Carencia SAG:</label>
-                  <div className="p-2 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-amber-900 dark:text-amber-200">
-                    {carenciaMostrada > 0 ? `${carenciaMostrada} días LMR` : 'Sin carencia'}
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <label className="block font-bold text-stone-700 dark:text-stone-300">Carencia SAG:</label>
+                    {!selectedInsumo && carenciaAutoDetected && (
+                      <span className="text-[9px] font-bold text-emerald-700 dark:text-emerald-300">
+                        ✓ Ref.
+                      </span>
+                    )}
                   </div>
+                  {selectedInsumo ? (
+                    <div className="p-2 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-amber-900 dark:text-amber-200">
+                      {carenciaMostrada > 0 ? `${carenciaMostrada} días LMR` : 'Sin carencia'}
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1">
+                      <NumericInput
+                        integer
+                        min="0"
+                        value={carenciaManualDias}
+                        onChangeNumber={(val) => {
+                          setCarenciaManualOverride(true);
+                          setCarenciaAutoDetected(false);
+                          setCarenciaManualDias(val);
+                        }}
+                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold font-mono text-amber-900 dark:text-amber-200 tabular-nums text-xs"
+                        placeholder="0"
+                      />
+                      <span className="text-[10px] text-stone-500 dark:text-stone-400 font-semibold shrink-0">d</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
