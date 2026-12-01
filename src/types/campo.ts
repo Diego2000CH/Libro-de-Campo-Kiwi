@@ -401,39 +401,44 @@ export interface RegistroCosechaLote {
   observaciones?: string;
 }
 
+export type TipoOrdenTrabajo = 'fitosanitaria' | 'entrega_material_riego';
+
 export interface ProductoItemOrden {
   insumoId: string;
   nombreInsumo: string;
   categoria?: string;
+  categoriaMaterial?: string;
+  ubicacionBodega?: string;
   ingredienteActivoOComposicion?: string;
   numeroRegistroSAG?: string;
   dosisPorHa: number;
   totalProductoRequerido: number;
-  unidad: 'kg' | 'L' | 'unidades';
+  unidad: InsumoInventario['unidad'];
   carenciaDias: number;
   tiempoReingresoHoras: number;
 }
 
 export interface OrdenTrabajoFitosanitaria {
   id: string;
+  tipoOrden?: TipoOrdenTrabajo;
   codigoReceta: string;
   fechaEmision: string;
   fechaProgramada: string;
   
-  // Destino de la Aplicación: 'kiwi' | 'quinta_frutal' | 'vivero' | 'casa_patronal'
-  destinoAplicacion?: DestinoProducto;
+  // Destino de la Aplicación o Entrega: 'kiwi' | 'quinta_frutal' | 'vivero' | 'casa_patronal' | 'general'
+  destinoAplicacion?: DestinoProducto | 'general';
   
   // Si destino === 'kiwi', se seleccionan 1 o más cuarteles
   parcelaIds: string[];
   parcelasNombres: string[];
   
-  // Si destino !== 'kiwi' (Quinta Frutal, Vivero, Casa Patronal)
+  // Si destino !== 'kiwi' (Quinta Frutal, Vivero, Casa Patronal, General)
   nombreSectorNoKiwi?: string;
   
   superficieTotalHa: number;
-  objetivoFitosanitario: string; // ej. 'Control Psa Post-Poda', 'Botrytis Caída de Pétalos'
+  objetivoFitosanitario: string; // En fitosanitarias: objetivo; en entregas bodega riego: faena / motivo de entrega
   
-  // Lista de múltiples productos fitosanitarios/fertilizantes en la misma aplicación
+  // Lista de múltiples productos (fitosanitarios o materiales de bodega de riego)
   productos?: ProductoItemOrden[];
   
   // Campos del producto principal (compatibilidad)
@@ -445,12 +450,14 @@ export interface OrdenTrabajoFitosanitaria {
   volumenCaldoLHa: number;
   totalAguaAplicadaL?: number;
   totalProductoRequerido: number;
-  unidad: 'kg' | 'L' | 'unidades';
+  unidad: InsumoInventario['unidad'];
   
   eppRequerido: string[];
   tiempoReingresoHoras: number;
   carenciaDias: number;
   ingenieroAgronomoNombre: string;
+  destinatarioEntrega?: string;
+  recibidoPorFirma?: string;
   estado: 'pendiente' | 'en_proceso' | 'completada' | 'cancelada';
   descontadoInventario: boolean; // Descontado automáticamente al emitir la orden
   fechaDescuentoBodega?: string;

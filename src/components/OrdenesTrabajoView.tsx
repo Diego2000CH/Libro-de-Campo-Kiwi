@@ -1,42 +1,45 @@
-import React, { useState } from 'react';
-import { 
+import React, { useMemo, useState } from 'react';
+import {
   ClimaCondiciones,
-  OrdenTrabajoFitosanitaria, 
-  Parcela, 
-  InsumoInventario, 
+  OrdenTrabajoFitosanitaria,
+  Parcela,
+  InsumoInventario,
   UsuarioPredio,
   DestinoProducto,
   ProductoItemOrden,
-  ExplotacionAgricola
+  ExplotacionAgricola,
 } from '../types/campo';
-import { exportOrdenesTrabajoPDF } from '../utils/pdfExport';
+import {
+  exportOrdenesTrabajoPDF,
+  exportOrdenesMaterialesRiegoPDF,
+  esItemMaterialRiego,
+  esItemFitosanitario,
+} from '../utils/pdfExport';
 import {
   evaluarCarenciaVsCosecha,
   evaluarVentanaPulverizacion,
 } from '../utils/pulverizacionHelper';
 import { NumericInput } from './NumericInput';
-import { 
-  FileCheck2, 
-  Plus, 
-  CheckCircle2, 
-  Clock, 
-  ShieldCheck, 
-  AlertTriangle, 
-  Trash2, 
+import {
+  FileCheck2,
+  Plus,
+  CheckCircle2,
+  Clock,
+  ShieldCheck,
+  AlertTriangle,
+  Trash2,
   Edit3,
-  FileText,
-  UserCheck,
   Check,
   Package,
-  Layers,
   FlaskConical,
-  X,
-  Droplet,
-  ChevronRight,
   Info,
   Download,
   Wind,
-  Calendar
+  Calendar,
+  Wrench,
+  Search,
+  UserCheck,
+  ArrowRight,
 } from 'lucide-react';
 
 interface OrdenesTrabajoViewProps {
@@ -49,17 +52,63 @@ interface OrdenesTrabajoViewProps {
   onUpdateOrden?: (orden: OrdenTrabajoFitosanitaria) => void;
   onExecuteOrden: (ordenId: string, aplicadorNombre: string, firma: string) => void;
   onDeleteOrden: (id: string) => void;
+  onNavigateMateriales?: () => void;
   explotacion?: ExplotacionAgricola;
   clima?: ClimaCondiciones;
   canEdit?: boolean;
+}
+
+type SubTabOrden = 'fitosanitaria' | 'materiales_riego';
+type DestinoOrdenEntrega = DestinoProducto | 'general';
+
+interface MaterialEntregaDraftItem {
+  esManual: boolean;
+  insumoId: string;
+  nombreManual: string;
+  unidadManual: InsumoInventario['unidad'];
+  cantidad: number;
 }
 
 const DESTINOS_APLICACION: { id: DestinoProducto; label: string; icon: string }[] = [
   { id: 'kiwi', label: 'Kiwi Hayward', icon: '🥝' },
   { id: 'quinta_frutal', label: 'Quinta Frutal', icon: '🍎' },
   { id: 'vivero', label: 'Vivero de Plantas', icon: '🌱' },
-  { id: 'casa_patronal', label: 'Casa Patronal / Parque', icon: '🏡' }
+  { id: 'casa_patronal', label: 'Casa Patronal / Parque', icon: '🏡' },
 ];
+
+const DESTINOS_MATERIALES: { id: DestinoOrdenEntrega; label: string; icon: string }[] = [
+  { id: 'kiwi', label: 'Kiwi Hayward', icon: '🥝' },
+  { id: 'quinta_frutal', label: 'Quinta Frutal', icon: '🍎' },
+  { id: 'vivero', label: 'Vivero', icon: '🌱' },
+  { id: 'casa_patronal', label: 'Casa Patronal', icon: '🏡' },
+  { id: 'general', label: 'Infraestructura / Predio', icon: '💧' },
+];
+
+const FAENAS_SUGERIDAS_MATERIALES = [
+  'Amarra de cargadores y brotes',
+  'Reparación líneas de riego por goteo',
+  'Tensado de alambres y parrón',
+  'Reposición herramientas y EPP',
+];
+
+const UNIDADES_MATERIAL_ENTREGA: InsumoInventario['unidad'][] = [
+  'rollos',
+  'unidades',
+  'metros',
+  'pares',
+  'kg',
+  'L',
+];
+
+const CAT_MATERIAL_LABEL: Record<string, string> = {
+  insumo_riego: 'Insumos de Riego',
+  alambre_estructura: 'Alambres & Estructura',
+  polin_madera: 'Polines & Maderas',
+  malla_cobertor: 'Mallas & Cobertores',
+  herramienta_equipo: 'Herramientas & Equipos',
+  epp_seguridad: 'EPP & Seguridad',
+  otro: 'Ferretería & Otros',
+};
 
 export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
   ordenes,
@@ -71,31 +120,86 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
   onUpdateOrden,
   onExecuteOrden,
   onDeleteOrden,
+  onNavigateMateriales,
   explotacion,
   clima,
-  canEdit = true
+  canEdit = true,
 }) => {
+  const [subTab, setSubTab] = useState<SubTabOrden>('fitosanitaria');
+
+  // Modales compartidos / edición / eliminación / ejecución
   const [isNewOrdenOpen, setIsNewOrdenOpen] = useState(false);
+  const [isNewMaterialOrdenOpen, setIsNewMaterialOrdenOpen] = useState(false);
   const [isEditOrdenOpen, setIsEditOrdenOpen] = useState(false);
   const [editingOrden, setEditingOrden] = useState<OrdenTrabajoFitosanitaria | null>(null);
   const [ordenToDelete, setOrdenToDelete] = useState<OrdenTrabajoFitosanitaria | null>(null);
 
-  const [executingOrdenId, setExecutingOrdenId] = useState<string | null>(null);
+  const [executingOrden, setExecutingOrden] = useState<OrdenTrabajoFitosanitaria | null>(null);
   const [aplicadorSeleccionado, setAplicadorSeleccionado] = useState(
     usuarios.find((u) => u.rol === 'aplicador_sag')?.nombre || activeUser?.nombre || ''
   );
   const [firmaDigital, setFirmaDigital] = useState('Aplicador Autorizado SAG');
+  const [receptorConfirmacion, setReceptorConfirmacion] = useState('');
+  const [firmaRecepcionMaterial, setFirmaRecepcionMaterial] = useState('Material recibido conforme en bodega');
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Filtrar solo los productos aptos para recetas (Fitosanitarios, Enmiendas y Fertilizantes)
-  const productosFitoDisponibles = inventario.filter((item) => {
-    if (item.categoriaBodega === 'material_riego') return false;
-    if (item.categoriaBodega === 'fitosanitario') return true;
-    const fitoTypes = ['fungicida', 'bactericida', 'insecticida_acaricida', 'fertilizante_foliar', 'fertilizante_suelo', 'herbicida', 'coadyuvante', 'rompedor_dormancia', 'enmienda'];
-    return fitoTypes.includes(item.tipo) || item.categoria === 'fitosanitario' || item.categoria === 'fertilizante';
-  });
+  // Separación estricta entre Recetas Fitosanitarias y Entregas de Bodega de Riego/Materiales
+  const ordenesFitosanitarias = useMemo(
+    () => ordenes.filter((o) => o.tipoOrden !== 'entrega_material_riego'),
+    [ordenes]
+  );
+  const ordenesMaterialesRiego = useMemo(
+    () => ordenes.filter((o) => o.tipoOrden === 'entrega_material_riego'),
+    [ordenes]
+  );
 
-  // Estado del Formulario de NUEVA Orden
+  const pendientesFitoCount = useMemo(
+    () => ordenesFitosanitarias.filter((o) => o.estado === 'pendiente' || o.estado === 'en_proceso').length,
+    [ordenesFitosanitarias]
+  );
+  const pendientesMaterialCount = useMemo(
+    () => ordenesMaterialesRiego.filter((o) => o.estado === 'pendiente' || o.estado === 'en_proceso').length,
+    [ordenesMaterialesRiego]
+  );
+
+  // Inventarios separados por bodega
+  const productosFitoDisponibles = useMemo(
+    () => inventario.filter(esItemFitosanitario),
+    [inventario]
+  );
+  const materialesRiegoDisponibles = useMemo(
+    () => inventario.filter(esItemMaterialRiego),
+    [inventario]
+  );
+
+  // Filtros de la pestaña Entregas Bodega de Riego & Materiales
+  const [materialSearch, setMaterialSearch] = useState('');
+  const [materialEstadoFilter, setMaterialEstadoFilter] = useState<'todas' | 'pendientes' | 'completadas'>('todas');
+
+  const ordenesMaterialesFiltradas = useMemo(() => {
+    const q = materialSearch.trim().toLowerCase();
+    return ordenesMaterialesRiego.filter((o) => {
+      if (materialEstadoFilter === 'pendientes' && o.estado === 'completada') return false;
+      if (materialEstadoFilter === 'completadas' && o.estado !== 'completada') return false;
+      if (!q) return true;
+      const productosTxt = (o.productos || []).map((p) => p.nombreInsumo).join(' ');
+      const haystack = [
+        o.codigoReceta,
+        o.objetivoFitosanitario,
+        o.nombreInsumo,
+        productosTxt,
+        o.destinatarioEntrega || '',
+        o.aplicadorNombre || '',
+        (o.parcelasNombres || []).join(' '),
+        o.nombreSectorNoKiwi || '',
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [ordenesMaterialesRiego, materialSearch, materialEstadoFilter]);
+
+  // ==================== ESTADO FORMULARIO FITOSANITARIO ====================
   const [destinoSeleccionado, setDestinoSeleccionado] = useState<DestinoProducto>('kiwi');
   const [selectedCuartelIds, setSelectedCuartelIds] = useState<string[]>(parcelas[0]?.id ? [parcelas[0].id] : []);
   const [nombreSectorNoKiwi, setNombreSectorNoKiwi] = useState<string>('');
@@ -110,44 +214,72 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     usuarios.find((u) => u.rol === 'aplicador_sag')?.nombre || ''
   );
   const [observacionesTecnicas, setObservacionesTecnicas] = useState<string>('');
-
-  // Lista de Productos en la Mezcla (múltiples productos por aplicación)
-  const [productosMezcla, setProductosMezcla] = useState<{
-    insumoId: string;
-    dosisPorHa: number;
-  }[]>([
+  const [productosMezcla, setProductosMezcla] = useState<{ insumoId: string; dosisPorHa: number }[]>([
     {
-      insumoId: productosFitoDisponibles[0]?.id || inventario[0]?.id || '',
-      dosisPorHa: 2.5
-    }
+      insumoId: productosFitoDisponibles[0]?.id || '',
+      dosisPorHa: 2.5,
+    },
   ]);
 
-  // Superficie Total Calculada
-  const superficieTotalCalculada = destinoSeleccionado === 'kiwi'
-    ? Number(
-        selectedCuartelIds.reduce((sum, id) => {
-          const p = parcelas.find((item) => item.id === id);
-          return sum + (p?.superficieHa || 0);
-        }, 0).toFixed(2)
-      )
-    : Number(superficieNoKiwiHa || 0);
+  // ==================== ESTADO FORMULARIO ENTREGA BODEGA RIEGO / MATERIALES ====================
+  const [matDestino, setMatDestino] = useState<DestinoOrdenEntrega>('kiwi');
+  const [matCuartelIds, setMatCuartelIds] = useState<string[]>(parcelas[0]?.id ? [parcelas[0].id] : []);
+  const [matSectorTexto, setMatSectorTexto] = useState<string>('Sistema de Riego / Predio General');
+  const [matFaenaMotivo, setMatFaenaMotivo] = useState<string>('');
+  const [matEntregadoA, setMatEntregadoA] = useState<string>('');
+  const [matFechaEntrega, setMatFechaEntrega] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [matEstadoInicial, setMatEstadoInicial] = useState<'completada' | 'en_proceso'>('completada');
+  const [matObservaciones, setMatObservaciones] = useState<string>('');
+  const [matBuscadorProducto, setMatBuscadorProducto] = useState<string>('');
+  const [matItemsEntrega, setMatItemsEntrega] = useState<MaterialEntregaDraftItem[]>([
+    {
+      esManual: materialesRiegoDisponibles.length === 0,
+      insumoId: materialesRiegoDisponibles[0]?.id || '',
+      nombreManual: '',
+      unidadManual: 'rollos',
+      cantidad: 1,
+    },
+  ]);
+  const [matFormError, setMatFormError] = useState<string | null>(null);
 
-  // Toggle de selección de cuarteles cuando destino === 'kiwi'
+  // Superficie Total Calculada (Fitosanitario)
+  const superficieTotalCalculada =
+    destinoSeleccionado === 'kiwi'
+      ? Number(
+          selectedCuartelIds
+            .reduce((sum, id) => {
+              const p = parcelas.find((item) => item.id === id);
+              return sum + (p?.superficieHa || 0);
+            }, 0)
+            .toFixed(2)
+        )
+      : Number(superficieNoKiwiHa || 0);
+
   const handleToggleCuartel = (cuartelId: string) => {
     setSelectedCuartelIds((prev) => {
       if (prev.includes(cuartelId)) {
-        if (prev.length === 1) return prev; // Mantener al menos 1 cuartel
+        if (prev.length === 1) return prev;
         return prev.filter((id) => id !== cuartelId);
       }
       return [...prev, cuartelId];
     });
   };
 
-  // Agregar otro producto a la mezcla
+  const handleToggleMatCuartel = (cuartelId: string) => {
+    setMatCuartelIds((prev) => {
+      if (prev.includes(cuartelId)) {
+        if (prev.length === 1) return prev;
+        return prev.filter((id) => id !== cuartelId);
+      }
+      return [...prev, cuartelId];
+    });
+  };
+
+  // Mezcla fitosanitaria
   const handleAddProductoMezcla = () => {
-    const primerDisponible = productosFitoDisponibles.find(
-      (p) => !productosMezcla.some((m) => m.insumoId === p.id)
-    ) || productosFitoDisponibles[0] || inventario[0];
+    const primerDisponible =
+      productosFitoDisponibles.find((p) => !productosMezcla.some((m) => m.insumoId === p.id)) ||
+      productosFitoDisponibles[0];
 
     if (!primerDisponible) return;
 
@@ -155,19 +287,17 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       ...prev,
       {
         insumoId: primerDisponible.id,
-        dosisPorHa: primerDisponible.categoriaFito === 'coadyuvante' ? 0.5 : 1.0
-      }
+        dosisPorHa: primerDisponible.categoriaFito === 'coadyuvante' ? 0.5 : 1.0,
+      },
     ]);
   };
 
-  // Remover producto de la mezcla
   const handleRemoveProductoMezcla = (index: number) => {
     if (productosMezcla.length <= 1) return;
     setProductosMezcla((prev) => prev.filter((_, idx) => idx !== index));
   };
 
-  // Actualizar producto en la mezcla
-  const handleUpdateProductoMezcla = (index: number, field: 'insumoId' | 'dosisPorHa', value: any) => {
+  const handleUpdateProductoMezcla = (index: number, field: 'insumoId' | 'dosisPorHa', value: string | number) => {
     setProductosMezcla((prev) => {
       const copy = [...prev];
       copy[index] = { ...copy[index], [field]: value };
@@ -175,7 +305,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     });
   };
 
-  // Apertura modal nuevo con reseteo
+  // Apertura modal nueva receta fitosanitaria
   const handleOpenNewOrden = () => {
     setFormError(null);
     setDestinoSeleccionado('kiwi');
@@ -190,14 +320,73 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     setObservacionesTecnicas('');
     setProductosMezcla([
       {
-        insumoId: productosFitoDisponibles[0]?.id || inventario[0]?.id || '',
-        dosisPorHa: 1.0
-      }
+        insumoId: productosFitoDisponibles[0]?.id || '',
+        dosisPorHa: 1.0,
+      },
     ]);
     setIsNewOrdenOpen(true);
   };
 
-  // Creación de la Orden
+  // Apertura modal nueva orden de entrega Bodega de Riego & Materiales
+  const handleOpenNewMaterialOrden = () => {
+    setMatFormError(null);
+    setMatDestino(parcelas.length > 0 ? 'kiwi' : 'general');
+    setMatCuartelIds(parcelas[0]?.id ? [parcelas[0].id] : []);
+    setMatSectorTexto('Sistema de Riego / Predio General');
+    setMatFaenaMotivo('');
+    setMatEntregadoA('');
+    setMatFechaEntrega(new Date().toISOString().split('T')[0]);
+    setMatEstadoInicial('completada');
+    setMatObservaciones('');
+    setMatBuscadorProducto('');
+    const primerMat = materialesRiegoDisponibles[0];
+    setMatItemsEntrega([
+      {
+        esManual: !primerMat,
+        insumoId: primerMat?.id || '',
+        nombreManual: '',
+        unidadManual: 'rollos',
+        cantidad: 1,
+      },
+    ]);
+    setIsNewMaterialOrdenOpen(true);
+  };
+
+  const handleAddMaterialEntregaRow = () => {
+    const siguiente =
+      materialesRiegoDisponibles.find(
+        (m) => !matItemsEntrega.some((row) => !row.esManual && row.insumoId === m.id)
+      ) || materialesRiegoDisponibles[0];
+
+    setMatItemsEntrega((prev) => [
+      ...prev,
+      {
+        esManual: !siguiente,
+        insumoId: siguiente?.id || '',
+        nombreManual: '',
+        unidadManual: 'unidades',
+        cantidad: 1,
+      },
+    ]);
+  };
+
+  const handleRemoveMaterialEntregaRow = (index: number) => {
+    if (matItemsEntrega.length <= 1) return;
+    setMatItemsEntrega((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  const handleUpdateMaterialEntregaRow = (
+    index: number,
+    patch: Partial<MaterialEntregaDraftItem>
+  ) => {
+    setMatItemsEntrega((prev) => {
+      const copy = [...prev];
+      copy[index] = { ...copy[index], ...patch };
+      return copy;
+    });
+  };
+
+  // Creación de Orden Fitosanitaria
   const handleCrearOrden = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -212,23 +401,23 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       return;
     }
 
-    // Construir lista de productos con cálculos
     const productosOrden: ProductoItemOrden[] = productosMezcla
       .map((item) => {
-        const ins = inventario.find((i) => i.id === item.insumoId) || productosFitoDisponibles[0];
+        const ins = productosFitoDisponibles.find((i) => i.id === item.insumoId);
         if (!ins) return null;
         const totalReq = Number((superficieTotalCalculada * item.dosisPorHa).toFixed(2));
         return {
           insumoId: ins.id,
           nombreInsumo: ins.nombreComercial,
           categoria: ins.categoriaFito || ins.tipo,
-          ingredienteActivoOComposicion: ins.composicionFertilizante || ins.ingredienteActivo || ins.especificacionTecnica || '',
+          ingredienteActivoOComposicion:
+            ins.composicionFertilizante || ins.ingredienteActivo || ins.especificacionTecnica || '',
           numeroRegistroSAG: ins.numeroRegistroSAG || 'SAG',
           dosisPorHa: Number(item.dosisPorHa),
           totalProductoRequerido: totalReq,
-          unidad: (ins.unidad === 'kg' || ins.unidad === 'L' || ins.unidad === 'unidades') ? ins.unidad : 'kg',
+          unidad: ins.unidad || 'kg',
           carenciaDias: ins.periodoCarenciaDias || 0,
-          tiempoReingresoHoras: ins.tiempoReingresoHoras || 0
+          tiempoReingresoHoras: ins.tiempoReingresoHoras || 0,
         } as ProductoItemOrden;
       })
       .filter((x): x is ProductoItemOrden => x !== null);
@@ -243,9 +432,10 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     const maxReingreso = Math.max(...productosOrden.map((p) => p.tiempoReingresoHoras), 0);
     const totalAguaCalculadaL = Number((superficieTotalCalculada * (Number(volumenCaldoLHa) || 0)).toFixed(0));
 
-    const nombresCuarteles = destinoSeleccionado === 'kiwi'
-      ? selectedCuartelIds.map((id) => parcelas.find((p) => p.id === id)?.nombre || id)
-      : [nombreSectorNoKiwi];
+    const nombresCuarteles =
+      destinoSeleccionado === 'kiwi'
+        ? selectedCuartelIds.map((id) => parcelas.find((p) => p.id === id)?.nombre || id)
+        : [nombreSectorNoKiwi];
 
     const evalVentana = evaluarVentanaPulverizacion(clima);
     const fechaProg = fechaProgramada || new Date().toISOString().split('T')[0];
@@ -257,6 +447,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
 
     const nuevaOrden: OrdenTrabajoFitosanitaria = {
       id: `ot-${Date.now()}`,
+      tipoOrden: 'fitosanitaria',
       codigoReceta: `REC-AGR-2026-${Math.floor(10 + Math.random() * 89)}`,
       fechaEmision: new Date().toISOString().split('T')[0],
       fechaProgramada: fechaProg,
@@ -267,10 +458,12 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       superficieTotalHa: superficieTotalCalculada,
       objetivoFitosanitario,
       productos: productosOrden,
-      // Compatibilidad con campos raíz
       insumoId: primerProd.insumoId,
       nombreInsumo: productosOrden.map((p) => p.nombreInsumo).join(' + '),
-      ingredienteActivo: productosOrden.map((p) => p.ingredienteActivoOComposicion).filter(Boolean).join(' + '),
+      ingredienteActivo: productosOrden
+        .map((p) => p.ingredienteActivoOComposicion)
+        .filter(Boolean)
+        .join(' + '),
       numeroRegistroSAG: productosOrden.map((p) => p.numeroRegistroSAG).join(' / '),
       dosisPorHa: primerProd.dosisPorHa,
       volumenCaldoLHa: Number(volumenCaldoLHa),
@@ -282,14 +475,14 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
         'Máscara doble filtro Vapores y Polvos',
         'Guantes de nitrilo puño largo',
         'Botas de goma PVC',
-        'Antiparras de ventilación indirecta'
+        'Antiparras de ventilación indirecta',
       ],
       tiempoReingresoHoras: maxReingreso,
       carenciaDias: maxCarencia,
       ingenieroAgronomoNombre: activeUser?.nombre || 'Responsable Técnico',
       aplicadorNombre: aplicadorOrdenNuevo.trim() || undefined,
       estado: 'en_proceso',
-      descontadoInventario: true, // Se descuentan todos los productos al emitir la orden
+      descontadoInventario: true,
       fechaDescuentoBodega: new Date().toISOString().split('T')[0],
       observacionesTecnicas,
       ventanaPulverizacionEstado: clima ? evalVentana.estado : undefined,
@@ -309,6 +502,144 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     setIsNewOrdenOpen(false);
   };
 
+  // Creación de Orden de Entrega Bodega Riego & Materiales
+  const handleCrearOrdenMaterial = (e: React.FormEvent) => {
+    e.preventDefault();
+    setMatFormError(null);
+
+    if (matDestino === 'kiwi' && matCuartelIds.length === 0 && parcelas.length > 0) {
+      setMatFormError('Seleccione al menos un cuartel de Kiwi o cambie el destino de la entrega.');
+      return;
+    }
+
+    if (matDestino !== 'kiwi' && !matSectorTexto.trim()) {
+      setMatFormError('Indique el sector o destino donde se utilizarán los materiales.');
+      return;
+    }
+
+    if (!matFaenaMotivo.trim()) {
+      setMatFormError('Ingrese la faena o motivo de la entrega (ej. Amarra de cargadores).');
+      return;
+    }
+
+    const itemsConstruidos: ProductoItemOrden[] = [];
+    for (const row of matItemsEntrega) {
+      const qty = Number(row.cantidad);
+      if (!Number.isFinite(qty) || qty <= 0) {
+        setMatFormError('Todas las cantidades a entregar deben ser mayores a 0.');
+        return;
+      }
+
+      if (row.esManual) {
+        const nombre = row.nombreManual.trim();
+        if (!nombre) {
+          setMatFormError('Ingrese el nombre del material o seleccione un producto de Bodega de Riego.');
+          return;
+        }
+        itemsConstruidos.push({
+          insumoId: '',
+          nombreInsumo: nombre,
+          categoria: 'otro',
+          categoriaMaterial: 'otro',
+          ubicacionBodega: 'Entrega puntual (no descontado de bodega)',
+          ingredienteActivoOComposicion: 'Material sin registro previo en bodega',
+          numeroRegistroSAG: 'N/A',
+          dosisPorHa: qty,
+          totalProductoRequerido: Number(qty.toFixed(2)),
+          unidad: row.unidadManual,
+          carenciaDias: 0,
+          tiempoReingresoHoras: 0,
+        });
+      } else {
+        const ins = materialesRiegoDisponibles.find((m) => m.id === row.insumoId);
+        if (!ins) {
+          setMatFormError('Seleccione un material válido de la Bodega de Riego & Materiales.');
+          return;
+        }
+        const catKey = ins.categoriaMaterial || ins.categoria || ins.tipo;
+        itemsConstruidos.push({
+          insumoId: ins.id,
+          nombreInsumo: ins.nombreComercial,
+          categoria: catKey,
+          categoriaMaterial: CAT_MATERIAL_LABEL[catKey] || catKey,
+          ubicacionBodega: ins.ubicacionBodega || 'Bodega Riego & Materiales',
+          ingredienteActivoOComposicion: ins.especificacionTecnica || ins.fabricante || '',
+          numeroRegistroSAG: 'BODEGA-RIEGO',
+          dosisPorHa: qty,
+          totalProductoRequerido: Number(qty.toFixed(2)),
+          unidad: ins.unidad,
+          carenciaDias: 0,
+          tiempoReingresoHoras: 0,
+        });
+      }
+    }
+
+    if (itemsConstruidos.length === 0) {
+      setMatFormError('Debe agregar al menos un material para entregar.');
+      return;
+    }
+
+    const primerMat = itemsConstruidos[0];
+    const nombresCuarteles =
+      matDestino === 'kiwi'
+        ? matCuartelIds.map((id) => parcelas.find((p) => p.id === id)?.nombre || id)
+        : [matSectorTexto.trim()];
+
+    const receptorNombre = matEntregadoA.trim() || 'Cuadrilla de Terreno';
+    const fechaEnt = matFechaEntrega || new Date().toISOString().split('T')[0];
+    const superficieRef =
+      matDestino === 'kiwi'
+        ? Number(
+            matCuartelIds
+              .reduce((sum, id) => sum + (parcelas.find((p) => p.id === id)?.superficieHa || 0), 0)
+              .toFixed(2)
+          )
+        : 0;
+
+    const nuevaOrdenMat: OrdenTrabajoFitosanitaria = {
+      id: `ot-mat-${Date.now()}`,
+      tipoOrden: 'entrega_material_riego',
+      codigoReceta: `ORD-MAT-2026-${Math.floor(10 + Math.random() * 89)}`,
+      fechaEmision: new Date().toISOString().split('T')[0],
+      fechaProgramada: fechaEnt,
+      destinoAplicacion: matDestino,
+      parcelaIds: matDestino === 'kiwi' ? matCuartelIds : [],
+      parcelasNombres: nombresCuarteles,
+      nombreSectorNoKiwi: matDestino !== 'kiwi' ? matSectorTexto.trim() : undefined,
+      superficieTotalHa: superficieRef,
+      objetivoFitosanitario: matFaenaMotivo.trim(),
+      productos: itemsConstruidos,
+      insumoId: primerMat.insumoId,
+      nombreInsumo: itemsConstruidos.map((p) => `${p.nombreInsumo} (${p.totalProductoRequerido} ${p.unidad})`).join(' + '),
+      ingredienteActivo: '',
+      numeroRegistroSAG: 'BODEGA-RIEGO',
+      dosisPorHa: primerMat.totalProductoRequerido,
+      volumenCaldoLHa: 0,
+      totalAguaAplicadaL: 0,
+      totalProductoRequerido: primerMat.totalProductoRequerido,
+      unidad: primerMat.unidad,
+      eppRequerido: [],
+      tiempoReingresoHoras: 0,
+      carenciaDias: 0,
+      ingenieroAgronomoNombre: activeUser?.nombre || 'Encargado de Bodega / Campo',
+      destinatarioEntrega: receptorNombre,
+      aplicadorNombre: receptorNombre,
+      recibidoPorFirma: matEstadoInicial === 'completada' ? 'Entrega confirmada al emitir orden' : undefined,
+      aplicadorFirma: matEstadoInicial === 'completada' ? 'Entrega confirmada al emitir orden' : undefined,
+      fechaEjecucion: matEstadoInicial === 'completada' ? fechaEnt : undefined,
+      estado: matEstadoInicial,
+      descontadoInventario: itemsConstruidos.some((i) => Boolean(i.insumoId)),
+      fechaDescuentoBodega: itemsConstruidos.some((i) => Boolean(i.insumoId))
+        ? new Date().toISOString().split('T')[0]
+        : undefined,
+      observacionesTecnicas: matObservaciones.trim() || undefined,
+    };
+
+    onAddOrden(nuevaOrdenMat);
+    setIsNewMaterialOrdenOpen(false);
+    setSubTab('materiales_riego');
+  };
+
   // Abrir Modal de Edición
   const handleOpenEdit = (orden: OrdenTrabajoFitosanitaria) => {
     setEditingOrden(orden);
@@ -325,342 +656,1285 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     setEditingOrden(null);
   };
 
-  const handleConfirmarEjecucion = (ordenId: string) => {
-    onExecuteOrden(ordenId, aplicadorSeleccionado, firmaDigital);
-    setExecutingOrdenId(null);
+  const handleOpenExecute = (orden: OrdenTrabajoFitosanitaria) => {
+    setExecutingOrden(orden);
+    if (orden.tipoOrden === 'entrega_material_riego') {
+      setReceptorConfirmacion(orden.destinatarioEntrega || orden.aplicadorNombre || activeUser?.nombre || '');
+      setFirmaRecepcionMaterial('Material recibido conforme en terreno');
+    } else {
+      if (orden.aplicadorNombre) setAplicadorSeleccionado(orden.aplicadorNombre);
+    }
   };
+
+  const handleConfirmarEjecucion = () => {
+    if (!executingOrden) return;
+    if (executingOrden.tipoOrden === 'entrega_material_riego') {
+      onExecuteOrden(
+        executingOrden.id,
+        receptorConfirmacion.trim() || 'Receptor en Terreno',
+        firmaRecepcionMaterial.trim() || 'Entregado conforme'
+      );
+    } else {
+      onExecuteOrden(executingOrden.id, aplicadorSeleccionado, firmaDigital);
+    }
+    setExecutingOrden(null);
+  };
+
+  const materialesCatalogoFiltrados = useMemo(() => {
+    const q = matBuscadorProducto.trim().toLowerCase();
+    if (!q) return materialesRiegoDisponibles;
+    return materialesRiegoDisponibles.filter((m) => {
+      const txt = `${m.nombreComercial} ${m.especificacionTecnica || ''} ${m.fabricante || ''} ${m.ubicacionBodega || ''}`.toLowerCase();
+      return txt.includes(q);
+    });
+  }, [materialesRiegoDisponibles, matBuscadorProducto]);
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-5 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs">
-        <div>
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950/60 text-purple-900 dark:text-purple-200 text-[10px] font-bold uppercase tracking-wider mb-1">
-            <FileCheck2 className="w-3 h-3 text-purple-700 dark:text-purple-400" />
-            Recetas Agronómicas Oficiales SAG / BPA
-          </div>
-          <h1 className="text-xl sm:text-2xl font-black text-stone-900 dark:text-stone-100 tracking-tight">
-            Órdenes de Trabajo Fitosanitarias
-          </h1>
-          <p className="text-xs text-stone-500 dark:text-stone-400">
-            Prescripción fitopatológica para <strong>Kiwi Hayward (multi-cuartel)</strong>, Quinta Frutal, Vivero o Casa Patronal, con mezcla de <strong>múltiples productos</strong> y descuento automático de bodega.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap self-start sm:self-center">
+      {/* Selector de Tipo de Órdenes (Separadas entre Recetas Fitosanitarias y Bodega de Riego / Materiales) */}
+      <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-2 shadow-2xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <button
             type="button"
-            onClick={() => exportOrdenesTrabajoPDF(ordenes, explotacion)}
-            className="px-3.5 py-2 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 rounded-xl text-xs font-bold shadow-2xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+            onClick={() => setSubTab('fitosanitaria')}
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-between gap-2 cursor-pointer transition-all ${
+              subTab === 'fitosanitaria'
+                ? 'bg-purple-950 text-white shadow-xs'
+                : 'bg-stone-50 dark:bg-stone-800/70 text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+            }`}
           >
-            <Download className="w-4 h-4 text-purple-800 dark:text-purple-300" />
-            <span>Exportar PDF ({ordenes.length})</span>
+            <span className="flex items-center gap-2 min-w-0">
+              <FlaskConical className={`w-4 h-4 shrink-0 ${subTab === 'fitosanitaria' ? 'text-purple-300' : 'text-purple-700 dark:text-purple-400'}`} />
+              <span className="truncate">Recetas Fitosanitarias (SAG)</span>
+            </span>
+            <span className="flex items-center gap-1.5 shrink-0">
+              {pendientesFitoCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-stone-950 text-[10px] font-black">
+                  {pendientesFitoCount} pend.
+                </span>
+              )}
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] font-black ${
+                  subTab === 'fitosanitaria'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-stone-200 dark:bg-stone-700 text-stone-800 dark:text-stone-200'
+                }`}
+              >
+                {ordenesFitosanitarias.length}
+              </span>
+            </span>
           </button>
 
-          {canEdit && (
-            <button
-              onClick={handleOpenNewOrden}
-              className="px-3.5 py-2 bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-4 h-4 stroke-[2.5]" />
-              <span>Emitir Nueva Receta Fitosanitaria</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setSubTab('materiales_riego')}
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-between gap-2 cursor-pointer transition-all ${
+              subTab === 'materiales_riego'
+                ? 'bg-blue-950 text-white shadow-xs'
+                : 'bg-stone-50 dark:bg-stone-800/70 text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+            }`}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <Wrench className={`w-4 h-4 shrink-0 ${subTab === 'materiales_riego' ? 'text-blue-300' : 'text-blue-700 dark:text-blue-400'}`} />
+              <span className="truncate">Entregas Bodega Riego & Materiales</span>
+            </span>
+            <span className="flex items-center gap-1.5 shrink-0">
+              {pendientesMaterialCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-stone-950 text-[10px] font-black">
+                  {pendientesMaterialCount} pend.
+                </span>
+              )}
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] font-black ${
+                  subTab === 'materiales_riego'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-stone-200 dark:bg-stone-700 text-stone-800 dark:text-stone-200'
+                }`}
+              >
+                {ordenesMaterialesRiego.length}
+              </span>
+            </span>
+          </button>
         </div>
       </div>
 
-      {/* Tarjeta Informativa de Descuento Automático de Bodega */}
-      <div className="p-4 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/80 rounded-2xl flex items-center justify-between gap-3 text-xs text-emerald-950 dark:text-emerald-100">
-        <div className="flex items-center gap-2.5">
-          <Package className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-          <div>
-            <strong className="font-bold">Descuento Multiproducto de Bodega Automatizado:</strong>
-            <p className="text-[11px] text-emerald-800 dark:text-emerald-300 mt-0.5">
-              Al emitir cada orden, todos los insumos de la mezcla se descuentan automáticamente del stock de bodega según la superficie tratada y la dosis prescrita.
-            </p>
+      {/* ==================== PESTAÑA 1: RECETAS FITOSANITARIAS ==================== */}
+      {subTab === 'fitosanitaria' && (
+        <>
+          {/* Header */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-5 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs">
+            <div>
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950/60 text-purple-900 dark:text-purple-200 text-[10px] font-bold uppercase tracking-wider mb-1">
+                <FileCheck2 className="w-3 h-3 text-purple-700 dark:text-purple-400" />
+                Recetas Agronómicas Oficiales SAG / BPA
+              </div>
+              <h1 className="text-xl sm:text-2xl font-black text-stone-900 dark:text-stone-100 tracking-tight">
+                Órdenes de Trabajo Fitosanitarias
+              </h1>
+              <p className="text-xs text-stone-500 dark:text-stone-400">
+                Prescripción fitopatológica para <strong>Kiwi Hayward (multi-cuartel)</strong>, Quinta Frutal, Vivero o Casa Patronal, con mezcla de <strong>múltiples productos</strong> y descuento automático de bodega.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap self-start sm:self-center">
+              <button
+                type="button"
+                onClick={() => exportOrdenesTrabajoPDF(ordenesFitosanitarias, explotacion)}
+                className="px-3.5 py-2 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 rounded-xl text-xs font-bold shadow-2xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              >
+                <Download className="w-4 h-4 text-purple-800 dark:text-purple-300" />
+                <span>Exportar PDF ({ordenesFitosanitarias.length})</span>
+              </button>
+
+              {canEdit && (
+                <button
+                  onClick={handleOpenNewOrden}
+                  className="px-3.5 py-2 bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-4 h-4 stroke-[2.5]" />
+                  <span>Emitir Nueva Receta Fitosanitaria</span>
+                </button>
+              )}
+            </div>
           </div>
-        </div>
-        <span className="px-2.5 py-1 rounded-full bg-emerald-200 dark:bg-emerald-900/50 text-emerald-900 dark:text-emerald-200 font-bold text-[10px] uppercase shrink-0">
-          Trazabilidad SAG Activa
-        </span>
-      </div>
 
-      {/* Lista de Órdenes de Trabajo Emitidas */}
-      <div className="space-y-4">
-        {ordenes.map((orden) => {
-          const isCompletada = orden.estado === 'completada';
-          const destino = orden.destinoAplicacion || 'kiwi';
-          const cfgDestino = DESTINOS_APLICACION.find((d) => d.id === destino);
-          const listaProductos = orden.productos && orden.productos.length > 0
-            ? orden.productos
-            : [
-                {
-                  insumoId: orden.insumoId,
-                  nombreInsumo: orden.nombreInsumo,
-                  categoria: 'fitosanitario',
-                  ingredienteActivoOComposicion: orden.ingredienteActivo,
-                  numeroRegistroSAG: orden.numeroRegistroSAG,
-                  dosisPorHa: orden.dosisPorHa,
-                  totalProductoRequerido: orden.totalProductoRequerido,
-                  unidad: orden.unidad,
-                  carenciaDias: orden.carenciaDias,
-                  tiempoReingresoHoras: orden.tiempoReingresoHoras
-                }
-              ];
-
-          return (
-            <div
-              key={orden.id}
-              className={`bg-white dark:bg-stone-900 rounded-2xl border p-5 shadow-2xs transition-all space-y-4 ${
-                isCompletada ? 'border-emerald-200 dark:border-emerald-800/80' : 'border-amber-300 dark:border-amber-700 ring-1 ring-amber-200 dark:ring-amber-800/60'
-              }`}
-            >
-              {/* Header de la tarjeta */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-stone-100 dark:border-stone-800 pb-3">
-                <div className="flex items-center gap-2.5">
-                  <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-mono font-bold text-xs ${
-                    isCompletada ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
-                  }`}>
-                    {isCompletada ? <CheckCircle2 className="w-5 h-5" /> : <Clock className="w-5 h-5 animate-pulse" />}
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono font-bold text-sm text-stone-900 dark:text-stone-100">{orden.codigoReceta}</span>
-                      
-                      {/* Destino Tag */}
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 flex items-center gap-1 border border-emerald-200 dark:border-emerald-800/80">
-                        <span>{cfgDestino?.icon}</span>
-                        <span>{cfgDestino?.label}</span>
-                      </span>
-
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                        isCompletada ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
-                      }`}>
-                        {orden.estado === 'completada' ? 'Aplicado en Terreno' : 'Pendiente / En Proceso'}
-                      </span>
-
-                      {orden.descontadoInventario && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 dark:bg-blue-950/40 text-blue-900 dark:text-blue-200 border border-blue-200 dark:border-blue-800/80 flex items-center gap-1">
-                          <Package className="w-3 h-3 text-blue-700 dark:text-blue-400" />
-                          Stock Descontado en Bodega
-                        </span>
-                      )}
-
-                      {orden.ventanaPulverizacionEstado && (
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 border ${
-                            orden.ventanaPulverizacionEstado === 'No Apta'
-                              ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border-rose-300 dark:border-rose-700'
-                              : orden.ventanaPulverizacionEstado === 'Precaucion'
-                              ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 border-amber-300 dark:border-amber-700'
-                              : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/80'
-                          }`}
-                        >
-                          <Wind className="w-3 h-3" />
-                          Pulverización: {orden.ventanaPulverizacionEstado}
-                        </span>
-                      )}
-
-                      {orden.alertaCarenciaSuperaCosecha && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-100 dark:bg-rose-950/60 text-rose-900 dark:text-rose-200 border border-rose-300 dark:border-rose-700 flex items-center gap-1">
-                          <AlertTriangle className="w-3 h-3 text-rose-700 dark:text-rose-400" />
-                          Carencia LMR Supera Cosecha ({orden.fechaCosechaEstimadaRef})
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
-                      Emitida el {orden.fechaEmision} por <strong>{orden.ingenieroAgronomoNombre}</strong>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Acciones de la orden */}
-                <div className="flex items-center gap-2 self-start sm:self-center">
-                  {!isCompletada ? (
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {orden.aplicadorNombre && (
-                        <span className="text-[11px] text-stone-600 dark:text-stone-400">
-                          Aplicador: <strong className="text-stone-900 dark:text-stone-100">{orden.aplicadorNombre}</strong>
-                        </span>
-                      )}
-                      {canEdit && (
-                        <button
-                          onClick={() => {
-                            if (orden.aplicadorNombre) setAplicadorSeleccionado(orden.aplicadorNombre);
-                            setExecutingOrdenId(orden.id);
-                          }}
-                          className="px-3.5 py-1.5 bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Check className="w-3.5 h-3.5 stroke-[3]" />
-                          Finalizar Aplicación
-                        </button>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="text-right text-[11px] text-stone-500 dark:text-stone-400">
-                      <div>Aplicador: <strong className="text-emerald-950 dark:text-emerald-100">{orden.aplicadorNombre}</strong></div>
-                      <div className="text-[10px] text-stone-400">{orden.fechaEjecucion}</div>
-                    </div>
-                  )}
-
-                  {canEdit && (
-                    <>
-                      <button
-                        onClick={() => handleOpenEdit(orden)}
-                        className="px-2.5 py-1.5 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
-                        title="Editar receta fitosanitaria"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        <span>Editar</span>
-                      </button>
-
-                      <button
-                        onClick={() => setOrdenToDelete(orden)}
-                        className="px-2.5 py-1.5 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-400 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
-                        title="Eliminar receta"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Eliminar</span>
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {/* Información de Destino y Cuarteles */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200/80 dark:border-stone-800">
-                  <div className="text-[10px] text-stone-400 font-bold uppercase">
-                    {destino === 'kiwi' ? 'Cuarteles de Kiwi Tratados' : 'Sector / Zona Tratada'}
-                  </div>
-                  <div className="font-bold text-stone-900 dark:text-stone-100 mt-0.5">
-                    {(orden.parcelasNombres || []).join(', ') || 'Cuarteles de Kiwi'}
-                  </div>
-                  <div className="text-[11px] text-emerald-800 dark:text-emerald-300 font-bold mt-0.5 font-mono tabular-nums">
-                    Superficie Total: {orden.superficieTotalHa} ha
-                  </div>
-                </div>
-
-                <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200/80 dark:border-stone-800">
-                  <div className="text-[10px] text-stone-400 font-bold uppercase">Objetivo & Agua Aplicada</div>
-                  <div className="font-bold text-stone-900 dark:text-stone-100 mt-0.5">{orden.objetivoFitosanitario}</div>
-                  <div className="text-[11px] text-cyan-950 dark:text-cyan-100 font-bold font-mono tabular-nums mt-0.5">
-                    Total Agua:{' '}
-                    {(
-                      orden.totalAguaAplicadaL ??
-                      Number((orden.superficieTotalHa * (orden.volumenCaldoLHa || 1000)).toFixed(0))
-                    ).toLocaleString('es-CL')}{' '}
-                    L{' '}
-                    <span className="font-normal text-stone-500 dark:text-stone-400">
-                      ({orden.volumenCaldoLHa || 1000} L/ha)
-                    </span>
-                  </div>
-                  {orden.ingredienteActivo && (
-                    <div className="text-[11px] text-purple-900 dark:text-purple-200 font-semibold mt-0.5 truncate" title={orden.ingredienteActivo}>
-                      Ing. Activo: {orden.ingredienteActivo}
-                    </div>
-                  )}
-                </div>
-
-                <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200/80 dark:border-stone-800">
-                  <div className="text-[10px] text-stone-400 font-bold uppercase">Carencia, Reingreso & Aplicador</div>
-                  <div className="font-bold text-amber-900 dark:text-amber-200 mt-0.5 font-mono tabular-nums">
-                    Carencia LMR: {orden.carenciaDias} días · REI: {orden.tiempoReingresoHoras}h
-                  </div>
-                  <div className="text-[11px] text-stone-700 dark:text-stone-300 mt-0.5">
-                    Aplicador: <strong>{orden.aplicadorNombre || 'Por confirmar al ejecutar'}</strong>
-                  </div>
-                </div>
-              </div>
-
-              {/* TABLA DE PRODUCTOS EN LA MEZCLA */}
+          {/* Tarjeta Informativa */}
+          <div className="p-4 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/80 rounded-2xl flex items-center justify-between gap-3 text-xs text-emerald-950 dark:text-emerald-100">
+            <div className="flex items-center gap-2.5">
+              <Package className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[11px] font-bold text-stone-700 dark:text-stone-300 flex items-center gap-1.5 uppercase">
-                    <FlaskConical className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
-                    Mezcla de Productos en Tanque ({listaProductos.length} insumos):
-                  </span>
-                  <span className="text-[10px] text-stone-400 font-mono">
-                    Descuento total calculado según superficie
-                  </span>
-                </div>
-
-                <div className="overflow-x-auto rounded-xl border border-stone-200 dark:border-stone-800">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-stone-50 dark:bg-stone-800/70 text-[10px] text-stone-500 dark:text-stone-400 uppercase font-bold border-b border-stone-200 dark:border-stone-800">
-                      <tr>
-                        <th className="p-2.5">Producto Prescrito</th>
-                        <th className="p-2.5">Ingrediente Activo / Composición</th>
-                        <th className="p-2.5">Reg. SAG</th>
-                        <th className="p-2.5 text-right">Dosis / Ha</th>
-                        <th className="p-2.5 text-right font-black text-emerald-950 dark:text-emerald-100">Total Descontado</th>
-                        <th className="p-2.5 text-center">Carencia</th>
-                        <th className="p-2.5 text-center">REI</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-stone-100 dark:divide-stone-800 bg-white dark:bg-stone-900">
-                      {listaProductos.map((prod, idx) => (
-                        <tr key={idx} className="hover:bg-stone-50/70 dark:hover:bg-stone-800/70">
-                          <td className="p-2.5 font-bold text-stone-900 dark:text-stone-100">
-                            {prod.nombreInsumo}
-                            {prod.categoria && (
-                              <span className="ml-1.5 px-1.5 py-0.2 rounded text-[9px] font-semibold bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-400 uppercase">
-                                {prod.categoria.replace('_', ' ')}
-                              </span>
-                            )}
-                          </td>
-                          <td className="p-2.5 text-stone-600 dark:text-stone-400 font-mono text-[11px]">
-                            {prod.ingredienteActivoOComposicion || 'N/A'}
-                          </td>
-                          <td className="p-2.5 font-mono text-[11px] text-stone-500 dark:text-stone-400">
-                            {prod.numeroRegistroSAG || 'SAG'}
-                          </td>
-                          <td className="p-2.5 text-right font-bold text-stone-800 dark:text-stone-200">
-                            {prod.dosisPorHa} {prod.unidad}/ha
-                          </td>
-                          <td className="p-2.5 text-right font-black text-emerald-900 dark:text-emerald-200 bg-emerald-50/50 dark:bg-emerald-950/40">
-                            {prod.totalProductoRequerido} {prod.unidad}
-                          </td>
-                          <td className="p-2.5 text-center font-bold text-amber-900 dark:text-amber-200">
-                            {prod.carenciaDias}d
-                          </td>
-                          <td className="p-2.5 text-center text-stone-600 dark:text-stone-400">
-                            {prod.tiempoReingresoHoras}h
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {/* EPP Requerido y Observaciones */}
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs pt-2 border-t border-stone-100 dark:border-stone-800 text-stone-600 dark:text-stone-400">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-bold text-stone-700 dark:text-stone-300 flex items-center gap-1">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
-                    EPP Obligatorio:
-                  </span>
-                  {orden.eppRequerido.map((epp, idx) => (
-                    <span key={idx} className="px-2 py-0.5 bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 rounded-md text-[10px]">
-                      {epp}
-                    </span>
-                  ))}
-                </div>
-
-                {orden.observacionesTecnicas && (
-                  <div className="text-[11px] text-stone-500 dark:text-stone-400 italic">
-                    "{orden.observacionesTecnicas}"
-                  </div>
-                )}
+                <strong className="font-bold">Descuento Multiproducto de Bodega Automatizado:</strong>
+                <p className="text-[11px] text-emerald-800 dark:text-emerald-300 mt-0.5">
+                  Al emitir cada orden, todos los insumos de la mezcla se descuentan automáticamente del stock de bodega según la superficie tratada y la dosis prescrita.
+                </p>
               </div>
             </div>
-          );
-        })}
-      </div>
+            <span className="px-2.5 py-1 rounded-full bg-emerald-200 dark:bg-emerald-900/50 text-emerald-900 dark:text-emerald-200 font-bold text-[10px] uppercase shrink-0">
+              Trazabilidad SAG Activa
+            </span>
+          </div>
 
-      {/* MODAL: Emitir Nueva Receta Fitosanitaria Multiproducto */}
+          {/* Lista de Órdenes Fitosanitarias */}
+          {ordenesFitosanitarias.length === 0 ? (
+            <div className="p-8 bg-white dark:bg-stone-900 rounded-2xl border border-dashed border-stone-300 dark:border-stone-700 text-center space-y-2">
+              <FlaskConical className="w-8 h-8 text-purple-600 dark:text-purple-400 mx-auto" />
+              <div className="text-sm font-bold text-stone-800 dark:text-stone-200">
+                No hay recetas fitosanitarias emitidas
+              </div>
+              <p className="text-xs text-stone-500 dark:text-stone-400 max-w-md mx-auto">
+                Emite una orden fitosanitaria para prescribir aplicaciones y descontar stock de la Bodega Fitosanitaria.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {ordenesFitosanitarias.map((orden) => {
+                const isCompletada = orden.estado === 'completada';
+                const destino = orden.destinoAplicacion || 'kiwi';
+                const cfgDestino = DESTINOS_APLICACION.find((d) => d.id === destino);
+                const listaProductos =
+                  orden.productos && orden.productos.length > 0
+                    ? orden.productos
+                    : [
+                        {
+                          insumoId: orden.insumoId,
+                          nombreInsumo: orden.nombreInsumo,
+                          categoria: 'fitosanitario',
+                          ingredienteActivoOComposicion: orden.ingredienteActivo,
+                          numeroRegistroSAG: orden.numeroRegistroSAG,
+                          dosisPorHa: orden.dosisPorHa,
+                          totalProductoRequerido: orden.totalProductoRequerido,
+                          unidad: orden.unidad,
+                          carenciaDias: orden.carenciaDias,
+                          tiempoReingresoHoras: orden.tiempoReingresoHoras,
+                        },
+                      ];
+
+                return (
+                  <div
+                    key={orden.id}
+                    className={`bg-white dark:bg-stone-900 rounded-2xl border p-5 shadow-2xs transition-all space-y-4 ${
+                      isCompletada
+                        ? 'border-emerald-200 dark:border-emerald-800/80'
+                        : 'border-amber-300 dark:border-amber-700 ring-1 ring-amber-200 dark:ring-amber-800/60'
+                    }`}
+                  >
+                    {/* Header tarjeta */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-stone-100 dark:border-stone-800 pb-3">
+                      <div className="flex items-center gap-2.5">
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center font-mono font-bold text-xs ${
+                            isCompletada
+                              ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                              : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                          }`}
+                        >
+                          {isCompletada ? <CheckCircle2 className="w-5 h-5" /> : <Clock className="w-5 h-5 animate-pulse" />}
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono font-bold text-sm text-stone-900 dark:text-stone-100">
+                              {orden.codigoReceta}
+                            </span>
+
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 flex items-center gap-1 border border-emerald-200 dark:border-emerald-800/80">
+                              <span>{cfgDestino?.icon}</span>
+                              <span>{cfgDestino?.label}</span>
+                            </span>
+
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                isCompletada
+                                  ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                                  : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                              }`}
+                            >
+                              {orden.estado === 'completada' ? 'Aplicado en Terreno' : 'Pendiente / En Proceso'}
+                            </span>
+
+                            {orden.descontadoInventario && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 dark:bg-blue-950/40 text-blue-900 dark:text-blue-200 border border-blue-200 dark:border-blue-800/80 flex items-center gap-1">
+                                <Package className="w-3 h-3 text-blue-700 dark:text-blue-400" />
+                                Stock Descontado en Bodega
+                              </span>
+                            )}
+
+                            {orden.ventanaPulverizacionEstado && (
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 border ${
+                                  orden.ventanaPulverizacionEstado === 'No Apta'
+                                    ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border-rose-300 dark:border-rose-700'
+                                    : orden.ventanaPulverizacionEstado === 'Precaucion'
+                                    ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 border-amber-300 dark:border-amber-700'
+                                    : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/80'
+                                }`}
+                              >
+                                <Wind className="w-3 h-3" />
+                                Pulverización: {orden.ventanaPulverizacionEstado}
+                              </span>
+                            )}
+
+                            {orden.alertaCarenciaSuperaCosecha && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-100 dark:bg-rose-950/60 text-rose-900 dark:text-rose-200 border border-rose-300 dark:border-rose-700 flex items-center gap-1">
+                                <AlertTriangle className="w-3 h-3 text-rose-700 dark:text-rose-400" />
+                                Carencia LMR Supera Cosecha ({orden.fechaCosechaEstimadaRef})
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
+                            Emitida el {orden.fechaEmision} por <strong>{orden.ingenieroAgronomoNombre}</strong>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Acciones */}
+                      <div className="flex items-center gap-2 self-start sm:self-center">
+                        {!isCompletada ? (
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {orden.aplicadorNombre && (
+                              <span className="text-[11px] text-stone-600 dark:text-stone-400">
+                                Aplicador: <strong className="text-stone-900 dark:text-stone-100">{orden.aplicadorNombre}</strong>
+                              </span>
+                            )}
+                            {canEdit && (
+                              <button
+                                onClick={() => handleOpenExecute(orden)}
+                                className="px-3.5 py-1.5 bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5 stroke-[3]" />
+                                Finalizar Aplicación
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="text-right text-[11px] text-stone-500 dark:text-stone-400">
+                            <div>
+                              Aplicador: <strong className="text-emerald-950 dark:text-emerald-100">{orden.aplicadorNombre}</strong>
+                            </div>
+                            <div className="text-[10px] text-stone-400">{orden.fechaEjecucion}</div>
+                          </div>
+                        )}
+
+                        {canEdit && (
+                          <>
+                            <button
+                              onClick={() => handleOpenEdit(orden)}
+                              className="px-2.5 py-1.5 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                              title="Editar receta fitosanitaria"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>Editar</span>
+                            </button>
+
+                            <button
+                              onClick={() => setOrdenToDelete(orden)}
+                              className="px-2.5 py-1.5 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-400 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                              title="Eliminar receta"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Eliminar</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Información de Destino y Cuarteles */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                      <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200/80 dark:border-stone-800">
+                        <div className="text-[10px] text-stone-400 font-bold uppercase">
+                          {destino === 'kiwi' ? 'Cuarteles de Kiwi Tratados' : 'Sector / Zona Tratada'}
+                        </div>
+                        <div className="font-bold text-stone-900 dark:text-stone-100 mt-0.5">
+                          {(orden.parcelasNombres || []).join(', ') || 'Cuarteles de Kiwi'}
+                        </div>
+                        <div className="text-[11px] text-emerald-800 dark:text-emerald-300 font-bold mt-0.5 font-mono tabular-nums">
+                          Superficie Total: {orden.superficieTotalHa} ha
+                        </div>
+                      </div>
+
+                      <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200/80 dark:border-stone-800">
+                        <div className="text-[10px] text-stone-400 font-bold uppercase">Objetivo & Agua Aplicada</div>
+                        <div className="font-bold text-stone-900 dark:text-stone-100 mt-0.5">{orden.objetivoFitosanitario}</div>
+                        <div className="text-[11px] text-cyan-950 dark:text-cyan-100 font-bold font-mono tabular-nums mt-0.5">
+                          Total Agua:{' '}
+                          {(
+                            orden.totalAguaAplicadaL ??
+                            Number((orden.superficieTotalHa * (orden.volumenCaldoLHa || 1000)).toFixed(0))
+                          ).toLocaleString('es-CL')}{' '}
+                          L{' '}
+                          <span className="font-normal text-stone-500 dark:text-stone-400">
+                            ({orden.volumenCaldoLHa || 1000} L/ha)
+                          </span>
+                        </div>
+                        {orden.ingredienteActivo && (
+                          <div
+                            className="text-[11px] text-purple-900 dark:text-purple-200 font-semibold mt-0.5 truncate"
+                            title={orden.ingredienteActivo}
+                          >
+                            Ing. Activo: {orden.ingredienteActivo}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200/80 dark:border-stone-800">
+                        <div className="text-[10px] text-stone-400 font-bold uppercase">Carencia, Reingreso & Aplicador</div>
+                        <div className="font-bold text-amber-900 dark:text-amber-200 mt-0.5 font-mono tabular-nums">
+                          Carencia LMR: {orden.carenciaDias} días · REI: {orden.tiempoReingresoHoras}h
+                        </div>
+                        <div className="text-[11px] text-stone-700 dark:text-stone-300 mt-0.5">
+                          Aplicador: <strong>{orden.aplicadorNombre || 'Por confirmar al ejecutar'}</strong>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* TABLA DE PRODUCTOS EN LA MEZCLA */}
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className="text-[11px] font-bold text-stone-700 dark:text-stone-300 flex items-center gap-1.5 uppercase">
+                          <FlaskConical className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                          Mezcla de Productos en Tanque ({listaProductos.length} insumos):
+                        </span>
+                        <span className="text-[10px] text-stone-400 font-mono">
+                          Descuento total calculado según superficie
+                        </span>
+                      </div>
+
+                      <div className="overflow-x-auto rounded-xl border border-stone-200 dark:border-stone-800">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-stone-50 dark:bg-stone-800/70 text-[10px] text-stone-500 dark:text-stone-400 uppercase font-bold border-b border-stone-200 dark:border-stone-800">
+                            <tr>
+                              <th className="p-2.5">Producto Prescrito</th>
+                              <th className="p-2.5">Ingrediente Activo / Composición</th>
+                              <th className="p-2.5">Reg. SAG</th>
+                              <th className="p-2.5 text-right">Dosis / Ha</th>
+                              <th className="p-2.5 text-right font-black text-emerald-950 dark:text-emerald-100">Total Descontado</th>
+                              <th className="p-2.5 text-center">Carencia</th>
+                              <th className="p-2.5 text-center">REI</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-stone-100 dark:divide-stone-800 bg-white dark:bg-stone-900">
+                            {listaProductos.map((prod, idx) => (
+                              <tr key={idx} className="hover:bg-stone-50/70 dark:hover:bg-stone-800/70">
+                                <td className="p-2.5 font-bold text-stone-900 dark:text-stone-100">
+                                  {prod.nombreInsumo}
+                                  {prod.categoria && (
+                                    <span className="ml-1.5 px-1.5 py-0.2 rounded text-[9px] font-semibold bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-400 uppercase">
+                                      {prod.categoria.replace('_', ' ')}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="p-2.5 text-stone-600 dark:text-stone-400 font-mono text-[11px]">
+                                  {prod.ingredienteActivoOComposicion || 'N/A'}
+                                </td>
+                                <td className="p-2.5 font-mono text-[11px] text-stone-500 dark:text-stone-400">
+                                  {prod.numeroRegistroSAG || 'SAG'}
+                                </td>
+                                <td className="p-2.5 text-right font-bold text-stone-800 dark:text-stone-200">
+                                  {prod.dosisPorHa} {prod.unidad}/ha
+                                </td>
+                                <td className="p-2.5 text-right font-black text-emerald-900 dark:text-emerald-200 bg-emerald-50/50 dark:bg-emerald-950/40">
+                                  {prod.totalProductoRequerido} {prod.unidad}
+                                </td>
+                                <td className="p-2.5 text-center font-bold text-amber-900 dark:text-amber-200">
+                                  {prod.carenciaDias}d
+                                </td>
+                                <td className="p-2.5 text-center text-stone-600 dark:text-stone-400">
+                                  {prod.tiempoReingresoHoras}h
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    {/* EPP Requerido y Observaciones */}
+                    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs pt-2 border-t border-stone-100 dark:border-stone-800 text-stone-600 dark:text-stone-400">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-stone-700 dark:text-stone-300 flex items-center gap-1">
+                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                          EPP Obligatorio:
+                        </span>
+                        {orden.eppRequerido.map((epp, idx) => (
+                          <span key={idx} className="px-2 py-0.5 bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 rounded-md text-[10px]">
+                            {epp}
+                          </span>
+                        ))}
+                      </div>
+
+                      {orden.observacionesTecnicas && (
+                        <div className="text-[11px] text-stone-500 dark:text-stone-400 italic">
+                          "{orden.observacionesTecnicas}"
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ==================== PESTAÑA 2: ENTREGAS BODEGA RIEGO & MATERIALES ==================== */}
+      {subTab === 'materiales_riego' && (
+        <>
+          {/* Header */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-5 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs">
+            <div>
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950/60 text-blue-900 dark:text-blue-200 text-[10px] font-bold uppercase tracking-wider mb-1">
+                <Wrench className="w-3 h-3 text-blue-700 dark:text-blue-400" />
+                Vales y Órdenes de Bodega de Riego & Materiales
+              </div>
+              <h1 className="text-xl sm:text-2xl font-black text-stone-900 dark:text-stone-100 tracking-tight">
+                Órdenes de Entrega — Bodega Riego & Materiales
+              </h1>
+              <p className="text-xs text-stone-500 dark:text-stone-400">
+                Órdenes aparte para entregar materiales de bodega de riego y pañol (ej. <strong>cinta amarra viña</strong>, goteros, tuberías, alambres, polines, herramientas y EPP) con descuento directo de inventario.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap self-start sm:self-center">
+              <button
+                type="button"
+                onClick={() => exportOrdenesMaterialesRiegoPDF(ordenesMaterialesRiego, explotacion)}
+                className="px-3.5 py-2 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 rounded-xl text-xs font-bold shadow-2xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              >
+                <Download className="w-4 h-4 text-blue-800 dark:text-blue-300" />
+                <span>Exportar PDF ({ordenesMaterialesRiego.length})</span>
+              </button>
+
+              {canEdit && (
+                <button
+                  onClick={handleOpenNewMaterialOrden}
+                  className="px-3.5 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-4 h-4 stroke-[2.5]" />
+                  <span>Nueva Orden Entrega Riego / Materiales</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Banner Informativo Bodega Riego */}
+          <div className="p-4 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/80 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-blue-950 dark:text-blue-100">
+            <div className="flex items-center gap-2.5">
+              <Package className="w-5 h-5 text-blue-700 dark:text-blue-400 shrink-0" />
+              <div>
+                <strong className="font-bold">Control de Salida desde Bodega Riego & Pañol ({materialesRiegoDisponibles.length} productos disponibles):</strong>
+                <p className="text-[11px] text-blue-800 dark:text-blue-300 mt-0.5">
+                  Las cantidades entregadas en estas órdenes se rebajan automáticamente del stock de Bodega Materiales & Riego sin mezclarse con las recetas fitosanitarias SAG.
+                </p>
+              </div>
+            </div>
+            {onNavigateMateriales && (
+              <button
+                type="button"
+                onClick={onNavigateMateriales}
+                className="px-3 py-1.5 rounded-xl bg-white dark:bg-stone-900 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-blue-900 dark:text-blue-200 border border-blue-300 dark:border-blue-700 font-bold text-[11px] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center"
+              >
+                <span>Ver Bodega Riego & Materiales</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Buscador y Filtros */}
+          <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-3.5 shadow-2xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 text-xs">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
+              <input
+                type="text"
+                value={materialSearch}
+                onChange={(e) => setMaterialSearch(e.target.value)}
+                placeholder="Buscar por material (ej. cinta amarra), receptor, faena o cuartel..."
+                className="w-full pl-9 pr-3 py-2 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-blue-700 dark:text-stone-100"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {[
+                { id: 'todas', label: `Todas (${ordenesMaterialesRiego.length})` },
+                { id: 'pendientes', label: `Pendientes (${pendientesMaterialCount})` },
+                { id: 'completadas', label: `Entregadas (${ordenesMaterialesRiego.length - pendientesMaterialCount})` },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setMaterialEstadoFilter(f.id as 'todas' | 'pendientes' | 'completadas')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                    materialEstadoFilter === f.id
+                      ? 'bg-blue-900 text-white'
+                      : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Listado de Órdenes de Entrega de Materiales & Riego */}
+          {ordenesMaterialesFiltradas.length === 0 ? (
+            <div className="p-8 bg-white dark:bg-stone-900 rounded-2xl border border-dashed border-stone-300 dark:border-stone-700 text-center space-y-3">
+              <Wrench className="w-9 h-9 text-blue-700 dark:text-blue-400 mx-auto" />
+              <div>
+                <div className="text-sm font-bold text-stone-900 dark:text-stone-100">
+                  {ordenesMaterialesRiego.length === 0
+                    ? 'Aún no hay órdenes de entrega de Bodega de Riego & Materiales'
+                    : 'No hay entregas que coincidan con el filtro'}
+                </div>
+                <p className="text-xs text-stone-500 dark:text-stone-400 max-w-md mx-auto mt-1">
+                  Registra aquí las salidas de materiales como cinta amarra viña, goteros, alambres, polines, mallas o herramientas hacia el campo.
+                </p>
+              </div>
+              {canEdit && ordenesMaterialesRiego.length === 0 && (
+                <button
+                  type="button"
+                  onClick={handleOpenNewMaterialOrden}
+                  className="px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Crear Primera Orden de Entrega</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {ordenesMaterialesFiltradas.map((orden) => {
+                const isCompletada = orden.estado === 'completada';
+                const destino = (orden.destinoAplicacion || 'general') as DestinoOrdenEntrega;
+                const cfgDestino = DESTINOS_MATERIALES.find((d) => d.id === destino) || DESTINOS_MATERIALES[4];
+                const listaMateriales =
+                  orden.productos && orden.productos.length > 0
+                    ? orden.productos
+                    : [
+                        {
+                          insumoId: orden.insumoId,
+                          nombreInsumo: orden.nombreInsumo,
+                          categoriaMaterial: 'Material de Bodega',
+                          ubicacionBodega: 'Bodega Riego & Materiales',
+                          ingredienteActivoOComposicion: '',
+                          dosisPorHa: orden.totalProductoRequerido,
+                          totalProductoRequerido: orden.totalProductoRequerido,
+                          unidad: orden.unidad,
+                          carenciaDias: 0,
+                          tiempoReingresoHoras: 0,
+                        },
+                      ];
+                const receptor = orden.destinatarioEntrega || orden.aplicadorNombre || 'Por confirmar';
+
+                return (
+                  <div
+                    key={orden.id}
+                    className={`bg-white dark:bg-stone-900 rounded-2xl border p-5 shadow-2xs transition-all space-y-4 ${
+                      isCompletada
+                        ? 'border-blue-200 dark:border-blue-800/80'
+                        : 'border-amber-300 dark:border-amber-700 ring-1 ring-amber-200 dark:ring-amber-800/60'
+                    }`}
+                  >
+                    {/* Header tarjeta material */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-stone-100 dark:border-stone-800 pb-3">
+                      <div className="flex items-center gap-2.5">
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center font-mono font-bold text-xs ${
+                            isCompletada
+                              ? 'bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300'
+                              : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                          }`}
+                        >
+                          {isCompletada ? <CheckCircle2 className="w-5 h-5" /> : <Clock className="w-5 h-5" />}
+                        </div>
+
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono font-bold text-sm text-stone-900 dark:text-stone-100">
+                              {orden.codigoReceta}
+                            </span>
+
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-900 dark:text-blue-200 flex items-center gap-1 border border-blue-200 dark:border-blue-800/80">
+                              <span>{cfgDestino.icon}</span>
+                              <span>{cfgDestino.label}</span>
+                            </span>
+
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                isCompletada
+                                  ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                                  : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                              }`}
+                            >
+                              {isCompletada ? 'Entregado / Recibido' : 'Pendiente de Retiro'}
+                            </span>
+
+                            {orden.descontadoInventario ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-cyan-50 dark:bg-cyan-950/40 text-cyan-900 dark:text-cyan-200 border border-cyan-200 dark:border-cyan-800/80 flex items-center gap-1">
+                                <Package className="w-3 h-3 text-cyan-700 dark:text-cyan-400" />
+                                Descontado de Bodega Riego
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-400 border border-stone-200 dark:border-stone-700">
+                                Entrega Puntual (Manual)
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
+                            Emitida el {orden.fechaEmision} por <strong>{orden.ingenieroAgronomoNombre}</strong>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 self-start sm:self-center flex-wrap">
+                        {!isCompletada && canEdit && (
+                          <button
+                            onClick={() => handleOpenExecute(orden)}
+                            className="px-3.5 py-1.5 bg-blue-900 hover:bg-blue-800 text-white rounded-xl text-xs font-bold shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5 stroke-[3]" />
+                            Confirmar Entrega
+                          </button>
+                        )}
+
+                        {canEdit && (
+                          <>
+                            <button
+                              onClick={() => handleOpenEdit(orden)}
+                              className="px-2.5 py-1.5 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                              title="Editar orden de entrega"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>Editar</span>
+                            </button>
+
+                            <button
+                              onClick={() => setOrdenToDelete(orden)}
+                              className="px-2.5 py-1.5 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-400 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                              title="Eliminar orden de entrega"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Eliminar</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Resumen de Destino, Faena y Receptor */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                      <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200/80 dark:border-stone-800">
+                        <div className="text-[10px] text-stone-400 font-bold uppercase">
+                          {destino === 'kiwi' ? 'Cuarteles de Destino' : 'Sector / Área Destino'}
+                        </div>
+                        <div className="font-bold text-stone-900 dark:text-stone-100 mt-0.5">
+                          {(orden.parcelasNombres || []).join(', ') || orden.nombreSectorNoKiwi || 'General Predio'}
+                        </div>
+                        {orden.superficieTotalHa > 0 && (
+                          <div className="text-[11px] text-blue-800 dark:text-blue-300 font-semibold mt-0.5 font-mono tabular-nums">
+                            Superficie Ref.: {orden.superficieTotalHa} ha
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200/80 dark:border-stone-800">
+                        <div className="text-[10px] text-stone-400 font-bold uppercase">Faena / Motivo de Entrega</div>
+                        <div className="font-bold text-stone-900 dark:text-stone-100 mt-0.5">{orden.objetivoFitosanitario}</div>
+                        <div className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5 flex items-center gap-1">
+                          <Calendar className="w-3 h-3" />
+                          <span>Fecha entrega: {orden.fechaEjecucion || orden.fechaProgramada}</span>
+                        </div>
+                      </div>
+
+                      <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200/80 dark:border-stone-800">
+                        <div className="text-[10px] text-stone-400 font-bold uppercase">Entregado a (Receptor)</div>
+                        <div className="font-bold text-blue-950 dark:text-blue-100 mt-0.5 flex items-center gap-1.5">
+                          <UserCheck className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" />
+                          <span>{receptor}</span>
+                        </div>
+                        {(orden.recibidoPorFirma || orden.aplicadorFirma) && (
+                          <div className="text-[11px] text-emerald-800 dark:text-emerald-300 mt-0.5">
+                            {orden.recibidoPorFirma || orden.aplicadorFirma}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Tabla de Materiales Entregados */}
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className="text-[11px] font-bold text-stone-700 dark:text-stone-300 flex items-center gap-1.5 uppercase">
+                          <Wrench className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
+                          Detalle de Materiales Entregados ({listaMateriales.length} ítem{listaMateriales.length !== 1 ? 's' : ''}):
+                        </span>
+                      </div>
+
+                      <div className="overflow-x-auto rounded-xl border border-stone-200 dark:border-stone-800">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-stone-50 dark:bg-stone-800/70 text-[10px] text-stone-500 dark:text-stone-400 uppercase font-bold border-b border-stone-200 dark:border-stone-800">
+                            <tr>
+                              <th className="p-2.5">Material / Producto</th>
+                              <th className="p-2.5">Categoría / Ubicación</th>
+                              <th className="p-2.5">Especificación</th>
+                              <th className="p-2.5 text-right font-black text-blue-950 dark:text-blue-100">Cantidad Entregada</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-stone-100 dark:divide-stone-800 bg-white dark:bg-stone-900">
+                            {listaMateriales.map((mat, idx) => (
+                              <tr key={idx} className="hover:bg-stone-50/70 dark:hover:bg-stone-800/70">
+                                <td className="p-2.5 font-bold text-stone-900 dark:text-stone-100">
+                                  {mat.nombreInsumo}
+                                </td>
+                                <td className="p-2.5 text-stone-600 dark:text-stone-400 text-[11px]">
+                                  <span className="font-semibold text-stone-700 dark:text-stone-300">
+                                    {mat.categoriaMaterial || CAT_MATERIAL_LABEL[mat.categoria || ''] || 'Material Bodega'}
+                                  </span>
+                                  {mat.ubicacionBodega && (
+                                    <span className="block text-[10px] text-stone-400">{mat.ubicacionBodega}</span>
+                                  )}
+                                </td>
+                                <td className="p-2.5 text-stone-600 dark:text-stone-400 text-[11px]">
+                                  {mat.ingredienteActivoOComposicion || '—'}
+                                </td>
+                                <td className="p-2.5 text-right font-black text-blue-950 dark:text-blue-100 bg-blue-50/50 dark:bg-blue-950/30 font-mono tabular-nums">
+                                  {mat.totalProductoRequerido} {mat.unidad}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    {orden.observacionesTecnicas && (
+                      <div className="text-[11px] text-stone-500 dark:text-stone-400 italic pt-2 border-t border-stone-100 dark:border-stone-800">
+                        "{orden.observacionesTecnicas}"
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ==================== MODAL: NUEVA ORDEN DE ENTREGA BODEGA RIEGO / MATERIALES ==================== */}
+      {isNewMaterialOrdenOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-stone-900/60 dark:bg-black/75 backdrop-blur-xs">
+          <div className="bg-white dark:bg-stone-900 rounded-2xl shadow-xl w-full max-w-2xl border border-stone-200 dark:border-stone-800 overflow-hidden">
+            <div className="bg-blue-950 text-white p-4 flex items-center justify-between">
+              <h3 className="font-bold text-sm flex items-center gap-2">
+                <Wrench className="w-4 h-4 text-blue-300" />
+                Nueva Orden de Entrega — Bodega de Riego & Materiales
+              </h3>
+              <button onClick={() => setIsNewMaterialOrdenOpen(false)} className="text-blue-200 hover:text-white cursor-pointer">
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleCrearOrdenMaterial} className="p-5 space-y-4 text-xs max-h-[85vh] overflow-y-auto">
+              {matFormError && (
+                <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-700 rounded-xl text-rose-900 dark:text-rose-200 font-semibold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{matFormError}</span>
+                </div>
+              )}
+
+              <div className="p-3 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/80 rounded-xl text-blue-950 dark:text-blue-100 text-[11px] flex items-center gap-2">
+                <Package className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
+                <span>
+                  Al emitir esta orden, las cantidades seleccionadas desde Bodega de Riego & Materiales se descontarán automáticamente del inventario.
+                </span>
+              </div>
+
+              {/* 1. Destino */}
+              <div>
+                <label className="block font-bold text-stone-800 dark:text-stone-200 mb-1.5 uppercase tracking-wider text-[11px]">
+                  1. Destino / Sector de Uso:
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {DESTINOS_MATERIALES.map((d) => {
+                    const isSelected = matDestino === d.id;
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => setMatDestino(d.id)}
+                        className={`p-2 rounded-xl border text-center font-bold text-[11px] flex flex-col items-center gap-1 cursor-pointer transition-all ${
+                          isSelected
+                            ? 'bg-blue-100 dark:bg-blue-950/60 border-blue-500 text-blue-950 dark:text-blue-100 ring-1 ring-blue-300 shadow-xs'
+                            : 'bg-stone-50 dark:bg-stone-800/70 border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800'
+                        }`}
+                      >
+                        <span className="text-lg">{d.icon}</span>
+                        <span className="leading-tight">{d.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {matDestino === 'kiwi' ? (
+                <div className="p-3.5 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/80 rounded-xl space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-emerald-950 dark:text-emerald-100 text-xs">
+                      Cuarteles de Kiwi Destino:
+                    </span>
+                    {parcelas.length > 0 && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setMatCuartelIds(parcelas.map((p) => p.id))}
+                          className="text-[10px] font-bold text-emerald-800 dark:text-emerald-300 underline cursor-pointer"
+                        >
+                          Todos
+                        </button>
+                        <span className="text-stone-300">|</span>
+                        <button
+                          type="button"
+                          onClick={() => setMatCuartelIds(parcelas[0]?.id ? [parcelas[0].id] : [])}
+                          className="text-[10px] font-bold text-stone-500 dark:text-stone-400 underline cursor-pointer"
+                        >
+                          Solo uno
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {parcelas.length === 0 ? (
+                    <div className="p-2.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-lg text-amber-900 dark:text-amber-200 text-[11px]">
+                      No hay cuarteles creados todavía. Puedes seleccionar <strong>Infraestructura / Predio</strong> arriba para indicar el sector libremente.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {parcelas.map((p) => {
+                        const checked = matCuartelIds.includes(p.id);
+                        return (
+                          <label
+                            key={p.id}
+                            className={`flex items-start gap-2 p-2 rounded-xl border cursor-pointer transition-all ${
+                              checked
+                                ? 'bg-white dark:bg-stone-900 border-blue-500 ring-1 ring-blue-300'
+                                : 'bg-stone-50 dark:bg-stone-800/70 border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-400'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => handleToggleMatCuartel(p.id)}
+                              className="mt-0.5 rounded text-blue-800 focus:ring-blue-600 cursor-pointer bg-white dark:bg-stone-800"
+                            />
+                            <div className="text-xs">
+                              <strong className="text-stone-900 dark:text-stone-100 block">{p.nombre}</strong>
+                              <span className="text-[10px] text-stone-500 dark:text-stone-400">
+                                {p.superficieHa} ha · Sector Riego {p.sectorRiegoNumero}
+                              </span>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="p-3 bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-800 rounded-xl">
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                    Nombre del Sector / Zona de Entrega:
+                  </label>
+                  <input
+                    type="text"
+                    value={matSectorTexto}
+                    onChange={(e) => setMatSectorTexto(e.target.value)}
+                    placeholder="ej. Sector Riego 1 y 2, Cabezal Pozo, Parrón Norte..."
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
+                    required
+                  />
+                </div>
+              )}
+
+              {/* 2. Productos de la Bodega de Riego & Materiales */}
+              <div className="space-y-3 p-3.5 bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-800 rounded-xl">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <label className="font-bold text-stone-900 dark:text-stone-100 text-xs uppercase tracking-wider block">
+                      2. Productos de Bodega de Riego & Materiales a Entregar:
+                    </label>
+                    <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                      Selecciona uno o más materiales (ej. cinta amarra viña, goteros, alambres, herramientas).
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleAddMaterialEntregaRow}
+                    className="px-3 py-1.5 bg-blue-900 hover:bg-blue-800 text-white rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors shadow-2xs self-start sm:self-center shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Agregar Otro Material</span>
+                  </button>
+                </div>
+
+                {materialesRiegoDisponibles.length === 0 ? (
+                  <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl text-[11px] text-amber-950 dark:text-amber-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <span>
+                      No tienes productos registrados aún en <strong>Bodega Materiales & Riego</strong>. Puedes escribir el producto abajo en modo puntual o registrarlo primero en la bodega para llevar stock.
+                    </span>
+                    {onNavigateMateriales && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsNewMaterialOrdenOpen(false);
+                          onNavigateMateriales();
+                        }}
+                        className="px-2.5 py-1 bg-white dark:bg-stone-900 border border-amber-300 dark:border-amber-700 rounded-lg font-bold whitespace-nowrap cursor-pointer shrink-0"
+                      >
+                        Ir a Bodega Materiales & Riego
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
+                    <input
+                      type="text"
+                      value={matBuscadorProducto}
+                      onChange={(e) => setMatBuscadorProducto(e.target.value)}
+                      placeholder="Buscar rápido en Bodega Riego (ej. cinta, amarra, gotero, alambre, polin)..."
+                      className="w-full pl-8 pr-3 py-1.5 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg text-[11px] dark:text-stone-100"
+                    />
+                  </div>
+                )}
+
+                <div className="space-y-2.5">
+                  {matItemsEntrega.map((row, index) => {
+                    const selectedInsumo = materialesRiegoDisponibles.find((m) => m.id === row.insumoId);
+                    const dropdownOptions =
+                      selectedInsumo && !materialesCatalogoFiltrados.some((m) => m.id === selectedInsumo.id)
+                        ? [selectedInsumo, ...materialesCatalogoFiltrados]
+                        : materialesCatalogoFiltrados;
+                    const qty = Number(row.cantidad) || 0;
+                    const stockRestante = selectedInsumo
+                      ? Number((selectedInsumo.stockActual - qty).toFixed(2))
+                      : 0;
+                    const superaStock = Boolean(!row.esManual && selectedInsumo && qty > selectedInsumo.stockActual);
+
+                    return (
+                      <div
+                        key={index}
+                        className="p-3 bg-white dark:bg-stone-900 rounded-xl border border-stone-200 dark:border-stone-800 shadow-2xs space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="w-6 h-6 rounded-full bg-blue-100 dark:bg-blue-950/60 text-blue-900 dark:text-blue-200 font-bold text-xs flex items-center justify-center shrink-0 mt-1">
+                            {index + 1}
+                          </span>
+
+                          <div className="flex-1 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            {row.esManual ? (
+                              <>
+                                <div className="sm:col-span-2">
+                                  <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase mb-0.5">
+                                    Nombre del Material (Entrega Puntual):
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={row.nombreManual}
+                                    onChange={(e) =>
+                                      handleUpdateMaterialEntregaRow(index, { nombreManual: e.target.value })
+                                    }
+                                    placeholder="ej. Cinta amarra viña Max Tapener"
+                                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-xs dark:text-stone-100"
+                                    required
+                                  />
+                                </div>
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  <div>
+                                    <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase mb-0.5">
+                                      Cantidad:
+                                    </label>
+                                    <NumericInput
+                                      step="0.5"
+                                      min="0.01"
+                                      value={row.cantidad}
+                                      onChangeNumber={(val) =>
+                                        handleUpdateMaterialEntregaRow(index, { cantidad: val })
+                                      }
+                                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-xs dark:text-stone-100"
+                                      required
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase mb-0.5">
+                                      Unidad:
+                                    </label>
+                                    <select
+                                      value={row.unidadManual}
+                                      onChange={(e) =>
+                                        handleUpdateMaterialEntregaRow(index, {
+                                          unidadManual: e.target.value as InsumoInventario['unidad'],
+                                        })
+                                      }
+                                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-xs dark:text-stone-100"
+                                    >
+                                      {UNIDADES_MATERIAL_ENTREGA.map((u) => (
+                                        <option key={u} value={u}>
+                                          {u}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <div className="sm:col-span-2">
+                                  <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase mb-0.5">
+                                    Producto en Bodega Riego & Materiales:
+                                  </label>
+                                  <select
+                                    value={row.insumoId}
+                                    onChange={(e) =>
+                                      handleUpdateMaterialEntregaRow(index, { insumoId: e.target.value })
+                                    }
+                                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-xs dark:text-stone-100"
+                                  >
+                                    {dropdownOptions.map((m) => (
+                                      <option key={m.id} value={m.id}>
+                                        {m.nombreComercial} · Stock: {m.stockActual} {m.unidad}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+
+                                <div>
+                                  <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase mb-0.5">
+                                    Cantidad ({selectedInsumo?.unidad || 'unidades'}):
+                                  </label>
+                                  <NumericInput
+                                    step="0.5"
+                                    min="0.01"
+                                    value={row.cantidad}
+                                    onChangeNumber={(val) =>
+                                      handleUpdateMaterialEntregaRow(index, { cantidad: val })
+                                    }
+                                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-xs text-blue-950 dark:text-blue-100"
+                                    required
+                                  />
+                                </div>
+                              </>
+                            )}
+                          </div>
+
+                          {matItemsEntrega.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveMaterialEntregaRow(index)}
+                              className="p-1.5 text-stone-400 hover:text-rose-700 dark:hover:text-rose-400 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/60 cursor-pointer"
+                              title="Quitar material"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+                          {materialesRiegoDisponibles.length > 0 && (
+                            <label className="inline-flex items-center gap-1.5 text-stone-500 dark:text-stone-400 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={row.esManual}
+                                onChange={(e) =>
+                                  handleUpdateMaterialEntregaRow(index, {
+                                    esManual: e.target.checked,
+                                    insumoId: row.insumoId || materialesRiegoDisponibles[0]?.id || '',
+                                  })
+                                }
+                                className="rounded border-stone-300 dark:border-stone-700 text-blue-800"
+                              />
+                              <span>Escribir material puntual (sin descontar bodega)</span>
+                            </label>
+                          )}
+
+                          {!row.esManual && selectedInsumo && (
+                            <div className="flex items-center gap-3 ml-auto font-mono">
+                              <span className="text-stone-500 dark:text-stone-400">
+                                Stock actual: <strong className="text-stone-900 dark:text-stone-100">{selectedInsumo.stockActual} {selectedInsumo.unidad}</strong>
+                              </span>
+                              <span className={superaStock ? 'text-rose-700 dark:text-rose-400 font-bold' : 'text-blue-900 dark:text-blue-200 font-bold'}>
+                                Quedará: {Math.max(0, stockRestante)} {selectedInsumo.unidad}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        {superaStock && selectedInsumo && (
+                          <div className="text-[10px] text-rose-700 dark:text-rose-400 font-bold flex items-center gap-1">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            Atención: La cantidad solicitada ({qty} {selectedInsumo.unidad}) supera el stock disponible ({selectedInsumo.stockActual} {selectedInsumo.unidad}). El stock quedará en 0.
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 3. Faena, Receptor y Fecha */}
+              <div className="space-y-3">
+                <div>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                    3. Faena / Motivo de Entrega:
+                  </label>
+                  <input
+                    type="text"
+                    value={matFaenaMotivo}
+                    onChange={(e) => setMatFaenaMotivo(e.target.value)}
+                    placeholder="ej. Entrega cinta amarra viña para amarra de cargadores"
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-medium dark:text-stone-100"
+                    required
+                  />
+                  <div className="flex flex-wrap gap-1.5 mt-1.5">
+                    {FAENAS_SUGERIDAS_MATERIALES.map((sug) => (
+                      <button
+                        key={sug}
+                        type="button"
+                        onClick={() => setMatFaenaMotivo(sug)}
+                        className="px-2 py-0.5 rounded-md bg-stone-100 dark:bg-stone-800 hover:bg-blue-100 dark:hover:bg-blue-950/60 text-stone-600 dark:text-stone-300 text-[10px] font-semibold cursor-pointer transition-colors"
+                      >
+                        + {sug}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                      Entregado a (Trabajador / Cuadrilla):
+                    </label>
+                    <input
+                      type="text"
+                      list="lista-receptores-materiales"
+                      value={matEntregadoA}
+                      onChange={(e) => setMatEntregadoA(e.target.value)}
+                      placeholder="ej. Cuadrilla Amarra / Juan Pérez"
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-semibold dark:text-stone-100"
+                      required
+                    />
+                    <datalist id="lista-receptores-materiales">
+                      {usuarios.map((u) => (
+                        <option key={u.id} value={u.nombre} />
+                      ))}
+                      <option value="Cuadrilla de Amarra" />
+                      <option value="Cuadrilla de Riego" />
+                      <option value="Cuadrilla de Poda" />
+                    </datalist>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                      Fecha de Entrega:
+                    </label>
+                    <input
+                      type="date"
+                      value={matFechaEntrega}
+                      onChange={(e) => setMatFechaEntrega(e.target.value)}
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold dark:text-stone-100"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                      Estado de Entrega:
+                    </label>
+                    <select
+                      value={matEstadoInicial}
+                      onChange={(e) => setMatEstadoInicial(e.target.value as 'completada' | 'en_proceso')}
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
+                    >
+                      <option value="completada">Entregado ahora en bodega</option>
+                      <option value="en_proceso">Pendiente de retiro en bodega</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                    Observaciones / Detalle Adicional:
+                  </label>
+                  <textarea
+                    value={matObservaciones}
+                    onChange={(e) => setMatObservaciones(e.target.value)}
+                    rows={2}
+                    placeholder="ej. Entregado con máquina amarradora y corchetes para hileras 1 a 12."
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg text-xs dark:text-stone-100"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-2 flex justify-end gap-2 border-t border-stone-200 dark:border-stone-800">
+                <button
+                  type="button"
+                  onClick={() => setIsNewMaterialOrdenOpen(false)}
+                  className="px-3 py-1.5 border border-stone-300 dark:border-stone-700 rounded-lg text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800/70 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 bg-blue-900 hover:bg-blue-800 text-white font-bold rounded-lg shadow-xs cursor-pointer flex items-center gap-1.5"
+                >
+                  <Package className="w-3.5 h-3.5" />
+                  <span>Emitir Orden de Entrega ({matItemsEntrega.length} ítem{matItemsEntrega.length !== 1 ? 's' : ''})</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: EMITIR NUEVA RECETA FITOSANITARIA ==================== */}
       {isNewOrdenOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-stone-900/60 dark:bg-black/75 backdrop-blur-xs">
           <div className="bg-white dark:bg-stone-900 rounded-2xl shadow-xl w-full max-w-2xl border border-stone-200 dark:border-stone-800 overflow-hidden">
@@ -669,7 +1943,9 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 <FileCheck2 className="w-4 h-4 text-purple-400" />
                 Emitir Orden Fitosanitaria (Descuento Automático Bodega)
               </h3>
-              <button onClick={() => setIsNewOrdenOpen(false)} className="text-purple-200 hover:text-white cursor-pointer">✕</button>
+              <button onClick={() => setIsNewOrdenOpen(false)} className="text-purple-200 hover:text-white cursor-pointer">
+                ✕
+              </button>
             </div>
 
             <form onSubmit={handleCrearOrden} className="p-5 space-y-4 text-xs max-h-[85vh] overflow-y-auto">
@@ -680,7 +1956,6 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 </div>
               )}
 
-              {/* Alerta de Descuento Inmediato */}
               <div className="p-3 bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800/80 rounded-xl text-purple-950 dark:text-purple-100 text-[11px] flex items-center gap-2">
                 <Package className="w-4 h-4 text-purple-700 dark:text-purple-400 shrink-0" />
                 <span>
@@ -688,7 +1963,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 </span>
               </div>
 
-              {/* Semáforo de Ventana de Pulverización & Deriva (Feature #5) */}
+              {/* Semáforo de Ventana de Pulverización */}
               {(() => {
                 const evalVentana = evaluarVentanaPulverizacion(clima);
                 return (
@@ -702,7 +1977,9 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                         {evalVentana.estado}
                       </span>
                     </div>
-                    <p className="text-[11px] text-stone-700 dark:text-stone-300">{evalVentana.resumen} — {evalVentana.recomendacion}</p>
+                    <p className="text-[11px] text-stone-700 dark:text-stone-300">
+                      {evalVentana.resumen} — {evalVentana.recomendacion}
+                    </p>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                       {evalVentana.factores.map((f) => (
                         <div key={f.parametro} className="bg-white/85 dark:bg-stone-900/90 px-2 py-1 rounded-lg border border-stone-200 dark:border-stone-800 text-[10px]">
@@ -715,7 +1992,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 );
               })()}
 
-              {/* Fechas de Programación y Cosecha Estimada (Validación Carencia LMR) */}
+              {/* Fechas */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-amber-50/50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 rounded-xl">
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1 flex items-center gap-1">
@@ -742,7 +2019,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 </div>
               </div>
 
-              {/* 1. SELECCIÓN DE DESTINO DEL PRODUCTO */}
+              {/* 1. Destino */}
               <div>
                 <label className="block font-bold text-stone-800 dark:text-stone-200 mb-1.5 uppercase tracking-wider text-[11px]">
                   1. Destino de la Aplicación:
@@ -769,7 +2046,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 </div>
               </div>
 
-              {/* 2. CUARTELES (SOLO SI DESTINO ES KIWI) O SECTOR ALTERNATIVO */}
+              {/* 2. Cuarteles / Sector */}
               {destinoSeleccionado === 'kiwi' ? (
                 <div className="p-3.5 bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/80 rounded-xl space-y-2.5">
                   <div className="flex items-center justify-between">
@@ -842,7 +2119,6 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                   </div>
                 </div>
               ) : (
-                /* Si destino NO es Kiwi: Quinta Frutal, Vivero o Casa Patronal */
                 <div className="p-3.5 bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-800 rounded-xl space-y-2.5">
                   <div className="font-bold text-stone-900 dark:text-stone-100 text-xs flex items-center gap-1.5">
                     <Info className="w-4 h-4 text-purple-700 dark:text-purple-400" />
@@ -876,7 +2152,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 </div>
               )}
 
-              {/* 3. PRODUCTOS EN LA MEZCLA (Múltiples productos para la misma aplicación) */}
+              {/* 3. Mezcla de Productos Fitosanitarios */}
               <div className="space-y-3 p-3.5 bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-800 rounded-xl">
                 <div className="flex items-center justify-between">
                   <div>
@@ -900,7 +2176,8 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
 
                 <div className="space-y-2.5">
                   {productosMezcla.map((item, index) => {
-                    const insumoSeleccionado = inventario.find((i) => i.id === item.insumoId) || productosFitoDisponibles[0];
+                    const insumoSeleccionado =
+                      productosFitoDisponibles.find((i) => i.id === item.insumoId) || productosFitoDisponibles[0];
                     const totalReq = Number((superficieTotalCalculada * item.dosisPorHa).toFixed(2));
                     const stockSuficiente = insumoSeleccionado ? insumoSeleccionado.stockActual >= totalReq : false;
 
@@ -934,7 +2211,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
 
                             <div>
                               <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase mb-0.5">
-                                Dosis / Ha ({insumoSeleccionado?.unidad}/ha):
+                                Dosis / Ha ({insumoSeleccionado?.unidad || 'kg'}/ha):
                               </label>
                               <NumericInput
                                 step="0.05"
@@ -959,7 +2236,6 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                           )}
                         </div>
 
-                        {/* Detalles de Trazabilidad del Producto Seleccionado */}
                         {insumoSeleccionado && (
                           <div className="p-2 bg-stone-50 dark:bg-stone-800/70 rounded-lg text-[11px] grid grid-cols-2 sm:grid-cols-4 gap-2 text-stone-600 dark:text-stone-400 border border-stone-100 dark:border-stone-800">
                             <div>
@@ -971,14 +2247,22 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
 
                             <div>
                               <span className="text-stone-400 text-[10px] uppercase block font-bold">Stock Bodega:</span>
-                              <span className={`font-bold ${insumoSeleccionado.stockActual <= insumoSeleccionado.stockMinimo ? 'text-rose-700 dark:text-rose-400' : 'text-emerald-950 dark:text-emerald-100'}`}>
+                              <span
+                                className={`font-bold ${
+                                  insumoSeleccionado.stockActual <= insumoSeleccionado.stockMinimo
+                                    ? 'text-rose-700 dark:text-rose-400'
+                                    : 'text-emerald-950 dark:text-emerald-100'
+                                }`}
+                              >
                                 {insumoSeleccionado.stockActual} {insumoSeleccionado.unidad}
                               </span>
                             </div>
 
                             <div>
                               <span className="text-stone-400 text-[10px] uppercase block font-bold">Carencia / REI:</span>
-                              <span>{insumoSeleccionado.periodoCarenciaDias || 0}d / {insumoSeleccionado.tiempoReingresoHoras || 0}h</span>
+                              <span>
+                                {insumoSeleccionado.periodoCarenciaDias || 0}d / {insumoSeleccionado.tiempoReingresoHoras || 0}h
+                              </span>
                             </div>
 
                             <div className="text-right">
@@ -1030,7 +2314,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 </div>
               </div>
 
-              {/* 4. OBJETIVO, MOJAMIENTO, TOTAL AGUA Y APLICADOR */}
+              {/* 4. Objetivo, Mojamiento, Total Agua y Aplicador */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Objetivo Fitosanitario:</label>
@@ -1076,7 +2360,9 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 </div>
 
                 <div className="p-2.5 bg-cyan-50/60 dark:bg-cyan-950/40 border border-cyan-200 dark:border-cyan-800/80 rounded-lg flex flex-col justify-center">
-                  <span className="text-[10px] font-bold uppercase text-cyan-800 dark:text-cyan-300">Total Agua a Aplicar ({superficieTotalCalculada} ha)</span>
+                  <span className="text-[10px] font-bold uppercase text-cyan-800 dark:text-cyan-300">
+                    Total Agua a Aplicar ({superficieTotalCalculada} ha)
+                  </span>
                   <strong className="text-sm font-black font-mono text-cyan-950 dark:text-cyan-100 tabular-nums">
                     {Number((superficieTotalCalculada * (Number(volumenCaldoLHa) || 0)).toFixed(0)).toLocaleString('es-CL')} Litros totales
                   </strong>
@@ -1114,83 +2400,150 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
         </div>
       )}
 
-      {/* MODAL: Ejecutar y Firmar Orden en Terreno */}
-      {executingOrdenId && (
+      {/* ==================== MODAL: EJECUTAR FITOSANITARIA O CONFIRMAR ENTREGA MATERIAL ==================== */}
+      {executingOrden && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-stone-900/60 dark:bg-black/75 backdrop-blur-xs">
-          <div className="bg-white dark:bg-stone-900 rounded-2xl shadow-xl w-full max-w-sm border border-stone-200 dark:border-stone-800 p-5 space-y-4 text-xs">
-            <h3 className="font-bold text-sm text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
-              <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-              Finalizar y Firmar Aplicación SAG
-            </h3>
-            <p className="text-stone-500 dark:text-stone-400 text-[11px]">
-              El aplicador autorizado debe validar la ejecución según la receta agronómica oficial y normas SAG.
-            </p>
+          {executingOrden.tipoOrden === 'entrega_material_riego' ? (
+            <div className="bg-white dark:bg-stone-900 rounded-2xl shadow-xl w-full max-w-sm border border-stone-200 dark:border-stone-800 p-5 space-y-4 text-xs">
+              <h3 className="font-bold text-sm text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-blue-700 dark:text-blue-400" />
+                Confirmar Entrega de Bodega de Riego
+              </h3>
+              <p className="text-stone-500 dark:text-stone-400 text-[11px]">
+                Registra quién retira o recibe los materiales de la orden <strong>{executingOrden.codigoReceta}</strong>.
+              </p>
 
-            {(() => {
-              const evalPulv = evaluarVentanaPulverizacion(clima);
-              return (
-                <div className={`p-3 rounded-xl border text-[11px] space-y-1 ${evalPulv.cardClass}`}>
-                  <div className={`font-black flex items-center justify-between ${evalPulv.textClass}`}>
-                    <span className="flex items-center gap-1.5">
-                      <Wind className="w-3.5 h-3.5" />
-                      {evalPulv.titulo}
-                    </span>
-                    <span className={`px-1.5 py-0.5 rounded text-[9px] uppercase ${evalPulv.badgeClass}`}>
-                      {evalPulv.estado}
-                    </span>
+              <div>
+                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                  Recibido por (Trabajador / Cuadrilla):
+                </label>
+                <input
+                  type="text"
+                  list="lista-receptores-confirmar"
+                  value={receptorConfirmacion}
+                  onChange={(e) => setReceptorConfirmacion(e.target.value)}
+                  className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
+                  required
+                />
+                <datalist id="lista-receptores-confirmar">
+                  {usuarios.map((u) => (
+                    <option key={u.id} value={u.nombre} />
+                  ))}
+                  <option value="Cuadrilla de Amarra" />
+                  <option value="Cuadrilla de Riego" />
+                </datalist>
+              </div>
+
+              <div>
+                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                  Conformidad / Firma de Recepción:
+                </label>
+                <input
+                  type="text"
+                  value={firmaRecepcionMaterial}
+                  onChange={(e) => setFirmaRecepcionMaterial(e.target.value)}
+                  className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono text-[11px] dark:text-stone-100"
+                  required
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-stone-100 dark:border-stone-800">
+                <button
+                  type="button"
+                  onClick={() => setExecutingOrden(null)}
+                  className="px-3 py-1.5 border border-stone-300 dark:border-stone-700 rounded-lg text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800/70 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmarEjecucion}
+                  className="px-4 py-1.5 bg-blue-900 hover:bg-blue-800 text-white font-bold rounded-lg cursor-pointer"
+                >
+                  Confirmar Entrega
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="bg-white dark:bg-stone-900 rounded-2xl shadow-xl w-full max-w-sm border border-stone-200 dark:border-stone-800 p-5 space-y-4 text-xs">
+              <h3 className="font-bold text-sm text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                Finalizar y Firmar Aplicación SAG
+              </h3>
+              <p className="text-stone-500 dark:text-stone-400 text-[11px]">
+                El aplicador autorizado debe validar la ejecución según la receta agronómica oficial y normas SAG.
+              </p>
+
+              {(() => {
+                const evalPulv = evaluarVentanaPulverizacion(clima);
+                return (
+                  <div className={`p-3 rounded-xl border text-[11px] space-y-1 ${evalPulv.cardClass}`}>
+                    <div className={`font-black flex items-center justify-between ${evalPulv.textClass}`}>
+                      <span className="flex items-center gap-1.5">
+                        <Wind className="w-3.5 h-3.5" />
+                        {evalPulv.titulo}
+                      </span>
+                      <span className={`px-1.5 py-0.5 rounded text-[9px] uppercase ${evalPulv.badgeClass}`}>
+                        {evalPulv.estado}
+                      </span>
+                    </div>
+                    <p className="text-stone-700 dark:text-stone-300 leading-snug">{evalPulv.resumen}</p>
                   </div>
-                  <p className="text-stone-700 dark:text-stone-300 leading-snug">{evalPulv.resumen}</p>
-                </div>
-              );
-            })()}
+                );
+              })()}
 
-            <div>
-              <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Aplicador Responsable con Carnet SAG:</label>
-              <select
-                value={aplicadorSeleccionado}
-                onChange={(e) => setAplicadorSeleccionado(e.target.value)}
-                className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
-              >
-                {usuarios.map((u) => (
-                  <option key={u.id} value={u.nombre}>
-                    {u.nombre} ({u.cargo} - {u.carnetSAGVigente ? 'SAG Vigente' : 'Sin carnet'})
-                  </option>
-                ))}
-              </select>
-            </div>
+              <div>
+                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                  Aplicador Responsable con Carnet SAG:
+                </label>
+                <select
+                  value={aplicadorSeleccionado}
+                  onChange={(e) => setAplicadorSeleccionado(e.target.value)}
+                  className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
+                >
+                  {usuarios.map((u) => (
+                    <option key={u.id} value={u.nombre}>
+                      {u.nombre} ({u.cargo} - {u.carnetSAGVigente ? 'SAG Vigente' : 'Sin carnet'})
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            <div>
-              <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Firma Digital / Declaración:</label>
-              <input
-                type="text"
-                value={firmaDigital}
-                onChange={(e) => setFirmaDigital(e.target.value)}
-                className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono text-[11px] dark:text-stone-100"
-                required
-              />
-            </div>
+              <div>
+                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                  Firma Digital / Declaración:
+                </label>
+                <input
+                  type="text"
+                  value={firmaDigital}
+                  onChange={(e) => setFirmaDigital(e.target.value)}
+                  className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono text-[11px] dark:text-stone-100"
+                  required
+                />
+              </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-stone-100 dark:border-stone-800">
-              <button
-                type="button"
-                onClick={() => setExecutingOrdenId(null)}
-                className="px-3 py-1.5 border border-stone-300 dark:border-stone-700 rounded-lg text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800/70 cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={() => handleConfirmarEjecucion(executingOrdenId)}
-                className="px-4 py-1.5 bg-emerald-800 hover:bg-emerald-700 text-white font-bold rounded-lg cursor-pointer"
-              >
-                Confirmar Ejecución
-              </button>
+              <div className="flex justify-end gap-2 pt-2 border-t border-stone-100 dark:border-stone-800">
+                <button
+                  type="button"
+                  onClick={() => setExecutingOrden(null)}
+                  className="px-3 py-1.5 border border-stone-300 dark:border-stone-700 rounded-lg text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800/70 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmarEjecucion}
+                  className="px-4 py-1.5 bg-emerald-800 hover:bg-emerald-700 text-white font-bold rounded-lg cursor-pointer"
+                >
+                  Confirmar Ejecución
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
-      {/* MODAL: Editar Orden Existente */}
+      {/* ==================== MODAL: EDITAR ORDEN EXISTENTE ==================== */}
       {isEditOrdenOpen && editingOrden && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-stone-900/60 dark:bg-black/75 backdrop-blur-xs">
           <div className="bg-white dark:bg-stone-900 rounded-2xl shadow-xl w-full max-w-lg border border-stone-200 dark:border-stone-800 overflow-hidden">
@@ -1199,181 +2552,320 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 <Edit3 className="w-4 h-4 text-emerald-400" />
                 Editar Orden: {editingOrden.codigoReceta}
               </h3>
-              <button onClick={() => setIsEditOrdenOpen(false)} className="text-stone-300 hover:text-white cursor-pointer">✕</button>
+              <button onClick={() => setIsEditOrdenOpen(false)} className="text-stone-300 hover:text-white cursor-pointer">
+                ✕
+              </button>
             </div>
 
-            <form onSubmit={handleGuardarEdicion} className="p-5 space-y-3 text-xs max-h-[85vh] overflow-y-auto">
-              <div>
-                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Objetivo Fitosanitario:</label>
-                <input
-                  type="text"
-                  value={editingOrden.objetivoFitosanitario}
-                  onChange={(e) => setEditingOrden({ ...editingOrden, objetivoFitosanitario: e.target.value })}
-                  className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Ingrediente Activo:</label>
-                <input
-                  type="text"
-                  value={editingOrden.ingredienteActivo || ''}
-                  onChange={(e) => setEditingOrden({ ...editingOrden, ingredienteActivo: e.target.value })}
-                  className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-medium dark:text-stone-100"
-                  placeholder="Ingrediente activo principal o mezcla"
-                />
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
+            {editingOrden.tipoOrden === 'entrega_material_riego' ? (
+              <form onSubmit={handleGuardarEdicion} className="p-5 space-y-3 text-xs max-h-[85vh] overflow-y-auto">
                 <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Superficie Total (ha):</label>
-                  <NumericInput
-                    step="0.1"
-                    min="0"
-                    value={editingOrden.superficieTotalHa}
-                    onChangeNumber={(sup) => {
-                      setEditingOrden({
-                        ...editingOrden,
-                        superficieTotalHa: sup,
-                        totalAguaAplicadaL: Number((sup * (editingOrden.volumenCaldoLHa || 0)).toFixed(0))
-                      });
-                    }}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold font-mono tabular-nums dark:text-stone-100"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Mojamiento (L/ha):</label>
-                  <NumericInput
-                    integer
-                    min="0"
-                    value={editingOrden.volumenCaldoLHa}
-                    onChangeNumber={(caldo) => {
-                      setEditingOrden({
-                        ...editingOrden,
-                        volumenCaldoLHa: caldo,
-                        totalAguaAplicadaL: Number(((editingOrden.superficieTotalHa || 0) * caldo).toFixed(0))
-                      });
-                    }}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono tabular-nums dark:text-stone-100"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Total Agua (L):</label>
-                  <NumericInput
-                    min="0"
-                    value={
-                      editingOrden.totalAguaAplicadaL ??
-                      Number(((editingOrden.superficieTotalHa || 0) * (editingOrden.volumenCaldoLHa || 0)).toFixed(0))
-                    }
-                    onChangeNumber={(val) =>
-                      setEditingOrden({
-                        ...editingOrden,
-                        totalAguaAplicadaL: val
-                      })
-                    }
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-cyan-300 dark:border-cyan-700 rounded-lg font-bold font-mono tabular-nums text-cyan-950 dark:text-cyan-100"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Carencia (Días LMR):</label>
-                  <NumericInput
-                    integer
-                    min="0"
-                    value={editingOrden.carenciaDias}
-                    onChangeNumber={(val) => setEditingOrden({ ...editingOrden, carenciaDias: val })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-amber-900 dark:text-amber-200"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Reingreso REI (Horas):</label>
-                  <NumericInput
-                    integer
-                    min="0"
-                    value={editingOrden.tiempoReingresoHoras}
-                    onChangeNumber={(val) => setEditingOrden({ ...editingOrden, tiempoReingresoHoras: val })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Aplicador Responsable:</label>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                    Faena / Motivo de Entrega:
+                  </label>
                   <input
                     type="text"
-                    value={editingOrden.aplicadorNombre || ''}
-                    onChange={(e) => setEditingOrden({ ...editingOrden, aplicadorNombre: e.target.value })}
-                    placeholder="Nombre del aplicador"
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
+                    value={editingOrden.objetivoFitosanitario}
+                    onChange={(e) =>
+                      setEditingOrden({ ...editingOrden, objetivoFitosanitario: e.target.value })
+                    }
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
+                    required
                   />
                 </div>
+
+                {editingOrden.destinoAplicacion !== 'kiwi' && (
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                      Sector / Área de Entrega:
+                    </label>
+                    <input
+                      type="text"
+                      value={editingOrden.nombreSectorNoKiwi || ''}
+                      onChange={(e) =>
+                        setEditingOrden({
+                          ...editingOrden,
+                          nombreSectorNoKiwi: e.target.value,
+                          parcelasNombres: e.target.value ? [e.target.value] : editingOrden.parcelasNombres,
+                        })
+                      }
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
+                    />
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                      Entregado a (Receptor):
+                    </label>
+                    <input
+                      type="text"
+                      value={editingOrden.destinatarioEntrega || editingOrden.aplicadorNombre || ''}
+                      onChange={(e) =>
+                        setEditingOrden({
+                          ...editingOrden,
+                          destinatarioEntrega: e.target.value,
+                          aplicadorNombre: e.target.value,
+                        })
+                      }
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-semibold dark:text-stone-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                      Fecha Programada / Entrega:
+                    </label>
+                    <input
+                      type="date"
+                      value={editingOrden.fechaProgramada}
+                      onChange={(e) =>
+                        setEditingOrden({ ...editingOrden, fechaProgramada: e.target.value })
+                      }
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
+                    />
+                  </div>
+                </div>
+
                 <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Estado de la Aplicación:</label>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Estado de la Entrega:</label>
                   <select
                     value={editingOrden.estado}
-                    onChange={(e) => setEditingOrden({ ...editingOrden, estado: e.target.value as any })}
+                    onChange={(e) =>
+                      setEditingOrden({ ...editingOrden, estado: e.target.value as OrdenTrabajoFitosanitaria['estado'] })
+                    }
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
                   >
-                    <option value="pendiente">Pendiente</option>
-                    <option value="en_proceso">En Proceso / Emitida</option>
-                    <option value="completada">Completada / Aplicada</option>
+                    <option value="en_proceso">Pendiente de Retiro en Bodega</option>
+                    <option value="completada">Entregado / Recibido</option>
                     <option value="cancelada">Cancelada</option>
                   </select>
                 </div>
-              </div>
 
-              <div>
-                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Observaciones Técnicas:</label>
-                <textarea
-                  value={editingOrden.observacionesTecnicas || ''}
-                  onChange={(e) => setEditingOrden({ ...editingOrden, observacionesTecnicas: e.target.value })}
-                  rows={2}
-                  className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
-                />
-              </div>
+                <div>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Observaciones:</label>
+                  <textarea
+                    value={editingOrden.observacionesTecnicas || ''}
+                    onChange={(e) =>
+                      setEditingOrden({ ...editingOrden, observacionesTecnicas: e.target.value })
+                    }
+                    rows={2}
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
+                  />
+                </div>
 
-              <div className="pt-2 flex justify-end gap-2 border-t border-stone-200 dark:border-stone-800">
-                <button
-                  type="button"
-                  onClick={() => setIsEditOrdenOpen(false)}
-                  className="px-3 py-1.5 border border-stone-300 dark:border-stone-700 rounded-lg text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800/70 cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-1.5 bg-emerald-800 hover:bg-emerald-700 text-white font-bold rounded-lg cursor-pointer"
-                >
-                  Guardar Cambios
-                </button>
-              </div>
-            </form>
+                <div className="pt-2 flex justify-end gap-2 border-t border-stone-200 dark:border-stone-800">
+                  <button
+                    type="button"
+                    onClick={() => setIsEditOrdenOpen(false)}
+                    className="px-3 py-1.5 border border-stone-300 dark:border-stone-700 rounded-lg text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800/70 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-1.5 bg-blue-900 hover:bg-blue-800 text-white font-bold rounded-lg cursor-pointer"
+                  >
+                    Guardar Cambios
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={handleGuardarEdicion} className="p-5 space-y-3 text-xs max-h-[85vh] overflow-y-auto">
+                <div>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Objetivo Fitosanitario:</label>
+                  <input
+                    type="text"
+                    value={editingOrden.objetivoFitosanitario}
+                    onChange={(e) => setEditingOrden({ ...editingOrden, objetivoFitosanitario: e.target.value })}
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Ingrediente Activo:</label>
+                  <input
+                    type="text"
+                    value={editingOrden.ingredienteActivo || ''}
+                    onChange={(e) => setEditingOrden({ ...editingOrden, ingredienteActivo: e.target.value })}
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-medium dark:text-stone-100"
+                    placeholder="Ingrediente activo principal o mezcla"
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Superficie Total (ha):</label>
+                    <NumericInput
+                      step="0.1"
+                      min="0"
+                      value={editingOrden.superficieTotalHa}
+                      onChangeNumber={(sup) => {
+                        setEditingOrden({
+                          ...editingOrden,
+                          superficieTotalHa: sup,
+                          totalAguaAplicadaL: Number((sup * (editingOrden.volumenCaldoLHa || 0)).toFixed(0)),
+                        });
+                      }}
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold font-mono tabular-nums dark:text-stone-100"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Mojamiento (L/ha):</label>
+                    <NumericInput
+                      integer
+                      min="0"
+                      value={editingOrden.volumenCaldoLHa}
+                      onChangeNumber={(caldo) => {
+                        setEditingOrden({
+                          ...editingOrden,
+                          volumenCaldoLHa: caldo,
+                          totalAguaAplicadaL: Number(((editingOrden.superficieTotalHa || 0) * caldo).toFixed(0)),
+                        });
+                      }}
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono tabular-nums dark:text-stone-100"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Total Agua (L):</label>
+                    <NumericInput
+                      min="0"
+                      value={
+                        editingOrden.totalAguaAplicadaL ??
+                        Number(((editingOrden.superficieTotalHa || 0) * (editingOrden.volumenCaldoLHa || 0)).toFixed(0))
+                      }
+                      onChangeNumber={(val) =>
+                        setEditingOrden({
+                          ...editingOrden,
+                          totalAguaAplicadaL: val,
+                        })
+                      }
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-cyan-300 dark:border-cyan-700 rounded-lg font-bold font-mono tabular-nums text-cyan-950 dark:text-cyan-100"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Carencia (Días LMR):</label>
+                    <NumericInput
+                      integer
+                      min="0"
+                      value={editingOrden.carenciaDias}
+                      onChangeNumber={(val) => setEditingOrden({ ...editingOrden, carenciaDias: val })}
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-amber-900 dark:text-amber-200"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Reingreso REI (Horas):</label>
+                    <NumericInput
+                      integer
+                      min="0"
+                      value={editingOrden.tiempoReingresoHoras}
+                      onChangeNumber={(val) => setEditingOrden({ ...editingOrden, tiempoReingresoHoras: val })}
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Aplicador Responsable:</label>
+                    <input
+                      type="text"
+                      value={editingOrden.aplicadorNombre || ''}
+                      onChange={(e) => setEditingOrden({ ...editingOrden, aplicadorNombre: e.target.value })}
+                      placeholder="Nombre del aplicador"
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Estado de la Aplicación:</label>
+                    <select
+                      value={editingOrden.estado}
+                      onChange={(e) =>
+                        setEditingOrden({
+                          ...editingOrden,
+                          estado: e.target.value as OrdenTrabajoFitosanitaria['estado'],
+                        })
+                      }
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
+                    >
+                      <option value="pendiente">Pendiente</option>
+                      <option value="en_proceso">En Proceso / Emitida</option>
+                      <option value="completada">Completada / Aplicada</option>
+                      <option value="cancelada">Cancelada</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Observaciones Técnicas:</label>
+                  <textarea
+                    value={editingOrden.observacionesTecnicas || ''}
+                    onChange={(e) => setEditingOrden({ ...editingOrden, observacionesTecnicas: e.target.value })}
+                    rows={2}
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
+                  />
+                </div>
+
+                <div className="pt-2 flex justify-end gap-2 border-t border-stone-200 dark:border-stone-800">
+                  <button
+                    type="button"
+                    onClick={() => setIsEditOrdenOpen(false)}
+                    className="px-3 py-1.5 border border-stone-300 dark:border-stone-700 rounded-lg text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800/70 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-1.5 bg-emerald-800 hover:bg-emerald-700 text-white font-bold rounded-lg cursor-pointer"
+                  >
+                    Guardar Cambios
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}
 
-      {/* MODAL: Confirmación de Eliminación In-App */}
+      {/* ==================== MODAL: CONFIRMACIÓN DE ELIMINACIÓN ==================== */}
       {ordenToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/60 dark:bg-black/75 backdrop-blur-xs">
           <div className="bg-white dark:bg-stone-900 rounded-2xl shadow-xl w-full max-w-sm border border-stone-200 dark:border-stone-800 overflow-hidden animate-in fade-in zoom-in-95">
             <div className="bg-rose-950 text-white p-4 flex items-center justify-between">
-              <h3 className="font-bold text-sm">Eliminar Orden Fitosanitaria</h3>
-              <button onClick={() => setOrdenToDelete(null)} className="text-rose-200 hover:text-white cursor-pointer">✕</button>
+              <h3 className="font-bold text-sm">
+                {ordenToDelete.tipoOrden === 'entrega_material_riego'
+                  ? 'Eliminar Orden de Entrega'
+                  : 'Eliminar Orden Fitosanitaria'}
+              </h3>
+              <button onClick={() => setOrdenToDelete(null)} className="text-rose-200 hover:text-white cursor-pointer">
+                ✕
+              </button>
             </div>
             <div className="p-5 space-y-4 text-xs">
               <p className="text-stone-700 dark:text-stone-300">
-                ¿Estás seguro de que deseas eliminar permanentemente la receta <strong>{ordenToDelete.codigoReceta}</strong>?
+                ¿Estás seguro de que deseas eliminar permanentemente la orden{' '}
+                <strong>{ordenToDelete.codigoReceta}</strong>?
               </p>
-              <div className="p-2.5 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-400 text-[11px]">
-                <strong>Objetivo:</strong> {ordenToDelete.objetivoFitosanitario}
+              <div className="p-2.5 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-400 text-[11px] space-y-1">
+                <div>
+                  <strong>
+                    {ordenToDelete.tipoOrden === 'entrega_material_riego' ? 'Faena:' : 'Objetivo:'}
+                  </strong>{' '}
+                  {ordenToDelete.objetivoFitosanitario}
+                </div>
+                {ordenToDelete.tipoOrden === 'entrega_material_riego' && ordenToDelete.descontadoInventario && (
+                  <div className="text-blue-800 dark:text-blue-300 font-semibold">
+                    El stock descontado de Bodega Riego & Materiales se repondrá automáticamente.
+                  </div>
+                )}
               </div>
               <div className="flex justify-end gap-2 pt-2 border-t border-stone-200 dark:border-stone-800">
                 <button

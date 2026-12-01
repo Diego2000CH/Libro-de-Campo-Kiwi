@@ -130,11 +130,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   // Resumen Estado Fitosanitario del Huerto (Temporada Actual)
   const temporadaActual = new Date().getFullYear();
-  const ordenesTemporada = ordenesTrabajo.filter((o) => {
+  const ordenesFitoTrabajo = ordenesTrabajo.filter((o) => o.tipoOrden !== 'entrega_material_riego');
+  const ordenesTemporada = ordenesFitoTrabajo.filter((o) => {
     const fechaRef = o.fechaProgramada || o.fechaEjecucion || o.fechaEmision || '';
     return fechaRef.startsWith(String(temporadaActual));
   });
-  const ordenesBase = ordenesTemporada.length > 0 ? ordenesTemporada : ordenesTrabajo;
+  const ordenesBase = ordenesTemporada.length > 0 ? ordenesTemporada : ordenesFitoTrabajo;
   const ordenesActivas = ordenesBase.filter(
     (o) => o.estado === 'pendiente' || o.estado === 'en_proceso'
   );

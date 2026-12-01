@@ -142,7 +142,10 @@ export const CosechaMadurezView: React.FC<CosechaMadurezViewProps> = ({
       (l) => l.parcelaId === qrLoteSeleccionado.parcelaId && l.tipoLabor === 'fitosanitario'
     );
     const ordenesCuartel = ordenesTrabajo.filter(
-      (o) => o.parcelaIds.includes(qrLoteSeleccionado.parcelaId) && o.estado !== 'cancelada'
+      (o) =>
+        o.tipoOrden !== 'entrega_material_riego' &&
+        o.parcelaIds.includes(qrLoteSeleccionado.parcelaId) &&
+        o.estado !== 'cancelada'
     );
 
     const carenciasVioladas: string[] = [];

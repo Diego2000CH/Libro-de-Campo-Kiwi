@@ -1091,31 +1091,37 @@ export default function App() {
     }
   };
 
-  // Manejo de Órdenes Fitosanitarias con DESCUENTO AUTOMÁTICO INMEDIATO DE TODOS LOS PRODUCTOS
+  // Manejo de Órdenes (Fitosanitarias y Entregas Bodega Riego/Materiales) con DESCUENTO AUTOMÁTICO DE BODEGA
   const handleAddOrden = (nuevaOrden: OrdenTrabajoFitosanitaria) => {
-    // 1. Recopilar todos los productos que deben descontarse de la bodega
-    const itemsADescontar: { insumoId: string; cantidad: number }[] = [];
+    // 1. Recopilar y sumar todos los productos que deben descontarse de bodega
+    const cantidadesPorInsumo = new Map<string, number>();
 
     if (nuevaOrden.productos && nuevaOrden.productos.length > 0) {
       for (const prod of nuevaOrden.productos) {
         if (prod.insumoId && prod.totalProductoRequerido > 0) {
-          itemsADescontar.push({ insumoId: prod.insumoId, cantidad: prod.totalProductoRequerido });
+          cantidadesPorInsumo.set(
+            prod.insumoId,
+            Number(((cantidadesPorInsumo.get(prod.insumoId) || 0) + prod.totalProductoRequerido).toFixed(2))
+          );
         }
       }
     } else if (nuevaOrden.insumoId && nuevaOrden.totalProductoRequerido > 0) {
-      itemsADescontar.push({ insumoId: nuevaOrden.insumoId, cantidad: nuevaOrden.totalProductoRequerido });
+      cantidadesPorInsumo.set(
+        nuevaOrden.insumoId,
+        Number(nuevaOrden.totalProductoRequerido.toFixed(2))
+      );
     }
 
-    if (itemsADescontar.length > 0) {
+    if (cantidadesPorInsumo.size > 0) {
       setInventario((prev) =>
         prev.map((item) => {
-          const matched = itemsADescontar.find((d) => d.insumoId === item.id);
-          if (matched) {
-            const nuevoStock = Math.max(0, Number((item.stockActual - matched.cantidad).toFixed(2)));
+          const cantidad = cantidadesPorInsumo.get(item.id);
+          if (cantidad && cantidad > 0) {
+            const nuevoStock = Math.max(0, Number((item.stockActual - cantidad).toFixed(2)));
             return {
               ...item,
               stockActual: nuevoStock,
-              consumoHistoricoAcumulado: Number(((item.consumoHistoricoAcumulado || 0) + matched.cantidad).toFixed(2))
+              consumoHistoricoAcumulado: Number(((item.consumoHistoricoAcumulado || 0) + cantidad).toFixed(2))
             };
           }
           return item;
@@ -1123,14 +1129,62 @@ export default function App() {
       );
     }
 
-    // 2. Guardar orden con marca de stock descontado
+    // 2. Guardar orden con marca de stock descontado cuando corresponda
+    const tieneDescuento = cantidadesPorInsumo.size > 0;
     const ordenConDescuento: OrdenTrabajoFitosanitaria = {
       ...nuevaOrden,
-      descontadoInventario: true,
-      fechaDescuentoBodega: new Date().toISOString().split('T')[0]
+      descontadoInventario: tieneDescuento,
+      fechaDescuentoBodega: tieneDescuento ? new Date().toISOString().split('T')[0] : undefined
     };
 
     setOrdenesTrabajo((prev) => [ordenConDescuento, ...prev]);
+  };
+
+  const handleDeleteOrden = (id: string) => {
+    const target = ordenesTrabajo.find((o) => o.id === id);
+    if (target && target.tipoOrden === 'entrega_material_riego' && target.descontadoInventario) {
+      const cantidadesAReponer = new Map<string, number>();
+      if (target.productos && target.productos.length > 0) {
+        for (const prod of target.productos) {
+          if (prod.insumoId && prod.totalProductoRequerido > 0) {
+            cantidadesAReponer.set(
+              prod.insumoId,
+              Number(((cantidadesAReponer.get(prod.insumoId) || 0) + prod.totalProductoRequerido).toFixed(2))
+            );
+          }
+        }
+      } else if (target.insumoId && target.totalProductoRequerido > 0) {
+        cantidadesAReponer.set(
+          target.insumoId,
+          Number(target.totalProductoRequerido.toFixed(2))
+        );
+      }
+
+      if (cantidadesAReponer.size > 0) {
+        setInventario((prev) =>
+          prev.map((item) => {
+            const restoreAmount = cantidadesAReponer.get(item.id);
+            if (restoreAmount && restoreAmount > 0) {
+              const nuevoStock = Number((item.stockActual + restoreAmount).toFixed(2));
+              return {
+                ...item,
+                stockActual: nuevoStock,
+                alertaStockOculta:
+                  (item.stockMinimo || 0) > 0 && nuevoStock > (item.stockMinimo || 0)
+                    ? false
+                    : item.alertaStockOculta,
+                consumoHistoricoAcumulado: Math.max(
+                  0,
+                  Number(((item.consumoHistoricoAcumulado || 0) - restoreAmount).toFixed(2))
+                )
+              };
+            }
+            return item;
+          })
+        );
+      }
+    }
+    setOrdenesTrabajo((prev) => prev.filter((o) => o.id !== id));
   };
 
   const handleUpdateOrden = (ordenActualizada: OrdenTrabajoFitosanitaria) => {
@@ -2145,12 +2199,15 @@ export default function App() {
                   ...o, 
                   estado: 'completada', 
                   aplicadorFirma: firma, 
-                  aplicadorNombre, 
+                  aplicadorNombre,
+                  destinatarioEntrega: o.tipoOrden === 'entrega_material_riego' ? aplicadorNombre : o.destinatarioEntrega,
+                  recibidoPorFirma: o.tipoOrden === 'entrega_material_riego' ? firma : o.recibidoPorFirma,
                   fechaEjecucion: new Date().toISOString().split('T')[0] 
                 } : o)
               );
             })}
-            onDeleteOrden={guardTabEdit('ordenes', (id) => setOrdenesTrabajo((prev) => prev.filter((o) => o.id !== id)))}
+            onDeleteOrden={guardTabEdit('ordenes', handleDeleteOrden)}
+            onNavigateMateriales={() => setActiveTab('materiales')}
           />
         )}
 

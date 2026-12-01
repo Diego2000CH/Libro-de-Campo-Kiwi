@@ -449,6 +449,7 @@ const DESTINO_LABEL: Record<string, string> = {
   quinta_frutal: 'Quinta Frutal',
   vivero: 'Vivero',
   casa_patronal: 'Casa Patronal',
+  general: 'Infraestructura / General',
 };
 
 const CAT_FITO_LABEL: Record<string, string> = {
@@ -974,16 +975,88 @@ function renderRiegoSection(
   return y;
 }
 
+function renderOrdenesMaterialesRiegoSection(
+  doc: jsPDF,
+  startY: number,
+  ordenesMat: OrdenTrabajoFitosanitaria[]
+): number {
+  let y = drawSectionBanner(
+    doc,
+    startY,
+    'ÓRDENES DE ENTREGA — BODEGA DE RIEGO Y MATERIALES',
+    `${ordenesMat.length} entregas`,
+    [30, 58, 138]
+  );
+
+  const head = [
+    'Orden / Fechas',
+    'Destino / Sector',
+    'Faena / Motivo de Entrega',
+    'Materiales & Cantidades Entregadas',
+    'Autoriza / Recibe',
+    'Estado / Observaciones',
+  ];
+
+  const body = ordenesMat.map((o) => {
+    const dest = DESTINO_LABEL[o.destinoAplicacion || 'kiwi'] || 'Infraestructura / General';
+    const lugares =
+      (o.destinoAplicacion || 'kiwi') === 'kiwi'
+        ? o.parcelasNombres?.join(', ') || 'Cuarteles de Kiwi'
+        : str(o.nombreSectorNoKiwi, 'General Predio');
+
+    const mats =
+      o.productos && o.productos.length > 0
+        ? o.productos
+            .map(
+              (p) =>
+                `• ${p.nombreInsumo}${p.ubicacionBodega ? ` (${p.ubicacionBodega})` : ''}: ${num(
+                  p.totalProductoRequerido,
+                  2
+                )} ${p.unidad}`
+            )
+            .join('\n')
+        : `${o.nombreInsumo}: ${num(o.totalProductoRequerido, 2)} ${o.unidad}`;
+
+    const receptor = o.destinatarioEntrega || o.aplicadorNombre;
+
+    return [
+      `${o.codigoReceta}\nEmisión: ${o.fechaEmision}\nProg: ${o.fechaProgramada}`,
+      `${dest}\n${lugares}`,
+      o.objetivoFitosanitario,
+      mats,
+      `Autoriza: ${str(o.ingenieroAgronomoNombre)}\nRecibe: ${str(receptor)}${
+        o.fechaEjecucion ? ` (${o.fechaEjecucion})` : ''
+      }`,
+      `${o.estado === 'completada' ? 'ENTREGADO' : o.estado.toUpperCase()}${
+        o.observacionesTecnicas ? `\n${o.observacionesTecnicas}` : ''
+      }`,
+    ];
+  });
+
+  y = renderTable(
+    doc,
+    y,
+    head,
+    body,
+    'No hay órdenes de entrega de bodega de riego o materiales registradas.',
+    [30, 58, 138]
+  );
+  return y;
+}
+
 function renderOrdenesSection(
   doc: jsPDF,
   startY: number,
   ordenes: OrdenTrabajoFitosanitaria[]
 ): number {
+  const ordenesFito = ordenes.filter((o) => o.tipoOrden !== 'entrega_material_riego');
+  const ordenesMat = ordenes.filter((o) => o.tipoOrden === 'entrega_material_riego');
+
   let y = drawSectionBanner(
     doc,
     startY,
     'ÓRDENES DE TRABAJO Y RECETAS FITOSANITARIAS',
-    `${ordenes.length} órdenes`,
+    `${ordenesFito.length} órdenes`,
     [88, 28, 135]
   );
 
@@ -999,7 +1072,7 @@ function renderOrdenesSection(
     'Estado / Obs.',
   ];
 
-  const body = ordenes.map((o) => {
+  const body = ordenesFito.map((o) => {
     const dest = DESTINO_LABEL[o.destinoAplicacion || 'kiwi'] || 'Kiwi Hayward';
     const lugares =
       (o.destinoAplicacion || 'kiwi') === 'kiwi'
@@ -1049,6 +1122,11 @@ function renderOrdenesSection(
     'No hay órdenes de trabajo fitosanitarias emitidas.',
     [88, 28, 135]
   );
+
+  if (ordenesMat.length > 0) {
+    y = renderOrdenesMaterialesRiegoSection(doc, y + 6, ordenesMat);
+  }
+
   return y;
 }
 
@@ -2117,17 +2195,36 @@ export function exportOrdenesTrabajoPDF(
   ordenes: OrdenTrabajoFitosanitaria[],
   explotacion?: ExplotacionAgricola
 ): void {
+  const ordenesFito = ordenes.filter((o) => o.tipoOrden !== 'entrega_material_riego');
   const doc = createLandscapeDoc();
   const startY = drawDocumentHeader(
     doc,
     'ÓRDENES DE TRABAJO Y RECETAS FITOSANITARIAS',
     'Prescripciones Agronómicas, Mezclas Multiproducto, Carencias SAG, Ventana de Pulverización y Ejecución',
     explotacion,
-    `${ordenes.length} órdenes`
+    `${ordenesFito.length} órdenes`
   );
-  renderOrdenesSection(doc, startY, ordenes);
+  renderOrdenesSection(doc, startY, ordenesFito);
   applyFooters(doc, explotacion?.nombreFundo || 'Órdenes Fitosanitarias');
   doc.save(`ordenes_fitosanitarias_${sanitizeFileName(explotacion?.nombreFundo || 'huerto')}.pdf`);
+}
+
+export function exportOrdenesMaterialesRiegoPDF(
+  ordenes: OrdenTrabajoFitosanitaria[],
+  explotacion?: ExplotacionAgricola
+): void {
+  const ordenesMat = ordenes.filter((o) => o.tipoOrden === 'entrega_material_riego');
+  const doc = createLandscapeDoc();
+  const startY = drawDocumentHeader(
+    doc,
+    'ÓRDENES DE ENTREGA — BODEGA DE RIEGO Y MATERIALES',
+    'Vales de Retiro y Entrega de Materiales de Riego, Amarras, Alambres, Polines, Herramientas y EPP',
+    explotacion,
+    `${ordenesMat.length} entregas`
+  );
+  renderOrdenesMaterialesRiegoSection(doc, startY, ordenesMat);
+  applyFooters(doc, explotacion?.nombreFundo || 'Entregas Bodega Riego');
+  doc.save(`ordenes_entrega_riego_${sanitizeFileName(explotacion?.nombreFundo || 'huerto')}.pdf`);
 }
 
 export function exportMonitoreosPDF(
