@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   RegistroLabor, 
   Parcela, 
@@ -15,11 +15,19 @@ import {
   ShieldCheck, 
   AlertTriangle,
   Camera,
-  Wind
+  Wind,
+  Wand2
 } from 'lucide-react';
 import { compressImageToDataUrl } from '../utils/imageCompress';
 import { evaluarVentanaPulverizacion } from '../utils/pulverizacionHelper';
 import { NumericInput } from './NumericInput';
+import { useAutoIngredienteActivo } from '../hooks/useAutoIngredienteActivo';
+import {
+  lookupCatalogoAgroquimico,
+  searchSagOfficialProducts,
+  type SagProductoOficial,
+} from '../utils/agroquimicosCatalogo';
+import { SagAutocompleteList } from './SagAutocompleteList';
 
 interface ModalLaborProps {
   isOpen: boolean;
@@ -81,6 +89,11 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
   const [unidadManual, setUnidadManual] = useState('Litros');
   const [ingredienteActivo, setIngredienteActivo] = useState('');
   const [composicionQuimica, setComposicionQuimica] = useState('');
+  const [ingredienteManualOverride, setIngredienteManualOverride] = useState(false);
+  const [sagSuggestions, setSagSuggestions] = useState<SagProductoOficial[]>([]);
+  const [showSagDropdown, setShowSagDropdown] = useState(false);
+  const [isSearchingSag, setIsSearchingSag] = useState(false);
+  const sagSuggestionSelectedRef = useRef(false);
   const [dosisPorHa, setDosisPorHa] = useState(1.0);
   const [dosisPorPlanta, setDosisPorPlanta] = useState(0);
   const [unidadDosisPlanta, setUnidadDosisPlanta] = useState('g/planta');
@@ -221,8 +234,84 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
       setObservaciones('');
       setFotoEvidenciaDataUrl('');
       setPhotoError(null);
+      setIngredienteManualOverride(false);
     }
   }, [initialLabor, defaultParcelaId, defaultTipoLabor, isOpen]);
+
+  const selectedInsumoPreview = inventario.find((i) => i.id === insumoId) || null;
+  const isManualFitoOrFert =
+    isOpen &&
+    !selectedInsumoPreview &&
+    (tipoLabor === 'fitosanitario' || tipoLabor === 'fertilizacion');
+
+  const {
+    isLookingUp: isLookingUpIngrediente,
+    autoSource: autoIngredienteSource,
+    setAutoSource: setAutoIngredienteSource,
+    triggerManualLookup: triggerIngredienteLookup,
+  } = useAutoIngredienteActivo({
+    enabled: isManualFitoOrFert,
+    nombreComercial: nombreInsumoManual,
+    categoria: tipoLabor === 'fertilizacion' ? 'fertilizante' : 'fungicida',
+    currentValue: tipoLabor === 'fertilizacion' ? composicionQuimica : ingredienteActivo,
+    inventario,
+    manualOverride: ingredienteManualOverride,
+    onDetected: (match) => {
+      if (tipoLabor === 'fertilizacion') {
+        const comp = match.composicionFertilizante || match.ingredienteActivo;
+        if (comp) setComposicionQuimica(comp);
+      } else {
+        if (match.ingredienteActivo) setIngredienteActivo(match.ingredienteActivo);
+      }
+    },
+  });
+
+  useEffect(() => {
+    if (!isManualFitoOrFert || tipoLabor !== 'fitosanitario') {
+      setSagSuggestions([]);
+      setShowSagDropdown(false);
+      setIsSearchingSag(false);
+      return;
+    }
+
+    if (sagSuggestionSelectedRef.current) {
+      sagSuggestionSelectedRef.current = false;
+      return;
+    }
+
+    const q = nombreInsumoManual.trim();
+    if (q.length < 2) {
+      setSagSuggestions([]);
+      setShowSagDropdown(false);
+      setIsSearchingSag(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setIsSearchingSag(true);
+      const res = await searchSagOfficialProducts(q, 8, controller.signal);
+      if (controller.signal.aborted) return;
+      setIsSearchingSag(false);
+      setSagSuggestions(res.items);
+      setShowSagDropdown(res.items.length > 0);
+    }, 250);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isManualFitoOrFert, tipoLabor, nombreInsumoManual]);
+
+  const handleSelectSagSuggestion = (item: SagProductoOficial) => {
+    sagSuggestionSelectedRef.current = true;
+    setIngredienteManualOverride(false);
+    setAutoIngredienteSource('sag_oficial');
+    setShowSagDropdown(false);
+    setSagSuggestions([]);
+    setNombreInsumoManual(item.nombreComercial);
+    setIngredienteActivo(item.ingredienteActivoFormateado);
+  };
 
   if (!isOpen) return null;
 
@@ -348,6 +437,26 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
     const parcelaIdFinal = selectedParcela?.id || parcelaId || 'general';
     const insumoNombreFinal = selectedInsumo?.nombreComercial || nombreInsumoManual.trim() || undefined;
 
+    const syncFallback =
+      !selectedInsumo && nombreInsumoManual.trim()
+        ? lookupCatalogoAgroquimico(
+            nombreInsumoManual,
+            isFert ? 'fertilizante' : 'fungicida',
+            inventario
+          )
+        : null;
+    const resolvedIngrediente =
+      ingredienteActivo.trim() ||
+      selectedInsumo?.ingredienteActivo ||
+      syncFallback?.ingredienteActivo ||
+      '';
+    const resolvedComposicion =
+      composicionQuimica.trim() ||
+      selectedInsumo?.composicionFertilizante ||
+      syncFallback?.composicionFertilizante ||
+      syncFallback?.ingredienteActivo ||
+      '';
+
     const laborToSave: RegistroLabor = {
       id: initialLabor ? initialLabor.id : `lab-${Date.now()}`,
       fecha,
@@ -360,14 +469,14 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
         (isFert
           ? `FERTILIZACIÓN (${metodoAplicacion}): ${insumoNombreFinal || 'Fertilizante'} · ${dosisPorHa} ${unidadMostrada}/ha (${dosisPorPlanta} ${unidadDosisPlanta})`
           : isFito
-          ? `FITOSANITARIO: ${insumoNombreFinal || 'Aplicación agrícola'}${ingredienteActivo ? ` (${ingredienteActivo})` : ''} · ${totalAguaAplicadaL} L de agua`
+          ? `FITOSANITARIO: ${insumoNombreFinal || 'Aplicación agrícola'}${resolvedIngrediente ? ` (${resolvedIngrediente})` : ''} · ${totalAguaAplicadaL} L de agua`
           : isRiego
           ? `RIEGO: ${volumenM3} m³ de agua`
           : `${tipoLabor.toUpperCase()}: Labor agronómica general`),
       insumoId: isFitoOrFert && selectedInsumo ? selectedInsumo.id : undefined,
       nombreInsumo: isFitoOrFert ? insumoNombreFinal : undefined,
-      ingredienteActivo: isFito ? (ingredienteActivo.trim() || selectedInsumo?.ingredienteActivo || undefined) : undefined,
-      composicionQuimica: isFert ? (composicionQuimica.trim() || selectedInsumo?.composicionFertilizante || undefined) : undefined,
+      ingredienteActivo: isFito ? (resolvedIngrediente || undefined) : undefined,
+      composicionQuimica: isFert ? (resolvedComposicion || undefined) : undefined,
       dosisPorHa: isFitoOrFert ? Number(dosisPorHa) || 0 : undefined,
       dosisPorPlanta: isFert ? Number(dosisPorPlanta) || 0 : undefined,
       unidadDosisPlanta: isFert ? unidadDosisPlanta : undefined,
@@ -576,14 +685,25 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
 
               {!selectedInsumo && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <div className="sm:col-span-2">
+                  <div className="sm:col-span-2 relative">
                     <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Producto Comercial (Nombre):</label>
                     <input
                       type="text"
                       value={nombreInsumoManual}
                       onChange={(e) => setNombreInsumoManual(e.target.value)}
-                      placeholder="Ej. Oxicloruro de Cobre / Nordox 75 WG"
+                      onFocus={() => {
+                        if (sagSuggestions.length > 0) setShowSagDropdown(true);
+                      }}
+                      onBlur={() => setTimeout(() => setShowSagDropdown(false), 180)}
+                      placeholder="Ej. Oxicloruro de Cobre / Nordox 75 WG o N° SAG"
+                      autoComplete="off"
                       className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg text-xs font-medium dark:text-stone-100"
+                    />
+                    <SagAutocompleteList
+                      items={sagSuggestions}
+                      visible={showSagDropdown}
+                      isSearching={isSearchingSag}
+                      onSelect={handleSelectSagSuggestion}
                     />
                   </div>
                   <div>
@@ -605,11 +725,46 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
 
               {/* Ingrediente Activo */}
               <div>
-                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Ingrediente Activo:</label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block font-bold text-stone-700 dark:text-stone-300">Ingrediente Activo:</label>
+                  {!selectedInsumo && (
+                    <div className="flex items-center gap-1.5">
+                      {isLookingUpIngrediente && (
+                        <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 animate-pulse">
+                          Buscando ingrediente activo...
+                        </span>
+                      )}
+                      {!isLookingUpIngrediente && autoIngredienteSource && (
+                        <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                          {autoIngredienteSource === 'sag_oficial'
+                            ? '✓ Registro Oficial SAG'
+                            : '✓ Autocompletado'}
+                        </span>
+                      )}
+                      {nombreInsumoManual.trim().length >= 2 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIngredienteManualOverride(false);
+                            void triggerIngredienteLookup();
+                          }}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold hover:bg-emerald-200 cursor-pointer"
+                        >
+                          <Wand2 className="w-2.5 h-2.5" />
+                          Autodetectar
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
                 <input
                   type="text"
                   value={ingredienteActivo}
-                  onChange={(e) => setIngredienteActivo(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setIngredienteManualOverride(val.trim() !== '');
+                    setIngredienteActivo(val);
+                  }}
                   placeholder="Ej. Óxido Cuproso 75% / Ciprodinil + Fludioxonil"
                   className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg text-xs font-medium dark:text-stone-100"
                   required
@@ -794,11 +949,44 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
               )}
 
               <div>
-                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Composición Química (N-P-K / Nutrientes):</label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block font-bold text-stone-700 dark:text-stone-300">Composición Química (N-P-K / Nutrientes):</label>
+                  {!selectedInsumo && (
+                    <div className="flex items-center gap-1.5">
+                      {isLookingUpIngrediente && (
+                        <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 animate-pulse">
+                          Buscando...
+                        </span>
+                      )}
+                      {!isLookingUpIngrediente && autoIngredienteSource && (
+                        <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                          ✓ Autocompletado
+                        </span>
+                      )}
+                      {nombreInsumoManual.trim().length >= 2 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIngredienteManualOverride(false);
+                            void triggerIngredienteLookup();
+                          }}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold hover:bg-emerald-200 cursor-pointer"
+                        >
+                          <Wand2 className="w-2.5 h-2.5" />
+                          Autodetectar
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
                 <input
                   type="text"
                   value={composicionQuimica}
-                  onChange={(e) => setComposicionQuimica(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setIngredienteManualOverride(val.trim() !== '');
+                    setComposicionQuimica(val);
+                  }}
                   placeholder="Ej. 46-0-0 (46% N) o N 15.5% - CaO 26% - B 0.3%"
                   className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg text-xs font-mono dark:text-stone-100"
                   required

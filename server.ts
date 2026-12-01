@@ -26,6 +26,13 @@ import {
   normalizeIncomingWeatherPayload,
   type StationReadingRecord,
 } from './src/lib/weatherStationServer.ts';
+import { lookupIngredienteActivoWithGemini } from './src/lib/agroquimicoLookupServer.ts';
+import {
+  ensureSagRegistryLoaded,
+  findBestSagMatch,
+  searchSagProducts,
+  syncSagRegistry,
+} from './src/lib/sagRegistryServer.ts';
 import crypto from 'crypto';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -242,6 +249,97 @@ async function startServer() {
     }
   });
 
+  // ==================== REGISTRO OFICIAL SAG CHILE (PLAGUICIDAS AUTORIZADOS EN VIVO) ====================
+
+  app.get('/api/sag/status', async (_req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const status = await ensureSagRegistryLoaded();
+      res.json({ ok: true, status });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Error verificando estado SAG';
+      res.status(500).json({ ok: false, error: message });
+    }
+  });
+
+  app.post('/api/sag/sync', async (_req, res) => {
+    try {
+      const status = await syncSagRegistry(true);
+      res.json({ ok: !status.lastError, status });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Error sincronizando listado oficial SAG';
+      res.status(500).json({ ok: false, error: message });
+    }
+  });
+
+  app.get('/api/sag/search', async (req, res) => {
+    try {
+      const q = typeof req.query.q === 'string' ? req.query.q : '';
+      const limit = Number(req.query.limit) || 12;
+      const result = await searchSagProducts(q, limit);
+      res.json({ ok: true, status: result.status, items: result.items });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Error buscando en registro oficial SAG';
+      res.status(500).json({ ok: false, error: message });
+    }
+  });
+
+  // ==================== BÚSQUEDA INTELIGENTE DE INGREDIENTE ACTIVO (SAG / AGROQUÍMICOS) ====================
+
+  app.post('/api/agroquimicos/lookup-ingrediente', async (req, res) => {
+    try {
+      const nombreComercial =
+        typeof req.body?.nombreComercial === 'string' ? req.body.nombreComercial.trim() : '';
+      const categoria =
+        typeof req.body?.categoria === 'string' ? req.body.categoria.trim() : undefined;
+      const numeroRegistroSAG =
+        typeof req.body?.numeroRegistroSAG === 'string'
+          ? req.body.numeroRegistroSAG.trim()
+          : undefined;
+
+      if (nombreComercial.length < 2 || nombreComercial.length > 140) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Ingresa entre 2 y 140 caracteres para el nombre del producto.',
+        });
+      }
+
+      // 1. Consultar primero en el listado oficial vigente publicado por el SAG Chile (si no es fertilizante)
+      if (categoria !== 'fertilizante') {
+        const sagMatch = await findBestSagMatch(nombreComercial, numeroRegistroSAG);
+        if (sagMatch) {
+          return res.json({
+            ok: true,
+            fuente: 'sag_oficial',
+            ingredienteActivo: sagMatch.ingredienteActivoFormateado,
+            sustanciasActivas: sagMatch.sustanciasActivas,
+            concentracion: sagMatch.concentracion,
+            nombreComercialOficial: sagMatch.nombreComercial,
+            numeroRegistroSAG: sagMatch.numeroRegistroFormateado,
+            fabricanteSugerido: sagMatch.titular,
+            categoriaSugerida: sagMatch.categoriaSugerida,
+            anioVencimiento: sagMatch.anioVencimiento,
+            esOrganico: sagMatch.esOrganico,
+          });
+        }
+      }
+
+      // 2. Respaldo IA Gemini para fertilizantes, enmiendas, bioestimulantes o productos no listados en plaguicidas SAG
+      const result = await lookupIngredienteActivoWithGemini({
+        nombreComercial,
+        categoria,
+      });
+
+      res.json({ ok: true, fuente: 'gemini_ai', ...result });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Error consultando ingrediente activo';
+      if (message === 'GEMINI_API_KEY_NOT_CONFIGURED') {
+        return res.status(503).json({ ok: false, error: message });
+      }
+      res.status(500).json({ ok: false, error: message });
+    }
+  });
+
   // ==================== ESTACIÓN METEOROLÓGICA LOCAL (DAVIS / ECOWITT / WEBHOOK IOT) ====================
 
   const verifyIngestSecretIfConfigured = (req: express.Request): boolean => {
@@ -407,6 +505,11 @@ async function startServer() {
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
     startDailyUvPushScheduler();
+    void ensureSagRegistryLoaded().then((st) => {
+      if (st.loaded) {
+        console.log(`SAG Registry ready: ${st.totalProductos} productos vigentes (${st.archivoSag})`);
+      }
+    });
   });
 }
 

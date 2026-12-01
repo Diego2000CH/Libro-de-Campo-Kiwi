@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { InsumoInventario, CategoriaInventario } from '../types/campo';
 import { 
   Package, 
@@ -17,9 +17,17 @@ import {
   Scissors,
   Check,
   BellOff,
-  RotateCcw
+  RotateCcw,
+  Wand2
 } from 'lucide-react';
 import { isInsumoStockBajoActivo } from '../utils/alertasHuerto';
+import { useAutoIngredienteActivo } from '../hooks/useAutoIngredienteActivo';
+import {
+  lookupCatalogoAgroquimico,
+  searchSagOfficialProducts,
+  type SagProductoOficial,
+} from '../utils/agroquimicosCatalogo';
+import { SagAutocompleteList } from './SagAutocompleteList';
 import {
   diasHastaVencimientoProducto,
   formatProductDateLabel,
@@ -69,6 +77,11 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
   const [cantidadReponer, setCantidadReponer] = useState<number>(10);
 
   const [usarDiaExacto, setUsarDiaExacto] = useState<boolean>(false);
+  const [ingredienteManualOverride, setIngredienteManualOverride] = useState<boolean>(false);
+  const [sagSuggestions, setSagSuggestions] = useState<SagProductoOficial[]>([]);
+  const [showSagDropdown, setShowSagDropdown] = useState<boolean>(false);
+  const [isSearchingSag, setIsSearchingSag] = useState<boolean>(false);
+  const sagSuggestionSelectedRef = useRef<boolean>(false);
 
   // Formulario Base (usado para Crear y Editar)
   const [formData, setFormData] = useState<Partial<InsumoInventario>>({
@@ -126,12 +139,113 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
   const lowStockCount = inventario.filter(isInsumoStockBajoActivo).length;
   const stockOptimoCount = inventario.filter((i) => (i.stockMinimo || 0) === 0 || i.stockActual > (i.stockMinimo || 0)).length;
 
+  const isAgroOrFertCategory =
+    formData.categoria === 'fitosanitario' || formData.categoria === 'fertilizante';
+
+  const {
+    isLookingUp: isLookingUpIngrediente,
+    autoSource: autoIngredienteSource,
+    setAutoSource: setAutoIngredienteSource,
+    triggerManualLookup: triggerIngredienteLookup,
+    resetAutoState: resetAutoIngrediente,
+  } = useAutoIngredienteActivo({
+    enabled: (isNewModalOpen || isEditModalOpen) && isAgroOrFertCategory,
+    nombreComercial: formData.nombreComercial || '',
+    categoria: formData.categoria,
+    numeroRegistroSAG: formData.numeroRegistroSAG,
+    currentValue: formData.especificacionTecnica || formData.ingredienteActivo || '',
+    inventario,
+    manualOverride: ingredienteManualOverride,
+    onDetected: (match) => {
+      setFormData((prev) => {
+        const isFert = prev.categoria === 'fertilizante';
+        const val = isFert
+          ? match.composicionFertilizante || match.ingredienteActivo
+          : match.ingredienteActivo;
+        const regClean = (prev.numeroRegistroSAG || '').trim().toLowerCase();
+        const canFillReg = !regClean || regClean === 'n/a' || regClean === 'sag';
+        return {
+          ...prev,
+          ingredienteActivo: val || prev.ingredienteActivo,
+          especificacionTecnica: val || prev.especificacionTecnica,
+          fabricante:
+            !(prev.fabricante || '').trim() && match.fabricanteSugerido
+              ? match.fabricanteSugerido
+              : prev.fabricante,
+          numeroRegistroSAG:
+            canFillReg && match.numeroRegistroSAG
+              ? match.numeroRegistroSAG
+              : prev.numeroRegistroSAG,
+        };
+      });
+    },
+  });
+
+  useEffect(() => {
+    const modalOpen = isNewModalOpen || isEditModalOpen;
+    if (!modalOpen || formData.categoria !== 'fitosanitario') {
+      setSagSuggestions([]);
+      setShowSagDropdown(false);
+      setIsSearchingSag(false);
+      return;
+    }
+
+    if (sagSuggestionSelectedRef.current) {
+      sagSuggestionSelectedRef.current = false;
+      return;
+    }
+
+    const q = (formData.nombreComercial || '').trim();
+    if (q.length < 2) {
+      setSagSuggestions([]);
+      setShowSagDropdown(false);
+      setIsSearchingSag(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setIsSearchingSag(true);
+      const res = await searchSagOfficialProducts(q, 8, controller.signal);
+      if (controller.signal.aborted) return;
+      setIsSearchingSag(false);
+      setSagSuggestions(res.items);
+      setShowSagDropdown(res.items.length > 0);
+    }, 250);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [formData.nombreComercial, formData.categoria, isNewModalOpen, isEditModalOpen]);
+
+  const handleSelectSagSuggestion = (item: SagProductoOficial) => {
+    sagSuggestionSelectedRef.current = true;
+    setIngredienteManualOverride(false);
+    setAutoIngredienteSource('sag_oficial');
+    setShowSagDropdown(false);
+    setSagSuggestions([]);
+
+    setFormData((prev) => ({
+      ...prev,
+      nombreComercial: item.nombreComercial,
+      ingredienteActivo: item.ingredienteActivoFormateado,
+      especificacionTecnica: item.ingredienteActivoFormateado,
+      numeroRegistroSAG: item.numeroRegistroFormateado,
+      fabricante: item.titular || prev.fabricante,
+    }));
+  };
+
   // Apertura de modal de edición
   const handleOpenEdit = (insumo: InsumoInventario) => {
     setEditingInsumo(insumo);
     const hasExactDay = isFullDayDate(insumo.fechaElaboracion) || isFullDayDate(insumo.fechaVencimiento);
     setUsarDiaExacto(hasExactDay);
     const sinVenc = isProductoSinVencimiento(insumo);
+    setIngredienteManualOverride(
+      Boolean((insumo.especificacionTecnica || insumo.ingredienteActivo || '').trim())
+    );
+    resetAutoIngrediente();
     setFormData({
       ...insumo,
       fechaElaboracion: hasExactDay ? (insumo.fechaElaboracion || '') : toMonthValue(insumo.fechaElaboracion),
@@ -145,6 +259,8 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
   const handleOpenNew = () => {
     const defaultCat = (selectedCategoria !== 'todos' ? selectedCategoria : 'insumo_riego') as CategoriaInventario;
     setUsarDiaExacto(false);
+    setIngredienteManualOverride(false);
+    resetAutoIngrediente();
     setFormData({
       nombreComercial: '',
       categoria: defaultCat,
@@ -188,6 +304,17 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
       otro: 'otro'
     };
 
+    const syncFallback =
+      cat === 'fitosanitario' || cat === 'fertilizante'
+        ? lookupCatalogoAgroquimico(formData.nombreComercial, cat, inventario)
+        : null;
+    const resolvedIngrediente =
+      (formData.ingredienteActivo || '').trim() ||
+      (cat === 'fertilizante'
+        ? syncFallback?.composicionFertilizante || syncFallback?.ingredienteActivo
+        : syncFallback?.ingredienteActivo) ||
+      '';
+
     const sinVenc = Boolean(formData.sinVencimiento) || !formData.fechaVencimiento?.trim();
     const nuevo: InsumoInventario = {
       id: `ins-${Date.now()}`,
@@ -195,8 +322,8 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
       categoriaBodega: (cat === 'fitosanitario' || cat === 'fertilizante') ? 'fitosanitario' : 'material_riego',
       categoria: cat,
       tipo: formData.tipo || tipoMap[cat] || 'otro',
-      ingredienteActivo: formData.ingredienteActivo || '',
-      fabricante: formData.fabricante || 'Proveedor Agrícola',
+      ingredienteActivo: resolvedIngrediente,
+      fabricante: formData.fabricante || syncFallback?.fabricanteSugerido || 'Proveedor Agrícola',
       numeroRegistroSAG: formData.numeroRegistroSAG || 'N/A',
       stockActual: Number(formData.stockActual) || 0,
       stockMinimo: Number(formData.stockMinimo) || 0,
@@ -648,28 +775,86 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                     <option value="otro">Otros Materiales</option>
                   </select>
                 </div>
-                <div>
+                <div className="relative">
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Nombre Comercial / Descripción:</label>
                   <input
                     type="text"
                     value={formData.nombreComercial}
                     onChange={(e) => setFormData({ ...formData, nombreComercial: e.target.value })}
+                    onFocus={() => {
+                      if (sagSuggestions.length > 0 && formData.categoria === 'fitosanitario') {
+                        setShowSagDropdown(true);
+                      }
+                    }}
+                    onBlur={() => setTimeout(() => setShowSagDropdown(false), 180)}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
-                    placeholder="ej. Gotero Autocompensante Netafim 2.0 L/h"
+                    placeholder={
+                      formData.categoria === 'fitosanitario'
+                        ? 'ej. Switch 62.5 WG o N° SAG'
+                        : 'ej. Gotero Autocompensante Netafim 2.0 L/h'
+                    }
+                    autoComplete="off"
                     required
                   />
+                  {formData.categoria === 'fitosanitario' && (
+                    <SagAutocompleteList
+                      items={sagSuggestions}
+                      visible={showSagDropdown}
+                      isSearching={isSearchingSag}
+                      onSelect={handleSelectSagSuggestion}
+                    />
+                  )}
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Especificación Técnica o Ingrediente:</label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block font-bold text-stone-700 dark:text-stone-300">Especificación Técnica o Ingrediente:</label>
+                    {isAgroOrFertCategory && (
+                      <div className="flex items-center gap-1">
+                        {isLookingUpIngrediente && (
+                          <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 animate-pulse">
+                            Buscando...
+                          </span>
+                        )}
+                        {!isLookingUpIngrediente && autoIngredienteSource && (
+                          <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                            {autoIngredienteSource === 'sag_oficial'
+                              ? '✓ Registro Oficial SAG'
+                              : '✓ Auto'}
+                          </span>
+                        )}
+                        {(formData.nombreComercial || '').trim().length >= 2 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIngredienteManualOverride(false);
+                              void triggerIngredienteLookup();
+                            }}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold hover:bg-emerald-200 cursor-pointer"
+                          >
+                            <Wand2 className="w-2.5 h-2.5" />
+                            Detectar
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                   <input
                     type="text"
                     value={formData.especificacionTecnica || formData.ingredienteActivo}
-                    onChange={(e) => setFormData({ ...formData, especificacionTecnica: e.target.value, ingredienteActivo: e.target.value })}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setIngredienteManualOverride(val.trim() !== '');
+                      setFormData({ ...formData, especificacionTecnica: val, ingredienteActivo: val });
+                    }}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
-                    placeholder="ej. Autocompensante antisucción, paso laberinto"
+                    placeholder={
+                      isAgroOrFertCategory
+                        ? 'Se completa automáticamente al escribir el producto...'
+                        : 'ej. Autocompensante antisucción, paso laberinto'
+                    }
                   />
                 </div>
                 <div>
@@ -907,25 +1092,75 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                     <option value="otro">Otros Materiales</option>
                   </select>
                 </div>
-                <div>
+                <div className="relative">
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Nombre Comercial:</label>
                   <input
                     type="text"
                     value={formData.nombreComercial}
                     onChange={(e) => setFormData({ ...formData, nombreComercial: e.target.value })}
+                    onFocus={() => {
+                      if (sagSuggestions.length > 0 && formData.categoria === 'fitosanitario') {
+                        setShowSagDropdown(true);
+                      }
+                    }}
+                    onBlur={() => setTimeout(() => setShowSagDropdown(false), 180)}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
+                    autoComplete="off"
                     required
                   />
+                  {formData.categoria === 'fitosanitario' && (
+                    <SagAutocompleteList
+                      items={sagSuggestions}
+                      visible={showSagDropdown}
+                      isSearching={isSearchingSag}
+                      onSelect={handleSelectSagSuggestion}
+                    />
+                  )}
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Especificación / Ingrediente:</label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block font-bold text-stone-700 dark:text-stone-300">Especificación / Ingrediente:</label>
+                    {isAgroOrFertCategory && (
+                      <div className="flex items-center gap-1">
+                        {isLookingUpIngrediente && (
+                          <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 animate-pulse">
+                            Buscando...
+                          </span>
+                        )}
+                        {!isLookingUpIngrediente && autoIngredienteSource && (
+                          <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                            {autoIngredienteSource === 'sag_oficial'
+                              ? '✓ Registro Oficial SAG'
+                              : '✓ Auto'}
+                          </span>
+                        )}
+                        {(formData.nombreComercial || '').trim().length >= 2 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIngredienteManualOverride(false);
+                              void triggerIngredienteLookup();
+                            }}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold hover:bg-emerald-200 cursor-pointer"
+                          >
+                            <Wand2 className="w-2.5 h-2.5" />
+                            Detectar
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                   <input
                     type="text"
                     value={formData.especificacionTecnica || formData.ingredienteActivo}
-                    onChange={(e) => setFormData({ ...formData, especificacionTecnica: e.target.value, ingredienteActivo: e.target.value })}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setIngredienteManualOverride(val.trim() !== '');
+                      setFormData({ ...formData, especificacionTecnica: val, ingredienteActivo: val });
+                    }}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
                   />
                 </div>

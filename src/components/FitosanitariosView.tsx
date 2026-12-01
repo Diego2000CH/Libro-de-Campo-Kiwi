@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { 
   InsumoInventario, 
   CategoriaFitosanitario, 
@@ -36,10 +36,22 @@ import {
   Leaf,
   Download,
   BellOff,
-  RotateCcw
+  RotateCcw,
+  Wand2,
+  RefreshCw
 } from 'lucide-react';
 import { isInsumoStockBajoActivo } from '../utils/alertasHuerto';
 import { NumericInput } from './NumericInput';
+import { useAutoIngredienteActivo } from '../hooks/useAutoIngredienteActivo';
+import {
+  fetchSagStatus,
+  lookupCatalogoAgroquimico,
+  searchSagOfficialProducts,
+  syncSagOfficialRegistry,
+  type SagProductoOficial,
+  type SagRegistryStatus,
+} from '../utils/agroquimicosCatalogo';
+import { SagAutocompleteList } from './SagAutocompleteList';
 
 interface FitosanitariosViewProps {
   inventario: InsumoInventario[];
@@ -96,6 +108,15 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
   const [cantidadReponer, setCantidadReponer] = useState<number | ''>(10);
 
   const [usarDiaExacto, setUsarDiaExacto] = useState<boolean>(false);
+  const [ingredienteManualOverride, setIngredienteManualOverride] = useState<boolean>(false);
+
+  // Registro oficial SAG Chile en vivo
+  const [sagStatus, setSagStatus] = useState<SagRegistryStatus | null>(null);
+  const [isSyncingSag, setIsSyncingSag] = useState<boolean>(false);
+  const [sagSuggestions, setSagSuggestions] = useState<SagProductoOficial[]>([]);
+  const [showSagDropdown, setShowSagDropdown] = useState<boolean>(false);
+  const [isSearchingSag, setIsSearchingSag] = useState<boolean>(false);
+  const sagSuggestionSelectedRef = useRef<boolean>(false);
 
   // Formulario Fitosanitario / Fertilizante
   const [formFito, setFormFito] = useState<{
@@ -186,11 +207,159 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
   const lowStockCount = fitosanitarios.filter(isInsumoStockBajoActivo).length;
   const stockOptimoCount = fitosanitarios.filter((i) => (i.stockMinimo || 0) === 0 || i.stockActual > (i.stockMinimo || 0)).length;
 
+  const activeModalIngredienteValue =
+    formFito.categoriaFito === 'fertilizante'
+      ? formFito.composicionFertilizante
+      : formFito.ingredienteActivo;
+
+  const {
+    isLookingUp: isLookingUpIngrediente,
+    autoSource: autoIngredienteSource,
+    setAutoSource: setAutoIngredienteSource,
+    triggerManualLookup: triggerIngredienteLookup,
+    resetAutoState: resetAutoIngrediente,
+  } = useAutoIngredienteActivo({
+    enabled: isNewModalOpen || isEditModalOpen,
+    nombreComercial: formFito.nombreComercial,
+    categoria: formFito.categoriaFito,
+    numeroRegistroSAG: formFito.numeroRegistroSAG,
+    currentValue: activeModalIngredienteValue,
+    inventario: fitosanitarios,
+    manualOverride: ingredienteManualOverride,
+    onDetected: (match) => {
+      setFormFito((prev) => {
+        const isFert = prev.categoriaFito === 'fertilizante';
+        const detectedIng = match.ingredienteActivo || '';
+        const detectedComp = match.composicionFertilizante || match.ingredienteActivo || '';
+        const regClean = prev.numeroRegistroSAG.trim().toLowerCase();
+        const canFillReg =
+          !regClean ||
+          regClean === 'sag' ||
+          regClean === 'sin registro' ||
+          regClean === 'n/a';
+        return {
+          ...prev,
+          ingredienteActivo: isFert ? prev.ingredienteActivo : (detectedIng || prev.ingredienteActivo),
+          composicionFertilizante: isFert
+            ? (detectedComp || prev.composicionFertilizante)
+            : prev.composicionFertilizante,
+          fabricante:
+            !prev.fabricante.trim() && match.fabricanteSugerido
+              ? match.fabricanteSugerido
+              : prev.fabricante,
+          numeroRegistroSAG:
+            canFillReg && match.numeroRegistroSAG
+              ? match.numeroRegistroSAG
+              : prev.numeroRegistroSAG,
+        };
+      });
+    },
+  });
+
+  useEffect(() => {
+    let active = true;
+    void fetchSagStatus().then((st) => {
+      if (active && st) setSagStatus(st);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const modalOpen = isNewModalOpen || isEditModalOpen;
+    if (!modalOpen || formFito.categoriaFito === 'fertilizante') {
+      setSagSuggestions([]);
+      setShowSagDropdown(false);
+      setIsSearchingSag(false);
+      return;
+    }
+
+    if (sagSuggestionSelectedRef.current) {
+      sagSuggestionSelectedRef.current = false;
+      return;
+    }
+
+    const q = formFito.nombreComercial.trim();
+    if (q.length < 2) {
+      setSagSuggestions([]);
+      setShowSagDropdown(false);
+      setIsSearchingSag(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setIsSearchingSag(true);
+      const res = await searchSagOfficialProducts(q, 8, controller.signal);
+      if (controller.signal.aborted) return;
+      setIsSearchingSag(false);
+      if (res.status) setSagStatus(res.status);
+      setSagSuggestions(res.items);
+      setShowSagDropdown(res.items.length > 0);
+    }, 250);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [formFito.nombreComercial, formFito.categoriaFito, isNewModalOpen, isEditModalOpen]);
+
+  const handleSyncSagOfficial = async () => {
+    setIsSyncingSag(true);
+    try {
+      const updated = await syncSagOfficialRegistry();
+      if (updated) setSagStatus(updated);
+    } finally {
+      setIsSyncingSag(false);
+    }
+  };
+
+  const handleSelectSagSuggestion = (item: SagProductoOficial, applyCategory: boolean) => {
+    sagSuggestionSelectedRef.current = true;
+    setIngredienteManualOverride(false);
+    setAutoIngredienteSource('sag_oficial');
+    setShowSagDropdown(false);
+    setSagSuggestions([]);
+
+    const validCats: CategoriaFitosanitario[] = [
+      'herbicida',
+      'fungicida',
+      'acaricida',
+      'insecticida',
+      'coadyuvante',
+      'bactericida',
+      'bioestimulante',
+      'fitorregulador',
+      'fungicida_bactericida',
+      'elicitor_psa',
+      'enmienda',
+      'fertilizante',
+    ];
+    const mappedCat =
+      applyCategory &&
+      item.categoriaSugerida &&
+      validCats.includes(item.categoriaSugerida as CategoriaFitosanitario)
+        ? (item.categoriaSugerida as CategoriaFitosanitario)
+        : null;
+
+    setFormFito((prev) => ({
+      ...prev,
+      nombreComercial: item.nombreComercial,
+      ingredienteActivo: item.ingredienteActivoFormateado,
+      numeroRegistroSAG: item.numeroRegistroFormateado,
+      fabricante: item.titular || prev.fabricante,
+      ...(mappedCat ? { categoriaFito: mappedCat } : {}),
+    }));
+  };
+
   // Apertura modal nuevo
   const handleOpenNew = () => {
     const defaultCat = (selectedCategoria !== 'todos' ? selectedCategoria : 'fungicida') as CategoriaFitosanitario;
     const isExempt = defaultCat === 'fertilizante' || defaultCat === 'enmienda' || defaultCat === 'coadyuvante' || defaultCat === 'bioestimulante';
     setUsarDiaExacto(false);
+    setIngredienteManualOverride(false);
+    resetAutoIngrediente();
     setFormFito({
       nombreComercial: '',
       categoriaFito: defaultCat,
@@ -229,6 +398,10 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     const hasExactDay = isFullDayDate(item.fechaElaboracion) || isFullDayDate(item.fechaVencimiento);
     setUsarDiaExacto(hasExactDay);
     const sinVenc = isProductoSinVencimiento(item);
+    setIngredienteManualOverride(
+      Boolean((item.ingredienteActivo || '').trim() || (item.composicionFertilizante || '').trim())
+    );
+    resetAutoIngrediente();
 
     setFormFito({
       nombreComercial: item.nombreComercial,
@@ -273,6 +446,19 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     e.preventDefault();
     if (!formFito.nombreComercial) return;
 
+    const syncFallback = lookupCatalogoAgroquimico(
+      formFito.nombreComercial,
+      formFito.categoriaFito,
+      fitosanitarios
+    );
+    const finalIngrediente =
+      formFito.ingredienteActivo.trim() || syncFallback?.ingredienteActivo || '';
+    const finalComposicion =
+      formFito.composicionFertilizante.trim() ||
+      syncFallback?.composicionFertilizante ||
+      syncFallback?.ingredienteActivo ||
+      '';
+
     const nuevo: InsumoInventario = {
       id: `fito-${Date.now()}`,
       nombreComercial: formFito.nombreComercial,
@@ -280,10 +466,10 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       categoria: formFito.categoriaFito === 'fertilizante' ? 'fertilizante' : 'fitosanitario',
       categoriaFito: formFito.categoriaFito,
       tipo: formFito.categoriaFito === 'fertilizante' ? 'fertilizante_suelo' : (formFito.categoriaFito as any),
-      ingredienteActivo: formFito.categoriaFito === 'fertilizante' ? undefined : formFito.ingredienteActivo,
+      ingredienteActivo: formFito.categoriaFito === 'fertilizante' ? undefined : finalIngrediente,
       estadoFertilizante: formFito.categoriaFito === 'fertilizante' ? formFito.estadoFertilizante : undefined,
       solubilidadFertilizante: formFito.categoriaFito === 'fertilizante' ? formFito.solubilidadFertilizante : undefined,
-      composicionFertilizante: formFito.categoriaFito === 'fertilizante' ? formFito.composicionFertilizante : undefined,
+      composicionFertilizante: formFito.categoriaFito === 'fertilizante' ? finalComposicion : undefined,
       fechaElaboracion: formFito.fechaElaboracion.trim() || undefined,
       sinVencimiento: formFito.sinVencimiento || !formFito.fechaVencimiento.trim(),
       fechaVencimiento:
@@ -315,6 +501,19 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     e.preventDefault();
     if (!editingInsumo || !formFito.nombreComercial) return;
 
+    const syncFallback = lookupCatalogoAgroquimico(
+      formFito.nombreComercial,
+      formFito.categoriaFito,
+      fitosanitarios
+    );
+    const finalIngrediente =
+      formFito.ingredienteActivo.trim() || syncFallback?.ingredienteActivo || '';
+    const finalComposicion =
+      formFito.composicionFertilizante.trim() ||
+      syncFallback?.composicionFertilizante ||
+      syncFallback?.ingredienteActivo ||
+      '';
+
     const actualizado: InsumoInventario = {
       ...editingInsumo,
       nombreComercial: formFito.nombreComercial,
@@ -322,10 +521,10 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       categoria: formFito.categoriaFito === 'fertilizante' ? 'fertilizante' : 'fitosanitario',
       categoriaFito: formFito.categoriaFito,
       tipo: formFito.categoriaFito === 'fertilizante' ? 'fertilizante_suelo' : (formFito.categoriaFito as any),
-      ingredienteActivo: formFito.categoriaFito === 'fertilizante' ? undefined : formFito.ingredienteActivo,
+      ingredienteActivo: formFito.categoriaFito === 'fertilizante' ? undefined : finalIngrediente,
       estadoFertilizante: formFito.categoriaFito === 'fertilizante' ? formFito.estadoFertilizante : undefined,
       solubilidadFertilizante: formFito.categoriaFito === 'fertilizante' ? formFito.solubilidadFertilizante : undefined,
-      composicionFertilizante: formFito.categoriaFito === 'fertilizante' ? formFito.composicionFertilizante : undefined,
+      composicionFertilizante: formFito.categoriaFito === 'fertilizante' ? finalComposicion : undefined,
       fechaElaboracion: formFito.fechaElaboracion.trim() || undefined,
       sinVencimiento: formFito.sinVencimiento || !formFito.fechaVencimiento.trim(),
       fechaVencimiento:
@@ -381,6 +580,32 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
           <p className="text-xs text-stone-500 dark:text-stone-400">
             Control fitosanitario oficial de Herbicidas, Fungicidas, Acaricidas, Insecticidas, Coadyuvantes, Bactericidas, Bioestimulantes, Fitorreguladores, Elicitor PSA, Enmiendas y Fertilizantes.
           </p>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-semibold ${
+                sagStatus?.loaded
+                  ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                  : 'bg-stone-50 dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300'
+              }`}
+              title={sagStatus?.archivoSag ? `Archivo oficial: ${sagStatus.archivoSag}` : undefined}
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+              {sagStatus?.loaded
+                ? `Registro SAG Chile conectado · ${sagStatus.totalProductos.toLocaleString('es-CL')} plaguicidas vigentes${sagStatus.archivoSag ? ` (${sagStatus.archivoSag})` : ''}`
+                : sagStatus?.lastError
+                ? `SAG offline: ${sagStatus.lastError}`
+                : 'Conectando al listado oficial de plaguicidas SAG Chile...'}
+            </span>
+            <button
+              type="button"
+              onClick={handleSyncSagOfficial}
+              disabled={isSyncingSag}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-stone-100 dark:bg-stone-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-stone-700 dark:text-stone-200 border border-stone-200 dark:border-stone-700 font-bold cursor-pointer disabled:opacity-60 transition-colors"
+            >
+              <RefreshCw className={`w-3 h-3 ${isSyncingSag ? 'animate-spin' : ''}`} />
+              <span>{isSyncingSag ? 'Sincronizando SAG...' : 'Sincronizar SAG'}</span>
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap self-start sm:self-center">
@@ -854,16 +1079,31 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                   </select>
                 </div>
 
-                <div>
+                <div className="relative">
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Nombre Comercial:</label>
                   <input
                     type="text"
                     value={formFito.nombreComercial}
                     onChange={(e) => setFormFito({ ...formFito, nombreComercial: e.target.value })}
+                    onFocus={() => {
+                      if (sagSuggestions.length > 0 && formFito.categoriaFito !== 'fertilizante') {
+                        setShowSagDropdown(true);
+                      }
+                    }}
+                    onBlur={() => setTimeout(() => setShowSagDropdown(false), 180)}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
-                    placeholder="ej. Switch 62.5 WG"
+                    placeholder="ej. Switch 62.5 WG o N° SAG"
+                    autoComplete="off"
                     required
                   />
+                  {formFito.categoriaFito !== 'fertilizante' && (
+                    <SagAutocompleteList
+                      items={sagSuggestions}
+                      visible={showSagDropdown}
+                      isSearching={isSearchingSag}
+                      onSelect={(item) => handleSelectSagSuggestion(item, true)}
+                    />
+                  )}
                 </div>
               </div>
 
@@ -899,11 +1139,45 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                     </div>
                   </div>
                   <div>
-                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Composición del Fertilizante (N-P-K y elementos):</label>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block font-bold text-stone-700 dark:text-stone-300">
+                        Composición del Fertilizante (N-P-K y elementos):
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        {isLookingUpIngrediente && (
+                          <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 animate-pulse">
+                            Buscando...
+                          </span>
+                        )}
+                        {!isLookingUpIngrediente && autoIngredienteSource && (
+                          <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                            ✓ Automático
+                          </span>
+                        )}
+                        {formFito.nombreComercial.trim().length >= 2 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIngredienteManualOverride(false);
+                              void triggerIngredienteLookup();
+                            }}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold hover:bg-emerald-200 dark:hover:bg-emerald-800 cursor-pointer"
+                            title="Detectar composición automáticamente según el nombre comercial"
+                          >
+                            <Wand2 className="w-2.5 h-2.5" />
+                            Autodetectar
+                          </button>
+                        )}
+                      </div>
+                    </div>
                     <input
                       type="text"
                       value={formFito.composicionFertilizante}
-                      onChange={(e) => setFormFito({ ...formFito, composicionFertilizante: e.target.value })}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setIngredienteManualOverride(val.trim() !== '');
+                        setFormFito({ ...formFito, composicionFertilizante: val });
+                      }}
                       className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-medium dark:text-stone-100"
                       placeholder="ej. N 15.5% + CaO 26.5% o 21-0-0 + 24S"
                       required
@@ -913,20 +1187,54 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
               ) : (
                 /* Para Fitosanitarios / Enmiendas: Ingrediente Activo o Composición */
                 <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
-                    {formFito.categoriaFito === 'enmienda'
-                      ? 'Ingrediente Activo / Composición Mineral:'
-                      : 'Ingrediente Activo:'}
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block font-bold text-stone-700 dark:text-stone-300">
+                      {formFito.categoriaFito === 'enmienda'
+                        ? 'Ingrediente Activo / Composición Mineral:'
+                        : 'Ingrediente Activo:'}
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      {isLookingUpIngrediente && (
+                        <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 animate-pulse">
+                          Buscando ingrediente activo...
+                        </span>
+                      )}
+                      {!isLookingUpIngrediente && autoIngredienteSource && (
+                        <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                          {autoIngredienteSource === 'sag_oficial'
+                            ? '✓ Registro Oficial SAG'
+                            : '✓ Autocompletado'}
+                        </span>
+                      )}
+                      {formFito.nombreComercial.trim().length >= 2 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIngredienteManualOverride(false);
+                            void triggerIngredienteLookup();
+                          }}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold hover:bg-emerald-200 dark:hover:bg-emerald-800 cursor-pointer"
+                          title="Detectar ingrediente activo automáticamente según el nombre comercial"
+                        >
+                          <Wand2 className="w-2.5 h-2.5" />
+                          Autodetectar
+                        </button>
+                      )}
+                    </div>
+                  </div>
                   <input
                     type="text"
                     value={formFito.ingredienteActivo}
-                    onChange={(e) => setFormFito({ ...formFito, ingredienteActivo: e.target.value })}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setIngredienteManualOverride(val.trim() !== '');
+                      setFormFito({ ...formFito, ingredienteActivo: val });
+                    }}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-medium dark:text-stone-100"
                     placeholder={
                       formFito.categoriaFito === 'enmienda'
                         ? 'ej. Sulfato de Calcio (Yeso Agrícola) 92%, Carbonato de Calcio'
-                        : 'ej. Cyprodinil 37.5% + Fludioxonil 25.0%'
+                        : 'Se completa automáticamente al escribir el nombre comercial...'
                     }
                     required
                   />
@@ -1220,15 +1528,30 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                   </select>
                 </div>
 
-                <div>
+                <div className="relative">
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Nombre Comercial:</label>
                   <input
                     type="text"
                     value={formFito.nombreComercial}
                     onChange={(e) => setFormFito({ ...formFito, nombreComercial: e.target.value })}
+                    onFocus={() => {
+                      if (sagSuggestions.length > 0 && formFito.categoriaFito !== 'fertilizante') {
+                        setShowSagDropdown(true);
+                      }
+                    }}
+                    onBlur={() => setTimeout(() => setShowSagDropdown(false), 180)}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
+                    autoComplete="off"
                     required
                   />
+                  {formFito.categoriaFito !== 'fertilizante' && (
+                    <SagAutocompleteList
+                      items={sagSuggestions}
+                      visible={showSagDropdown}
+                      isSearching={isSearchingSag}
+                      onSelect={(item) => handleSelectSagSuggestion(item, false)}
+                    />
+                  )}
                 </div>
               </div>
 
@@ -1264,11 +1587,37 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                     </div>
                   </div>
                   <div>
-                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Composición del Fertilizante:</label>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block font-bold text-stone-700 dark:text-stone-300">Composición del Fertilizante:</label>
+                      <div className="flex items-center gap-1.5">
+                        {isLookingUpIngrediente && (
+                          <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 animate-pulse">
+                            Buscando...
+                          </span>
+                        )}
+                        {formFito.nombreComercial.trim().length >= 2 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIngredienteManualOverride(false);
+                              void triggerIngredienteLookup();
+                            }}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold hover:bg-emerald-200 dark:hover:bg-emerald-800 cursor-pointer"
+                          >
+                            <Wand2 className="w-2.5 h-2.5" />
+                            Autodetectar
+                          </button>
+                        )}
+                      </div>
+                    </div>
                     <input
                       type="text"
                       value={formFito.composicionFertilizante}
-                      onChange={(e) => setFormFito({ ...formFito, composicionFertilizante: e.target.value })}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setIngredienteManualOverride(val.trim() !== '');
+                        setFormFito({ ...formFito, composicionFertilizante: val });
+                      }}
                       className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-medium dark:text-stone-100"
                       required
                     />
@@ -1277,15 +1626,48 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
               ) : (
                 /* Ingrediente Activo / Composición */
                 <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
-                    {formFito.categoriaFito === 'enmienda'
-                      ? 'Ingrediente Activo / Composición Mineral:'
-                      : 'Ingrediente Activo:'}
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block font-bold text-stone-700 dark:text-stone-300">
+                      {formFito.categoriaFito === 'enmienda'
+                        ? 'Ingrediente Activo / Composición Mineral:'
+                        : 'Ingrediente Activo:'}
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      {isLookingUpIngrediente && (
+                        <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 animate-pulse">
+                          Buscando ingrediente activo...
+                        </span>
+                      )}
+                      {!isLookingUpIngrediente && autoIngredienteSource && (
+                        <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                          {autoIngredienteSource === 'sag_oficial'
+                            ? '✓ Registro Oficial SAG'
+                            : '✓ Autocompletado'}
+                        </span>
+                      )}
+                      {formFito.nombreComercial.trim().length >= 2 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIngredienteManualOverride(false);
+                            void triggerIngredienteLookup();
+                          }}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold hover:bg-emerald-200 dark:hover:bg-emerald-800 cursor-pointer"
+                        >
+                          <Wand2 className="w-2.5 h-2.5" />
+                          Autodetectar
+                        </button>
+                      )}
+                    </div>
+                  </div>
                   <input
                     type="text"
                     value={formFito.ingredienteActivo}
-                    onChange={(e) => setFormFito({ ...formFito, ingredienteActivo: e.target.value })}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setIngredienteManualOverride(val.trim() !== '');
+                      setFormFito({ ...formFito, ingredienteActivo: val });
+                    }}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-medium dark:text-stone-100"
                     required
                   />
