@@ -135,7 +135,11 @@ export const GraficosTermicosHuerto: React.FC<GraficosTermicosHuertoProps> = ({
     };
     const getY = (val: number) => PAD.top + plotH - Math.min(1, Math.max(0, val / yMax)) * plotH;
 
-    const barWidth = points.length > 0 ? Math.min(34, Math.max(8, plotW / Math.max(points.length * 1.8, 4))) : 16;
+    const isDense = points.length > 45;
+    const barWidth =
+      points.length > 0
+        ? Math.min(34, Math.max(isDense ? 1.8 : 6, plotW / Math.max(points.length * 1.55, 4)))
+        : 16;
 
     const linePath =
       points.length > 0
@@ -320,7 +324,7 @@ export const GraficosTermicosHuerto: React.FC<GraficosTermicosHuertoProps> = ({
                     y={yBar}
                     width={barWidth}
                     height={Math.max(2, barH)}
-                    rx="3"
+                    rx={isDense ? '0.8' : '3'}
                     fill={isHF ? (isActive ? '#2563eb' : '#93c5fd') : isActive ? '#d97706' : '#fcd34d'}
                     fillOpacity={isActive ? 0.9 : 0.72}
                   />
@@ -333,7 +337,7 @@ export const GraficosTermicosHuerto: React.FC<GraficosTermicosHuertoProps> = ({
                   d={linePath}
                   fill="none"
                   className={isHF ? 'stroke-blue-700 dark:stroke-blue-400' : 'stroke-amber-600 dark:stroke-amber-400'}
-                  strokeWidth="2.8"
+                  strokeWidth={isDense ? '2.4' : '2.8'}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
@@ -346,6 +350,9 @@ export const GraficosTermicosHuerto: React.FC<GraficosTermicosHuertoProps> = ({
                 const isActive = hoveredIdx === idx;
                 const showXLabel =
                   points.length <= 8 || idx === 0 || idx === points.length - 1 || idx % Math.ceil(points.length / 7) === 0;
+                const showCircle =
+                  !isDense || isActive || idx === 0 || idx === points.length - 1 || idx % Math.ceil(points.length / 16) === 0;
+                const hitW = isDense ? Math.max(4, plotW / Math.max(1, points.length)) : Math.max(28, barWidth);
 
                 return (
                   <g
@@ -356,21 +363,23 @@ export const GraficosTermicosHuerto: React.FC<GraficosTermicosHuertoProps> = ({
                     onClick={() => setHoveredIdx(hoveredIdx === idx ? null : idx)}
                   >
                     <rect
-                      x={x - Math.max(14, barWidth / 2)}
+                      x={x - hitW / 2}
                       y={PAD.top}
-                      width={Math.max(28, barWidth)}
+                      width={hitW}
                       height={plotH + 16}
                       fill="transparent"
                     />
-                    <circle
-                      cx={x}
-                      cy={y}
-                      r={isActive ? 6 : 4}
-                      className={`fill-white dark:fill-stone-900 ${
-                        isHF ? 'stroke-blue-700 dark:stroke-blue-400' : 'stroke-amber-600 dark:stroke-amber-400'
-                      }`}
-                      strokeWidth={isActive ? 3 : 2.2}
-                    />
+                    {showCircle && (
+                      <circle
+                        cx={x}
+                        cy={y}
+                        r={isActive ? 6 : isDense ? 2.3 : 4}
+                        className={`fill-white dark:fill-stone-900 ${
+                          isHF ? 'stroke-blue-700 dark:stroke-blue-400' : 'stroke-amber-600 dark:stroke-amber-400'
+                        }`}
+                        strokeWidth={isActive ? 3 : isDense ? 1.5 : 2.2}
+                      />
+                    )}
                     {showXLabel && (
                       <text
                         x={x}

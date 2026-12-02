@@ -9,6 +9,7 @@ import {
   UsuarioPredio,
   TipoLabor,
   CondicionHorasFrio,
+  RegistroTermicoHuerto,
   SeguimientoFenologico,
   OrdenTrabajoFitosanitaria
 } from '../types/campo';
@@ -49,6 +50,7 @@ import {
   normalizarCondicionHorasFrio,
 } from '../utils/agroClimaCalculos';
 import { obtenerEtapaFenologicaActiva } from '../utils/fenologiaHelper';
+import { getChileTodayISO } from '../utils/autoTermicaHuerto';
 import { clasificarRiesgoUv } from '../utils/uvAlertas';
 
 interface DashboardViewProps {
@@ -59,6 +61,7 @@ interface DashboardViewProps {
   registrosPozo: RegistroExtraccionPozo[];
   clima: ClimaCondiciones;
   horasFrio?: CondicionHorasFrio;
+  registrosTermicos?: RegistroTermicoHuerto[];
   usuarios: UsuarioPredio[];
   activeUserId: string;
   onOpenNewLaborWithDefaults: (parcelaId?: string, tipoLabor?: TipoLabor) => void;
@@ -84,6 +87,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   registrosPozo,
   clima,
   horasFrio,
+  registrosTermicos = [],
   usuarios,
   activeUserId,
   onOpenNewLaborWithDefaults,
@@ -106,7 +110,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const totalHectareas = parcelas.reduce((acc, p) => acc + p.superficieHa, 0);
   const lowStockItems = inventario.filter(isInsumoStockBajoActivo);
   const parcelasEnCarencia = parcelas.filter((p) => p.estadoActual === 'En Carencia SAG');
-  const hfNorm = normalizarCondicionHorasFrio(horasFrio);
+  const hfNorm = normalizarCondicionHorasFrio(horasFrio, registrosTermicos);
   const hfAcumuladas = hfNorm.totalAcumuladoHF ?? 0;
   const hfMeta = hfNorm.metaVariedadHF ?? 850;
   const hfPct = hfMeta > 0 ? Math.min(100, (hfAcumuladas / hfMeta) * 100) : 0;
@@ -115,13 +119,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const gdPct = gdMeta > 0 ? Math.min(100, (gdAcumulados / gdMeta) * 100) : 0;
   const etapaKiwi = estimarEtapaKiwiPorFrioYGradosDia(hfAcumuladas, hfMeta, gdAcumulados, gdMeta);
   const etapaRegistrada = obtenerEtapaFenologicaActiva(fenologia);
-  const gddHoy = calcularGradosDiaPeriodo(
-    clima?.tempMinima ?? 7.8,
-    clima?.tempMaxima ?? 26.2,
-    hfNorm.tempBaseGddC ?? 10,
-    hfNorm.tempTechoGddC ?? 30,
-    1
+  const hoyChileISO = getChileTodayISO();
+  const registroHoy = registrosTermicos.find(
+    (r) => r.periodicidad === 'diario' && r.fechaInicio === hoyChileISO
   );
+  const hasLiveClima =
+    clima &&
+    (clima.direccionViento !== 'Sin datos' || clima.tempMinima !== 0 || clima.tempMaxima !== 0);
+  const gddHoy = hasLiveClima
+    ? calcularGradosDiaPeriodo(
+        clima.tempMinima,
+        clima.tempMaxima,
+        hfNorm.tempBaseGddC ?? 10,
+        hfNorm.tempTechoGddC ?? 30,
+        1
+      )
+    : registroHoy?.gradosDiaPeriodo ?? 0;
 
   // Últimas labores ordenadas por fecha
   const ultimasLabores = [...labores]

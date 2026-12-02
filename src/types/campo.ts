@@ -525,6 +525,8 @@ export interface CondicionHorasFrio {
   totalAcumuladoGD?: number;
   metaVariedadGD?: number; // Default 1850 °D para madurez Hayward (>= 6.2° Brix)
   sincronizarDesdeRegistros?: boolean; // Recalcular totales sumando los registros dentro de cada ventana
+  autoActualizarDiario?: boolean; // Actualización automática día a día desde Open-Meteo / estación predial
+  ultimaCoordAuto?: string; // Lat,Lng usada en la última sincronización térmica automática
 }
 
 export interface SeguimientoFenologico {

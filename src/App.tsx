@@ -91,6 +91,11 @@ import {
 } from './services/cloudSync';
 import { normalizarCondicionHorasFrio } from './utils/agroClimaCalculos';
 import {
+  getChileTodayISO,
+  isAutoRegistroTermico,
+  syncTermicaDiariaAutomatica,
+} from './utils/autoTermicaHuerto';
+import {
   enrichRecordsOfflineDeterministic,
   enrichRecordsViaServerBatch,
   RetroactiveEnrichResult,
@@ -271,6 +276,25 @@ export default function App() {
   recordsSnapshotRef.current = { inventario, labores, ordenesTrabajo };
   const autoEnrichedFingerprintRef = useRef<string>('');
   const autoEnrichRunningRef = useRef<boolean>(false);
+
+  const termicaSnapshotRef = useRef({
+    horasFrio,
+    registrosTermicos,
+    explotacion,
+    parcelas,
+    clima,
+  });
+  termicaSnapshotRef.current = {
+    horasFrio,
+    registrosTermicos,
+    explotacion,
+    parcelas,
+    clima,
+  };
+  const autoTermicaRunningRef = useRef<boolean>(false);
+  const lastAutoTermicaSigRef = useRef<string>('');
+  const [isAutoSyncingTermica, setIsAutoSyncingTermica] = useState(false);
+  const [termicaTickDay, setTermicaTickDay] = useState<string>(() => getChileTodayISO());
 
   // Estados de Modales
   const [isLaborModalOpen, setIsLaborModalOpen] = useState(false);
@@ -1065,6 +1089,168 @@ export default function App() {
         autoEnrichRunningRef.current = false;
       });
   }, [isLoadedInitially, inventario, labores, ordenesTrabajo]);
+
+  // 2c. ACTUALIZACIÓN AUTOMÁTICA DÍA A DÍA DE HORAS FRÍO & GRADOS DÍA (°D)
+  const computeAutoTermicaSig = (
+    dayISO: string,
+    hf: CondicionHorasFrio,
+    regs: RegistroTermicoHuerto[],
+    exp: ExplotacionAgricola,
+    parcs: Parcela[],
+    cl: ClimaCondiciones
+  ): string => {
+    const geo = resolveOrchardGeoLocation(exp, parcs);
+    const nonAutoSig = regs
+      .filter((r) => !isAutoRegistroTermico(r))
+      .map((r) => `${r.id}:${r.fechaInicio}:${r.fechaFin}:${r.horasFrioPeriodo}:${r.gradosDiaPeriodo}`)
+      .join('|');
+    const hasTodayAuto = regs.some((r) => r.id === `auto-om-${dayISO}`);
+    const stationSig =
+      cl?.estacionUltimaLecturaIso?.startsWith(dayISO) &&
+      cl.fuenteDatos &&
+      cl.fuenteDatos !== 'Open-Meteo Satelital'
+        ? `${cl.tempMinima}/${cl.tempMaxima}`
+        : '';
+    return [
+      dayISO,
+      `${geo.lat.toFixed(4)},${geo.lng.toFixed(4)}`,
+      hf.fechaInicioHF || '',
+      hf.fechaFinHF || '',
+      hf.fechaInicioGD || '',
+      hf.fechaFinGD || '',
+      hf.tempBaseGddC ?? 10,
+      hf.tempTechoGddC ?? 30,
+      hf.modeloCalculo || 'Weinberger (< 7.2°C)',
+      hf.autoActualizarDiario ?? true,
+      hf.sincronizarDesdeRegistros ?? true,
+      hasTodayAuto ? 'today1' : 'today0',
+      stationSig,
+      nonAutoSig,
+    ].join('#');
+  };
+
+  const runAutoTermicaSync = async (forceRefetch = false): Promise<void> => {
+    if (autoTermicaRunningRef.current) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    autoTermicaRunningRef.current = true;
+    setIsAutoSyncingTermica(true);
+    try {
+      const snap = termicaSnapshotRef.current;
+      const result = await syncTermicaDiariaAutomatica({
+        horasFrio: snap.horasFrio,
+        registrosTermicos: snap.registrosTermicos,
+        explotacion: snap.explotacion,
+        parcelas: snap.parcelas,
+        clima: snap.clima,
+        forceRefetch,
+        getLatestSnapshot: () => ({
+          horasFrio: termicaSnapshotRef.current.horasFrio,
+          registrosTermicos: termicaSnapshotRef.current.registrosTermicos,
+          clima: termicaSnapshotRef.current.clima,
+        }),
+      });
+
+      const dayNow = getChileTodayISO();
+      lastAutoTermicaSigRef.current = computeAutoTermicaSig(
+        dayNow,
+        result.horasFrio,
+        result.registrosTermicos,
+        termicaSnapshotRef.current.explotacion,
+        termicaSnapshotRef.current.parcelas,
+        termicaSnapshotRef.current.clima
+      );
+
+      if (result.changed) {
+        setRegistrosTermicos(result.registrosTermicos);
+        setHorasFrio(result.horasFrio);
+      }
+    } catch (err) {
+      console.warn('Error en sincronización térmica automática:', err);
+    } finally {
+      autoTermicaRunningRef.current = false;
+      setIsAutoSyncingTermica(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isLoadedInitially) return;
+    if (horasFrio.autoActualizarDiario === false) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    const currentSig = computeAutoTermicaSig(
+      termicaTickDay,
+      horasFrio,
+      registrosTermicos,
+      explotacion,
+      parcelas,
+      clima
+    );
+    if (currentSig === lastAutoTermicaSigRef.current) return;
+    lastAutoTermicaSigRef.current = currentSig;
+    void runAutoTermicaSync(false);
+  }, [
+    isLoadedInitially,
+    termicaTickDay,
+    horasFrio.fechaInicioHF,
+    horasFrio.fechaFinHF,
+    horasFrio.fechaInicioGD,
+    horasFrio.fechaFinGD,
+    horasFrio.tempBaseGddC,
+    horasFrio.tempTechoGddC,
+    horasFrio.modeloCalculo,
+    horasFrio.autoActualizarDiario,
+    horasFrio.sincronizarDesdeRegistros,
+    explotacion.latitud,
+    explotacion.longitud,
+    parcelas,
+    registrosTermicos,
+    clima.estacionUltimaLecturaIso,
+    clima.tempMinima,
+    clima.tempMaxima,
+  ]);
+
+  useEffect(() => {
+    if (!isLoadedInitially) return;
+
+    const checkDayRolloverAndSync = () => {
+      const todayNow = getChileTodayISO();
+      setTermicaTickDay((prev) => {
+        if (prev !== todayNow) {
+          lastAutoTermicaSigRef.current = '';
+          return todayNow;
+        }
+        return prev;
+      });
+      const snap = termicaSnapshotRef.current;
+      const faltaHoy =
+        snap.horasFrio.autoActualizarDiario !== false &&
+        !snap.registrosTermicos.some((r) => r.id === `auto-om-${todayNow}`);
+      if (faltaHoy) {
+        lastAutoTermicaSigRef.current = '';
+        void runAutoTermicaSync(false);
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkDayRolloverAndSync();
+      }
+    };
+    const onOnline = () => {
+      checkDayRolloverAndSync();
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+    const intervalId = window.setInterval(checkDayRolloverAndSync, 30 * 60 * 1000);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+      window.clearInterval(intervalId);
+    };
+  }, [isLoadedInitially]);
 
   // Forzar sincronización manual
   const handleForceSync = async () => {
@@ -2262,6 +2448,7 @@ export default function App() {
             registrosPozo={registrosPozo}
             clima={clima}
             horasFrio={normalizarCondicionHorasFrio(horasFrio, registrosTermicos)}
+            registrosTermicos={registrosTermicos}
             usuarios={usuarios}
             activeUserId={activeUser?.id || activeUserId}
             canEdit={canEditTab(activeUser, 'labores')}
@@ -2432,6 +2619,9 @@ export default function App() {
             onDeleteRegistroTermico={guardTabEdit('fenologia', (id) =>
               setRegistrosTermicos((prev) => prev.filter((item) => item.id !== id))
             )}
+            onReplaceRegistrosTermicos={guardTabEdit('fenologia', setRegistrosTermicos)}
+            onAutoSyncTermica={runAutoTermicaSync}
+            isAutoSyncingTermica={isAutoSyncingTermica}
             clima={clima}
             fenologia={fenologia}
             onAddFenologia={guardTabEdit('fenologia', (f) => setFenologia((prev) => [f, ...prev]))}

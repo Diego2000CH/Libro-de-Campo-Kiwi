@@ -207,7 +207,8 @@ export function getBlankHorasFrio(): CondicionHorasFrio {
     tempTechoGddC: defaults.tempTechoGddC,
     totalAcumuladoGD: 0,
     metaVariedadGD: defaults.metaVariedadGD,
-    sincronizarDesdeRegistros: false
+    sincronizarDesdeRegistros: true,
+    autoActualizarDiario: true
   };
 }
 

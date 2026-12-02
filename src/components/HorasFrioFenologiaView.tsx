@@ -20,6 +20,10 @@ import {
   sumarRegistrosTermicos,
 } from '../utils/agroClimaCalculos';
 import {
+  getChileTodayISO,
+  recalcularRegistrosAutoParaVentanas,
+} from '../utils/autoTermicaHuerto';
+import {
   BBCH_SUGERENCIAS,
   buildPreformedFenologiaKiwi,
   combinarCatalogoFenologico,
@@ -55,6 +59,9 @@ interface HorasFrioFenologiaViewProps {
   onAddRegistroTermico?: (r: RegistroTermicoHuerto) => void;
   onUpdateRegistroTermico?: (r: RegistroTermicoHuerto) => void;
   onDeleteRegistroTermico?: (id: string) => void;
+  onReplaceRegistrosTermicos?: (list: RegistroTermicoHuerto[]) => void;
+  onAutoSyncTermica?: (forceRefetch?: boolean) => Promise<void> | void;
+  isAutoSyncingTermica?: boolean;
   clima?: ClimaCondiciones;
   fenologia: SeguimientoFenologico[];
   onAddFenologia: (f: SeguimientoFenologico) => void;
@@ -81,6 +88,9 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
   onAddRegistroTermico,
   onUpdateRegistroTermico,
   onDeleteRegistroTermico,
+  onReplaceRegistrosTermicos,
+  onAutoSyncTermica,
+  isAutoSyncingTermica = false,
   clima,
   fenologia,
   onAddFenologia,
@@ -101,6 +111,7 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
   const [isRegTermicoOpen, setIsRegTermicoOpen] = useState(false);
   const [editingRegId, setEditingRegId] = useState<string | null>(null);
   const [filtroTablaTermica, setFiltroTablaTermica] = useState<'todos' | PeriodicidadRegistroTermico>('todos');
+  const [mostrarTodosRegistros, setMostrarTodosRegistros] = useState(false);
 
   const [isNewFenologiaOpen, setIsNewFenologiaOpen] = useState(false);
   const [editingFenId, setEditingFenId] = useState<string | null>(null);
@@ -123,7 +134,7 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
     [estadosFenologicosPersonalizados, fenologia, parcelas]
   );
 
-  const todayISO = () => new Date().toISOString().split('T')[0];
+  const todayISO = () => getChileTodayISO();
 
   const totalHa = parcelas.reduce((acc, p) => acc + (p.superficieHa || 0), 0);
 
@@ -173,7 +184,8 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
     fechaFinGD: safeHF.fechaFinGD || defaults.fechaFinGD,
     tempBaseGddC: safeHF.tempBaseGddC ?? 10,
     tempTechoGddC: safeHF.tempTechoGddC ?? 30,
-    sincronizarDesdeRegistros: safeHF.sincronizarDesdeRegistros ?? false,
+    sincronizarDesdeRegistros: safeHF.sincronizarDesdeRegistros ?? true,
+    autoActualizarDiario: safeHF.autoActualizarDiario ?? true,
   });
 
   // Formulario Registro Térmico (Diario / Semanal / Mensual)
@@ -283,40 +295,24 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
       fechaFinGD: safeHF.fechaFinGD || defaults.fechaFinGD,
       tempBaseGddC: safeHF.tempBaseGddC ?? 10,
       tempTechoGddC: safeHF.tempTechoGddC ?? 30,
-      sincronizarDesdeRegistros: safeHF.sincronizarDesdeRegistros ?? false,
+      sincronizarDesdeRegistros: safeHF.sincronizarDesdeRegistros ?? true,
+      autoActualizarDiario: safeHF.autoActualizarDiario ?? true,
     });
     setIsEditHFOpen(true);
   };
 
   const handleSaveHF = (e: React.FormEvent) => {
     e.preventDefault();
-    const sumasConNuevasVentanas = sumarRegistrosTermicos(registrosTermicos, {
-      ...safeHF,
-      fechaInicioHF: hfForm.fechaInicioHF,
-      fechaFinHF: hfForm.fechaFinHF,
-      fechaInicioGD: hfForm.fechaInicioGD,
-      fechaFinGD: hfForm.fechaFinGD,
-    });
-
-    const acumuladoHF = hfForm.sincronizarDesdeRegistros
-      ? sumasConNuevasVentanas.totalHFVentana
-      : Number(hfForm.totalAcumuladoHF) || 0;
-    const acumuladoGD = hfForm.sincronizarDesdeRegistros
-      ? sumasConNuevasVentanas.totalGDVentana
-      : Number(hfForm.totalAcumuladoGD) || 0;
-
     const metaHF = Number(hfForm.metaVariedadHF) || 850;
     const metaGD = Number(hfForm.metaVariedadGD) || 1850;
-    const pctHF = Number(((acumuladoHF / metaHF) * 100).toFixed(1));
-
-    onUpdateHorasFrio({
+    const baseCond: CondicionHorasFrio = {
       ...safeHF,
       fechaCorte: hfForm.fechaCorte || todayISO(),
-      totalAcumuladoHF: acumuladoHF,
+      totalAcumuladoHF: Number(hfForm.totalAcumuladoHF) || 0,
       metaVariedadHF: metaHF,
       modeloCalculo: hfForm.modeloCalculo,
       estadoDormancia: hfForm.estadoDormancia,
-      porcentajeCumplimiento: pctHF,
+      porcentajeCumplimiento: Number((((Number(hfForm.totalAcumuladoHF) || 0) / metaHF) * 100).toFixed(1)),
       recomendacionRompedor: hfForm.recomendacionRompedor,
       fechaInicioHF: hfForm.fechaInicioHF,
       fechaFinHF: hfForm.fechaFinHF,
@@ -324,9 +320,20 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
       fechaFinGD: hfForm.fechaFinGD,
       tempBaseGddC: Number(hfForm.tempBaseGddC) || 10,
       tempTechoGddC: Number(hfForm.tempTechoGddC) || 30,
-      totalAcumuladoGD: acumuladoGD,
+      totalAcumuladoGD: Number(hfForm.totalAcumuladoGD) || 0,
       metaVariedadGD: metaGD,
       sincronizarDesdeRegistros: hfForm.sincronizarDesdeRegistros,
+      autoActualizarDiario: hfForm.autoActualizarDiario,
+    };
+
+    const recalc = recalcularRegistrosAutoParaVentanas(registrosTermicos, baseCond);
+    if (onReplaceRegistrosTermicos) {
+      onReplaceRegistrosTermicos(recalc.registrosTermicos);
+    }
+
+    onUpdateHorasFrio({
+      ...recalc.horasFrio,
+      estadoDormancia: hfForm.sincronizarDesdeRegistros ? recalc.horasFrio.estadoDormancia : hfForm.estadoDormancia,
     });
     setIsEditHFOpen(false);
   };
@@ -942,6 +949,11 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
               <div className="font-extrabold text-stone-900 dark:text-stone-100 flex items-center gap-2 flex-wrap">
                 <Calendar className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                 <span>Ingreso y Edición de Mediciones (Diario, Semanal o Mensual)</span>
+                {safeHF.autoActualizarDiario !== false && (
+                  <span className="px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-200 text-[10px] font-bold">
+                    Auto-acumulación diaria activa · al {safeHF.fechaCorte}
+                  </span>
+                )}
                 {safeHF.sincronizarDesdeRegistros ? (
                   <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold">
                     Totales auto-calculados desde registros
@@ -953,12 +965,25 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
                 )}
               </div>
               <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                Suma en ventana actual: <strong>{sumasRegistros.totalHFVentana} HF</strong> ({sumasRegistros.registrosEnVentanaHF} reg. en 22 May–31 Ago) y{' '}
-                <strong>{sumasRegistros.totalGDVentana} °D</strong> ({sumasRegistros.registrosEnVentanaGD} reg. en 1 Jul–30 Abr).
+                Suma en ventana actual: <strong>{sumasRegistros.totalHFVentana} HF</strong> ({sumasRegistros.registrosEnVentanaHF} reg. en {formatFechaBonita(safeHF.fechaInicioHF)}–{formatFechaBonita(safeHF.fechaFinHF)}) y{' '}
+                <strong>{sumasRegistros.totalGDVentana} °D</strong> ({sumasRegistros.registrosEnVentanaGD} reg. en {formatFechaBonita(safeHF.fechaInicioGD)}–{formatFechaBonita(safeHF.fechaFinGD)}).
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {onAutoSyncTermica && (
+                <button
+                  type="button"
+                  disabled={isAutoSyncingTermica}
+                  onClick={() => void onAutoSyncTermica(true)}
+                  className="px-3 py-1.5 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-blue-900 dark:text-blue-200 border border-blue-200 dark:border-blue-800 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  title="Descargar datos meteorológicos faltantes hasta hoy y recalcular Horas Frío y Grados Día"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-blue-700 dark:text-blue-400 ${isAutoSyncingTermica ? 'animate-spin' : ''}`} />
+                  <span>{isAutoSyncingTermica ? 'Actualizando...' : 'Actualizar hasta hoy'}</span>
+                </button>
+              )}
+
               {canEdit && registrosTermicos.length > 0 && (
                 <button
                   type="button"
@@ -1071,7 +1096,7 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
-                    {registrosFiltrados.map((reg) => {
+                    {(mostrarTodosRegistros ? registrosFiltrados : registrosFiltrados.slice(0, 35)).map((reg) => {
                       const inHF = estaEnVentana(reg.fechaInicio, reg.fechaFin, safeHF.fechaInicioHF, safeHF.fechaFinHF);
                       const inGD = estaEnVentana(reg.fechaInicio, reg.fechaFin, safeHF.fechaInicioGD, safeHF.fechaFinGD);
                       const delKey = `rt-${reg.id}`;
@@ -1186,6 +1211,24 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
                     })}
                   </tbody>
                 </table>
+                {registrosFiltrados.length > 35 && (
+                  <div className="px-4 py-2.5 bg-stone-50 dark:bg-stone-800/60 border-t border-stone-200 dark:border-stone-800 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-stone-500 dark:text-stone-400">
+                      {mostrarTodosRegistros
+                        ? `Mostrando todos los ${registrosFiltrados.length} registros.`
+                        : `Mostrando los últimos 35 días de ${registrosFiltrados.length} registros.`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMostrarTodosRegistros((v) => !v)}
+                      className="px-3 py-1 rounded-lg bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 font-bold hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
+                    >
+                      {mostrarTodosRegistros
+                        ? 'Mostrar solo últimos 35 días'
+                        : `Ver historial completo (${registrosFiltrados.length})`}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -2037,6 +2080,29 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
               <button type="button" onClick={() => setIsEditHFOpen(false)} className="text-stone-300 hover:text-white cursor-pointer">✕</button>
             </div>
             <form onSubmit={handleSaveHF} className="p-5 space-y-4 text-xs overflow-y-auto flex-1">
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/80 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={hfForm.autoActualizarDiario}
+                  onChange={(e) =>
+                    setHfForm({
+                      ...hfForm,
+                      autoActualizarDiario: e.target.checked,
+                      sincronizarDesdeRegistros: e.target.checked ? true : hfForm.sincronizarDesdeRegistros,
+                    })
+                  }
+                  className="mt-0.5 w-4 h-4 accent-blue-700"
+                />
+                <div>
+                  <div className="font-bold text-blue-950 dark:text-blue-100">
+                    Actualizar Grados Día (°D) y Horas Frío automáticamente día a día
+                  </div>
+                  <div className="text-[11px] text-blue-800 dark:text-blue-300">
+                    Descarga y rellena diariamente las temperaturas del huerto dentro de tus fechas de temporada, sumando al contador sin duplicar registros manuales.
+                  </div>
+                </div>
+              </label>
+
               <label className="flex items-start gap-2.5 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/80 cursor-pointer">
                 <input
                   type="checkbox"

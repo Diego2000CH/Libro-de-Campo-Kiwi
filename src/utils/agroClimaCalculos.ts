@@ -249,7 +249,9 @@ export function normalizarCondicionHorasFrio(
     tempTechoGddC: hf?.tempTechoGddC ?? defaults.tempTechoGddC,
     totalAcumuladoGD: totalGD,
     metaVariedadGD: metaGD,
-    sincronizarDesdeRegistros: hf?.sincronizarDesdeRegistros ?? false,
+    sincronizarDesdeRegistros: hf?.sincronizarDesdeRegistros ?? true,
+    autoActualizarDiario: hf?.autoActualizarDiario ?? true,
+    ...(hf?.ultimaCoordAuto ? { ultimaCoordAuto: hf.ultimaCoordAuto } : {}),
   };
 }
 
