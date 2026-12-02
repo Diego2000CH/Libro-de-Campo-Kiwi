@@ -45,6 +45,41 @@ function appVersionJsonPlugin(buildId: string): Plugin {
   };
 }
 
+function pwaDevSwHmrGuardPlugin(): Plugin {
+  const hmrDisabled = process.env.DISABLE_HMR === 'true';
+  return {
+    name: 'pwa-dev-sw-hmr-guard',
+    apply: 'serve',
+    enforce: 'post',
+    transform(code, id) {
+      if (!id.includes('pwa-entry-point-loaded')) return null;
+      if (hmrDisabled) {
+        return {
+          code: code.replace(
+            /function registerDevSW\s*\([^)]*\)\s*\{[\s\S]*?\n\}/,
+            'function registerDevSW() {}'
+          ),
+          map: null,
+        };
+      }
+      return {
+        code: code.replace(
+          /function registerDevSW\s*\([^)]*\)\s*\{[\s\S]*?\n\}/,
+          `function registerDevSW() {
+  if (!import.meta.hot) return;
+  import.meta.hot.on('vite:ws:connect', () => {
+    try {
+      Promise.resolve(import.meta.hot?.send?.('vite-pwa-plugin:dev-ready')).catch(() => {});
+    } catch {}
+  });
+}`
+        ),
+        map: null,
+      };
+    },
+  };
+}
+
 export default defineConfig(() => {
   const appBuildId = resolveAppBuildId();
 
@@ -56,6 +91,7 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       appVersionJsonPlugin(appBuildId),
+      pwaDevSwHmrGuardPlugin(),
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
