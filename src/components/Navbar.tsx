@@ -41,6 +41,7 @@ import {
 import { ModuloPestanaId, UsuarioPredio } from '../types/campo';
 import { SyncStatusBadge } from './SyncStatusBadge';
 import { PWAInstallButton } from './PWAInstallButton';
+import { CLIENT_APP_BUILD_ID } from './PWAUpdatePrompt';
 import {
   canEditTab,
   getNivelAcceso,
@@ -298,10 +299,17 @@ export const Navbar: React.FC<NavbarProps> = ({
                         setUserDropdownOpen(false);
                         window.dispatchEvent(new CustomEvent('pwa-check-update'));
                       }}
-                      className="w-full text-left flex items-center gap-2 text-stone-700 dark:text-stone-300 font-medium text-[11px] hover:text-emerald-800 dark:hover:text-emerald-300 p-2 rounded-lg hover:bg-stone-50 dark:hover:bg-stone-800/80 cursor-pointer transition-colors"
+                      className="w-full text-left flex items-center justify-between gap-2 text-stone-700 dark:text-stone-300 font-medium text-[11px] hover:text-emerald-800 dark:hover:text-emerald-300 p-2 rounded-lg hover:bg-stone-50 dark:hover:bg-stone-800/80 cursor-pointer transition-colors"
                     >
-                      <RefreshCw className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
-                      <span>Buscar actualización de la app</span>
+                      <span className="flex items-center gap-2">
+                        <RefreshCw className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                        <span>Buscar actualización de la app</span>
+                      </span>
+                      {CLIENT_APP_BUILD_ID && (
+                        <span className="text-[10px] font-mono text-stone-400 dark:text-stone-500">
+                          {CLIENT_APP_BUILD_ID.slice(-6)}
+                        </span>
+                      )}
                     </button>
 
                     {isAdmin && onOpenResetModal && (
@@ -527,8 +535,26 @@ export const Navbar: React.FC<NavbarProps> = ({
               );
             })}
           </div>
-          <div className="pt-2 border-t border-stone-100 dark:border-stone-800">
+          <div className="pt-2 border-t border-stone-100 dark:border-stone-800 space-y-1">
             <PWAInstallButton variant="menu" onAction={() => setMobileMenuOpen(false)} />
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                window.dispatchEvent(new CustomEvent('pwa-check-update'));
+              }}
+              className="w-full text-left flex items-center justify-between gap-2 text-stone-800 dark:text-stone-200 font-semibold text-xs hover:bg-emerald-50 dark:hover:bg-emerald-950/50 hover:text-emerald-900 dark:hover:text-emerald-300 px-3 py-2.5 rounded-xl cursor-pointer transition-colors"
+            >
+              <span className="flex items-center gap-2">
+                <RefreshCw className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                <span>Actualizar app (iPhone / Móvil)</span>
+              </span>
+              {CLIENT_APP_BUILD_ID && (
+                <span className="text-[10px] font-mono text-stone-400 dark:text-stone-500">
+                  {CLIENT_APP_BUILD_ID.slice(-6)}
+                </span>
+              )}
+            </button>
           </div>
         </div>
       )}

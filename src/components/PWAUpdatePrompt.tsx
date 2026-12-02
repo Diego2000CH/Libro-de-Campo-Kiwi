@@ -2,19 +2,113 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, RefreshCw, Sparkles, WifiOff, X } from 'lucide-react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 
-const MIN_AUTO_CHECK_INTERVAL_MS = 20_000;
-const PERIODIC_CHECK_INTERVAL_MS = 5 * 60_000;
+const MIN_AUTO_CHECK_INTERVAL_MS = 8_000;
+const PERIODIC_CHECK_INTERVAL_MS = 3 * 60_000;
+const AUTO_RELOAD_SESSION_KEY = 'pwa_reloaded_for_build';
+
+export const CLIENT_APP_BUILD_ID = (
+  import.meta.env.VITE_APP_BUILD_ID || ''
+).trim();
+
+function isUserEditingForm(): boolean {
+  if (typeof document === 'undefined') return false;
+  const el = document.activeElement as HTMLElement | null;
+  if (!el) return false;
+  const tag = el.tagName?.toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (el.isContentEditable) return true;
+  return false;
+}
+
+function buildCacheBustedUrl(): string {
+  const url = new URL(window.location.href);
+  url.searchParams.set('_pwa_v', String(Date.now()));
+  return url.toString();
+}
 
 export const PWAUpdatePrompt: React.FC = () => {
   const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
   const swUrlRef = useRef<string>('/sw.js');
   const lastCheckAtRef = useRef<number>(0);
+  const reloadingRef = useRef<boolean>(false);
 
   const [dismissed, setDismissed] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
+  const [serverBuildDetected, setServerBuildDetected] = useState<string | null>(null);
   const [manualStatus, setManualStatus] = useState<
     null | { kind: 'checking' | 'uptodate' | 'offline'; text: string }
   >(null);
+
+  // Limpiar parámetro temporal ?_pwa_v=... tras una recarga limpia en iPhone/móvil
+  useEffect(() => {
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('_pwa_v')) {
+        url.searchParams.delete('_pwa_v');
+        const cleaned = url.pathname + (url.search ? url.search : '') + url.hash;
+        window.history.replaceState(null, '', cleaned || '/');
+      }
+    } catch {
+      // Ignorar errores de history API
+    }
+  }, []);
+
+  const forceCleanUpdateReload = useCallback(async (targetBuildId?: string) => {
+    if (reloadingRef.current) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setManualStatus({
+        kind: 'offline',
+        text: 'Necesitas conexión para descargar la actualización.',
+      });
+      return;
+    }
+
+    reloadingRef.current = true;
+    setIsUpdating(true);
+    setManualStatus({
+      kind: 'checking',
+      text: 'Instalando última versión en tu dispositivo...',
+    });
+
+    if (targetBuildId) {
+      try {
+        sessionStorage.setItem(AUTO_RELOAD_SESSION_KEY, targetBuildId);
+      } catch {
+        // Ignorar errores de sessionStorage en modo privado
+      }
+    }
+
+    const fallbackTimer = setTimeout(() => {
+      window.location.replace(buildCacheBustedUrl());
+    }, 1800);
+
+    try {
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
+        for (const reg of regs) {
+          try {
+            if (reg.waiting) {
+              reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+            }
+            await reg.unregister();
+          } catch {
+            // Continuar limpiando los demás registros
+          }
+        }
+      }
+
+      // Limpiar únicamente caché de archivos estáticos HTTP/Workbox (sin tocar localStorage ni IndexedDB)
+      if (typeof window !== 'undefined' && 'caches' in window) {
+        const cacheKeys = await window.caches.keys().catch(() => [] as string[]);
+        await Promise.all(
+          cacheKeys.map((key) => window.caches.delete(key).catch(() => false))
+        );
+      }
+    } finally {
+      clearTimeout(fallbackTimer);
+      window.location.replace(buildCacheBustedUrl());
+    }
+  }, []);
 
   const {
     needRefresh: [needRefresh, setNeedRefresh],
@@ -25,6 +119,22 @@ export const PWAUpdatePrompt: React.FC = () => {
       if (!registration) return;
       registrationRef.current = registration;
       swUrlRef.current = swUrl || '/sw.js';
+
+      // Detectar si un Service Worker nuevo entra en instalación mientras la app está abierta
+      registration.addEventListener('updatefound', () => {
+        const installing = registration.installing;
+        if (!installing) return;
+        installing.addEventListener('statechange', () => {
+          if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+            if (!isUserEditingForm()) {
+              void forceCleanUpdateReload();
+            } else {
+              setDismissed(false);
+              setNeedRefresh(true);
+            }
+          }
+        });
+      });
     },
     onRegisterError(error) {
       console.warn('Error registrando Service Worker PWA:', error);
@@ -39,8 +149,48 @@ export const PWAUpdatePrompt: React.FC = () => {
     }
   }, [needRefresh]);
 
+  // En iOS/Safari con autoUpdate, cuando cambia el Service Worker controlador, recargar limpio si no está escribiendo
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const hadController = Boolean(navigator.serviceWorker.controller);
+
+    const handleControllerChange = () => {
+      if (!hadController || reloadingRef.current) return;
+      if (!isUserEditingForm()) {
+        void forceCleanUpdateReload();
+      } else {
+        setDismissed(false);
+        setNeedRefresh(true);
+      }
+    };
+
+    navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
+    return () => {
+      navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
+    };
+  }, [forceCleanUpdateReload, setNeedRefresh]);
+
+  const fetchServerBuildId = useCallback(async (): Promise<string | null> => {
+    try {
+      const resp = await fetch(`/api/app-version?t=${Date.now()}`, {
+        cache: 'no-store',
+        headers: {
+          'cache-control': 'no-cache, no-store, must-revalidate',
+          pragma: 'no-cache',
+        },
+      });
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as { buildId?: string };
+      return typeof data?.buildId === 'string' && data.buildId.trim() ? data.buildId.trim() : null;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const checkForUpdate = useCallback(
-    async (manual = false) => {
+    async (manual = false, bypassThrottle = false) => {
+      if (reloadingRef.current) return;
+
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         if (manual) {
           setManualStatus({
@@ -52,11 +202,43 @@ export const PWAUpdatePrompt: React.FC = () => {
       }
 
       const now = Date.now();
-      if (!manual && now - lastCheckAtRef.current < MIN_AUTO_CHECK_INTERVAL_MS) {
+      if (!manual && !bypassThrottle && now - lastCheckAtRef.current < MIN_AUTO_CHECK_INTERVAL_MS) {
         return;
       }
       lastCheckAtRef.current = now;
 
+      if (manual) {
+        setManualStatus({
+          kind: 'checking',
+          text: 'Buscando cambios nuevos en el servidor...',
+        });
+      }
+
+      // 1. Verificación directa contra /api/app-version (evita caché agresiva de sw.js en iPhone/iOS Safari)
+      const remoteBuildId = await fetchServerBuildId();
+      if (remoteBuildId && CLIENT_APP_BUILD_ID && remoteBuildId !== CLIENT_APP_BUILD_ID) {
+        setServerBuildDetected(remoteBuildId);
+
+        let alreadyAutoReloadedForThisBuild = false;
+        try {
+          alreadyAutoReloadedForThisBuild =
+            sessionStorage.getItem(AUTO_RELOAD_SESSION_KEY) === remoteBuildId;
+        } catch {
+          alreadyAutoReloadedForThisBuild = false;
+        }
+
+        if (manual || (!alreadyAutoReloadedForThisBuild && !isUserEditingForm())) {
+          await forceCleanUpdateReload(remoteBuildId);
+          return;
+        }
+
+        setDismissed(false);
+        setNeedRefresh(true);
+        setManualStatus(null);
+        return;
+      }
+
+      // 2. Verificar también estado del Service Worker
       let reg = registrationRef.current;
       if (!reg && 'serviceWorker' in navigator) {
         try {
@@ -71,65 +253,60 @@ export const PWAUpdatePrompt: React.FC = () => {
         if (manual) {
           setManualStatus({
             kind: 'uptodate',
-            text: 'Recargando la última versión disponible...',
+            text: 'Versión al día.',
           });
-          setTimeout(() => window.location.reload(), 400);
         }
         return;
       }
 
       if (reg.waiting) {
+        if (manual || !isUserEditingForm()) {
+          await forceCleanUpdateReload(remoteBuildId || undefined);
+          return;
+        }
         setDismissed(false);
         setNeedRefresh(true);
         setManualStatus(null);
         return;
       }
 
-      if (reg.installing) {
-        if (manual) {
-          setManualStatus({
-            kind: 'checking',
-            text: 'Descargando nueva versión en segundo plano...',
-          });
-        }
-        return;
-      }
-
-      if (manual) {
-        setManualStatus({
-          kind: 'checking',
-          text: 'Buscando cambios nuevos en el servidor...',
-        });
-      }
-
       try {
-        // Evitar caché HTTP del archivo sw.js al volver desde PWA en iOS/Android
-        const resp = await fetch(swUrlRef.current, {
+        await fetch(swUrlRef.current, {
           cache: 'no-store',
           headers: {
-            cache: 'no-store',
-            'cache-control': 'no-cache',
+            'cache-control': 'no-cache, no-store, must-revalidate',
+            pragma: 'no-cache',
           },
-        });
+        }).catch(() => null);
 
-        if (resp?.status === 200) {
-          await reg.update();
+        await reg.update();
+
+        // Esperar si se detectó un nuevo worker instalándose
+        if (reg.installing) {
+          await new Promise<void>((resolve) => {
+            const worker = reg!.installing;
+            if (!worker) {
+              resolve();
+              return;
+            }
+            const timer = setTimeout(resolve, 4000);
+            worker.addEventListener('statechange', () => {
+              if (worker.state === 'installed' || worker.state === 'activated' || worker.state === 'redundant') {
+                clearTimeout(timer);
+                resolve();
+              }
+            });
+          });
         }
 
-        // Dar un instante para que se detecte un Service Worker en instalación/espera
-        await new Promise((r) => setTimeout(r, 700));
-
         if (reg.waiting) {
+          if (manual || !isUserEditingForm()) {
+            await forceCleanUpdateReload(remoteBuildId || undefined);
+            return;
+          }
           setDismissed(false);
           setNeedRefresh(true);
           setManualStatus(null);
-        } else if (reg.installing) {
-          if (manual) {
-            setManualStatus({
-              kind: 'checking',
-              text: 'Nueva actualización detectada, preparando...',
-            });
-          }
         } else if (manual) {
           setManualStatus({
             kind: 'uptodate',
@@ -145,39 +322,42 @@ export const PWAUpdatePrompt: React.FC = () => {
         }
       }
     },
-    [setNeedRefresh]
+    [fetchServerBuildId, forceCleanUpdateReload, setNeedRefresh]
   );
 
   // Limpiar toast informativo manual después de unos segundos
   useEffect(() => {
-    if (!manualStatus) return;
-    const delay = manualStatus.kind === 'checking' ? 12000 : 3500;
+    if (!manualStatus || isUpdating) return;
+    const delay = manualStatus.kind === 'checking' ? 12000 : 5000;
     const t = setTimeout(() => setManualStatus(null), delay);
     return () => clearTimeout(t);
-  }, [manualStatus]);
+  }, [manualStatus, isUpdating]);
 
-  // Revisar automáticamente al abrir la app, al volver desde suspensión en el celular (iOS/Android), al recuperar señal y cada 5 min
+  // Revisar automáticamente al abrir la app, al volver desde suspensión/BFCache en iPhone, al recuperar señal y cada 3 min
   useEffect(() => {
     const initialTimer = setTimeout(() => {
-      void checkForUpdate(false);
-    }, 1500);
+      void checkForUpdate(false, true);
+    }, 300);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        void checkForUpdate(false);
+        void checkForUpdate(false, true);
       }
     };
     const handleFocus = () => {
-      void checkForUpdate(false);
+      void checkForUpdate(false, false);
     };
-    const handlePageShow = () => {
-      void checkForUpdate(false);
+    const handlePageShow = (event: PageTransitionEvent) => {
+      void checkForUpdate(false, Boolean(event.persisted));
     };
     const handleOnline = () => {
-      void checkForUpdate(false);
+      void checkForUpdate(false, true);
     };
     const handleManualCheck = () => {
-      void checkForUpdate(true);
+      void checkForUpdate(true, true);
+    };
+    const handleForceReload = () => {
+      void forceCleanUpdateReload();
     };
 
     document.addEventListener('visibilitychange', handleVisibility);
@@ -185,10 +365,11 @@ export const PWAUpdatePrompt: React.FC = () => {
     window.addEventListener('pageshow', handlePageShow);
     window.addEventListener('online', handleOnline);
     window.addEventListener('pwa-check-update', handleManualCheck);
+    window.addEventListener('pwa-force-reload', handleForceReload);
 
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void checkForUpdate(false);
+        void checkForUpdate(false, false);
       }
     }, PERIODIC_CHECK_INTERVAL_MS);
 
@@ -200,27 +381,21 @@ export const PWAUpdatePrompt: React.FC = () => {
       window.removeEventListener('pageshow', handlePageShow);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('pwa-check-update', handleManualCheck);
+      window.removeEventListener('pwa-force-reload', handleForceReload);
     };
-  }, [checkForUpdate]);
+  }, [checkForUpdate, forceCleanUpdateReload]);
 
   const handleApplyUpdate = async () => {
     if (isUpdating) return;
-    setIsUpdating(true);
-
-    // Fallback de seguridad por si iOS Safari standalone retrasa controllerchange tras skipWaiting
-    const fallbackReload = setTimeout(() => {
-      window.location.reload();
-    }, 2500);
-
     try {
-      await updateServiceWorker(true);
+      await updateServiceWorker(false);
     } catch {
-      clearTimeout(fallbackReload);
-      window.location.reload();
+      // Ignorar si no hay waiting SW activo
     }
+    await forceCleanUpdateReload(serverBuildDetected || undefined);
   };
 
-  if (needRefresh && !dismissed) {
+  if ((needRefresh || serverBuildDetected) && !dismissed) {
     return (
       <div
         role="alert"
@@ -247,7 +422,7 @@ export const PWAUpdatePrompt: React.FC = () => {
               </button>
             </div>
             <p className="text-[11px] text-stone-600 dark:text-stone-300 mt-0.5 leading-snug">
-              Se agregaron mejoras recientes al cuaderno de campo. Actualiza para cargar la última versión.
+              Hay mejoras nuevas listas para tu huerto. Actualiza ahora sin perder tus datos guardados.
             </p>
 
             <div className="flex items-center gap-2 mt-3">
@@ -279,18 +454,30 @@ export const PWAUpdatePrompt: React.FC = () => {
     return (
       <div
         role="status"
-        className="no-print fixed top-[max(0.75rem,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-[80] w-[calc(100%-1.5rem)] max-w-sm rounded-xl bg-stone-900 dark:bg-stone-800 border border-stone-700 text-white shadow-xl px-3.5 py-2.5 text-xs font-semibold flex items-center gap-2"
+        className="no-print fixed top-[max(0.75rem,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-[80] w-[calc(100%-1.5rem)] max-w-sm rounded-xl bg-stone-900 dark:bg-stone-800 border border-stone-700 text-white shadow-xl px-3.5 py-2.5 text-xs font-semibold flex items-center justify-between gap-2"
       >
-        {manualStatus.kind === 'checking' && (
-          <RefreshCw className="w-3.5 h-3.5 text-emerald-400 animate-spin shrink-0" />
+        <div className="flex items-center gap-2 min-w-0">
+          {manualStatus.kind === 'checking' && (
+            <RefreshCw className="w-3.5 h-3.5 text-emerald-400 animate-spin shrink-0" />
+          )}
+          {manualStatus.kind === 'uptodate' && (
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          )}
+          {manualStatus.kind === 'offline' && (
+            <WifiOff className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          )}
+          <span className="truncate">{manualStatus.text}</span>
+        </div>
+
+        {manualStatus.kind === 'uptodate' && !isUpdating && (
+          <button
+            type="button"
+            onClick={() => void forceCleanUpdateReload()}
+            className="shrink-0 px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold transition-colors cursor-pointer"
+          >
+            Recargar igual
+          </button>
         )}
-        {manualStatus.kind === 'uptodate' && (
-          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-        )}
-        {manualStatus.kind === 'offline' && (
-          <WifiOff className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-        )}
-        <span className="truncate">{manualStatus.text}</span>
       </div>
     );
   }

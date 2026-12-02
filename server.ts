@@ -35,9 +35,64 @@ import {
   syncSagRegistry,
 } from './src/lib/sagRegistryServer.ts';
 import crypto from 'crypto';
+import fs from 'fs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const SERVER_STARTED_AT_ISO = new Date().toISOString();
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+if (!IS_PRODUCTION && !process.env.APP_RUNTIME_BUILD_ID) {
+  const devBuildId = `dev-${Date.now().toString(36)}`;
+  process.env.APP_RUNTIME_BUILD_ID = devBuildId;
+  process.env.VITE_APP_BUILD_ID = devBuildId;
+}
+
+function setNoStoreHeaders(res: express.Response): void {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('Surrogate-Control', 'no-store');
+}
+
+let cachedProdVersion: { buildId: string; builtAt: string } | null = null;
+function getServerAppVersion(): { buildId: string; builtAt: string; env: string } {
+  if (!IS_PRODUCTION) {
+    return {
+      buildId: process.env.APP_RUNTIME_BUILD_ID || `dev-${Date.now().toString(36)}`,
+      builtAt: SERVER_STARTED_AT_ISO,
+      env: 'development',
+    };
+  }
+
+  if (!cachedProdVersion) {
+    try {
+      const versionPath = path.join(__dirname, 'dist', 'version.json');
+      if (fs.existsSync(versionPath)) {
+        const parsed = JSON.parse(fs.readFileSync(versionPath, 'utf8'));
+        if (parsed && typeof parsed.buildId === 'string' && parsed.buildId.trim()) {
+          cachedProdVersion = {
+            buildId: parsed.buildId.trim(),
+            builtAt: typeof parsed.builtAt === 'string' ? parsed.builtAt : SERVER_STARTED_AT_ISO,
+          };
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+    if (!cachedProdVersion) {
+      cachedProdVersion = {
+        buildId: `prod-${Date.now().toString(36)}`,
+        builtAt: SERVER_STARTED_AT_ISO,
+      };
+    }
+  }
+
+  return {
+    ...cachedProdVersion,
+    env: 'production',
+  };
+}
 
 async function startServer() {
   const app = express();
@@ -49,6 +104,14 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
+  });
+
+  app.get('/api/app-version', (_req, res) => {
+    setNoStoreHeaders(res);
+    res.json({
+      ok: true,
+      ...getServerAppVersion(),
+    });
   });
 
   app.get('/api/maps-client-config', (_req, res) => {
@@ -750,6 +813,29 @@ async function startServer() {
     }
   });
 
+  const noStoreAppShellPaths = new Set([
+    '/',
+    '/index.html',
+    '/sw.js',
+    '/dev-sw.js',
+    '/registerSW.js',
+    '/manifest.webmanifest',
+    '/sw-push.js',
+    '/version.json',
+  ]);
+
+  app.use((req, res, next) => {
+    const cleanPath = req.path || '/';
+    if (
+      noStoreAppShellPaths.has(cleanPath) ||
+      cleanPath.startsWith('/workbox-') ||
+      cleanPath.endsWith('.webmanifest')
+    ) {
+      setNoStoreHeaders(res);
+    }
+    next();
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: {
@@ -763,8 +849,28 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(__dirname, 'dist');
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          const normalized = filePath.replace(/\\/g, '/');
+          if (
+            normalized.endsWith('/index.html') ||
+            normalized.endsWith('/sw.js') ||
+            normalized.endsWith('/registerSW.js') ||
+            normalized.endsWith('/manifest.webmanifest') ||
+            normalized.endsWith('/sw-push.js') ||
+            normalized.endsWith('/version.json') ||
+            /\/workbox-[^/]+\.js$/i.test(normalized)
+          ) {
+            setNoStoreHeaders(res);
+          } else if (normalized.includes('/assets/')) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      setNoStoreHeaders(res);
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

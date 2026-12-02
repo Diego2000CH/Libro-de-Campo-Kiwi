@@ -1,22 +1,77 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import fs from 'fs';
 import path from 'path';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+function resolveAppBuildId(): string {
+  const fromRuntime = (
+    process.env.VITE_APP_BUILD_ID ||
+    process.env.APP_RUNTIME_BUILD_ID ||
+    ''
+  ).trim();
+  if (fromRuntime) return fromRuntime;
+  return `build-${Date.now().toString(36)}`;
+}
+
+function appVersionJsonPlugin(buildId: string): Plugin {
+  let outDir = 'dist';
   return {
+    name: 'app-version-json-plugin',
+    configResolved(config) {
+      outDir = config.build.outDir || 'dist';
+    },
+    closeBundle() {
+      try {
+        const targetDir = path.resolve(__dirname, outDir);
+        fs.mkdirSync(targetDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(targetDir, 'version.json'),
+          JSON.stringify(
+            {
+              buildId,
+              builtAt: new Date().toISOString(),
+            },
+            null,
+            2
+          ),
+          'utf8'
+        );
+      } catch (err) {
+        console.warn('No se pudo escribir version.json:', err);
+      }
+    },
+  };
+}
+
+export default defineConfig(() => {
+  const appBuildId = resolveAppBuildId();
+
+  return {
+    define: {
+      'import.meta.env.VITE_APP_BUILD_ID': JSON.stringify(appBuildId),
+    },
     plugins: [
       react(),
       tailwindcss(),
+      appVersionJsonPlugin(appBuildId),
       VitePWA({
-        registerType: 'prompt',
-        includeAssets: ['apple-touch-icon.png', 'icon.svg', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png', 'sw-push.js'],
+        registerType: 'autoUpdate',
+        includeAssets: [
+          'apple-touch-icon.png',
+          'icon.svg',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+          'sw-push.js',
+        ],
         manifest: {
           id: '/',
           name: 'Cuaderno de Campo Kiwis & Trazabilidad',
           short_name: 'Huerto Kiwi',
-          description: 'Sistema integral de gestión agronómica, trazabilidad QR, laboratorio, auditoría SAG/GlobalGAP y operación offline en terreno.',
+          description:
+            'Sistema integral de gestión agronómica, trazabilidad QR, laboratorio, auditoría SAG/GlobalGAP y operación offline en terreno.',
           theme_color: '#064e3b',
           background_color: '#fafaf9',
           display: 'standalone',
@@ -45,10 +100,12 @@ export default defineConfig(() => {
         },
         workbox: {
           importScripts: ['/sw-push.js'],
+          skipWaiting: true,
+          clientsClaim: true,
           cleanupOutdatedCaches: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/version\.json$/],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
