@@ -43,7 +43,9 @@ import {
 import { isInsumoStockBajoActivo } from '../utils/alertasHuerto';
 import { NumericInput } from './NumericInput';
 import { useAutoIngredienteActivo } from '../hooks/useAutoIngredienteActivo';
+import type { EstadoAutorizacionKiwi } from '../types/campo';
 import {
+  evaluateAutorizacionKiwiPorTexto,
   fetchSagStatus,
   lookupCatalogoAgroquimico,
   searchSagOfficialProducts,
@@ -59,6 +61,11 @@ interface FitosanitariosViewProps {
   onUpdateInsumo: (insumo: InsumoInventario) => void;
   onDeleteInsumo: (id: string) => void;
   onOpenAlertsModal?: () => void;
+  onRetroactiveEnrich?: (forceAll?: boolean) => Promise<{
+    changedInventoryCount: number;
+    changedLaboresCount: number;
+    changedOrdenesCount: number;
+  } | null>;
   explotacion?: ExplotacionAgricola;
   canEdit?: boolean;
 }
@@ -92,12 +99,16 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
   onUpdateInsumo,
   onDeleteInsumo,
   onOpenAlertsModal,
+  onRetroactiveEnrich,
   explotacion,
   canEdit = true
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategoria, setSelectedCategoria] = useState<string>('todos');
   const [selectedDestino, setSelectedDestino] = useState<string>('todos');
+  const [kiwiFilter, setKiwiFilter] = useState<'todos' | 'autorizados' | 'por_revisar'>('todos');
+  const [isUpdatingRecords, setIsUpdatingRecords] = useState<boolean>(false);
+  const [retroUpdateMessage, setRetroUpdateMessage] = useState<string | null>(null);
 
   // Modales
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
@@ -111,6 +122,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
   const [ingredienteManualOverride, setIngredienteManualOverride] = useState<boolean>(false);
   const [carenciaManualOverride, setCarenciaManualOverride] = useState<boolean>(false);
   const [carenciaAutoDetected, setCarenciaAutoDetected] = useState<boolean>(false);
+  const [kiwiManualOverride, setKiwiManualOverride] = useState<boolean>(false);
 
   // Registro oficial SAG Chile en vivo
   const [sagStatus, setSagStatus] = useState<SagRegistryStatus | null>(null);
@@ -132,6 +144,9 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     sinVencimiento: boolean;
     fechaVencimiento: string;
     destinosUso: DestinoProducto[];
+    autorizadoKiwi: boolean;
+    estadoAutorizacionKiwi: EstadoAutorizacionKiwi;
+    autorizadoKiwiDetalle: string;
     fabricante: string;
     numeroRegistroSAG: string;
     stockActual: number | '';
@@ -156,6 +171,9 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     sinVencimiento: false,
     fechaVencimiento: '',
     destinosUso: ['kiwi'],
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'autorizado',
+    autorizadoKiwiDetalle: '',
     fabricante: '',
     numeroRegistroSAG: 'SAG ',
     stockActual: 10,
@@ -180,7 +198,22 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     return fitoTypes.includes(item.tipo) || item.categoria === 'fitosanitario' || item.categoria === 'fertilizante';
   });
 
-  // Filtrado por categoría, destino y búsqueda
+  const getKiwiStatusForItem = (item: InsumoInventario) => {
+    if (typeof item.autorizadoKiwi === 'boolean' && item.estadoAutorizacionKiwi) {
+      return {
+        autorizadoKiwi: item.autorizadoKiwi,
+        estadoAutorizacionKiwi: item.estadoAutorizacionKiwi,
+        autorizadoKiwiDetalle: item.autorizadoKiwiDetalle || '',
+      };
+    }
+    return evaluateAutorizacionKiwiPorTexto(
+      item.nombreComercial,
+      item.ingredienteActivo || item.composicionFertilizante || '',
+      item.categoriaFito || item.categoria
+    );
+  };
+
+  // Filtrado por categoría, destino, autorización Kiwi y búsqueda
   const fitoFiltrados = fitosanitarios.filter((item) => {
     const itemCat = item.categoriaFito || (
       item.tipo === 'herbicida' ? 'herbicida' :
@@ -199,15 +232,23 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     const destinos = item.destinosUso || ['kiwi'];
     const matchesDestino = selectedDestino === 'todos' || destinos.includes(selectedDestino as DestinoProducto);
 
+    // Autorización Kiwi
+    const kiwiInfo = getKiwiStatusForItem(item);
+    const matchesKiwi =
+      kiwiFilter === 'todos' ||
+      (kiwiFilter === 'autorizados' && kiwiInfo.autorizadoKiwi) ||
+      (kiwiFilter === 'por_revisar' && !kiwiInfo.autorizadoKiwi);
+
     // Texto
     const searchString = `${item.nombreComercial} ${item.ingredienteActivo || ''} ${item.composicionFertilizante || ''} ${item.numeroRegistroSAG || ''} ${item.fabricante} ${item.lote || ''}`.toLowerCase();
     const matchesSearch = searchString.includes(searchTerm.toLowerCase());
 
-    return matchesCat && matchesDestino && matchesSearch;
+    return matchesCat && matchesDestino && matchesKiwi && matchesSearch;
   });
 
   const lowStockCount = fitosanitarios.filter(isInsumoStockBajoActivo).length;
   const stockOptimoCount = fitosanitarios.filter((i) => (i.stockMinimo || 0) === 0 || i.stockActual > (i.stockMinimo || 0)).length;
+  const kiwiAutorizadosCount = fitosanitarios.filter((i) => getKiwiStatusForItem(i).autorizadoKiwi).length;
 
   const activeModalIngredienteValue =
     formFito.categoriaFito === 'fertilizante'
@@ -268,6 +309,16 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
           ...(!carenciaManualOverride && typeof match.reingresoHoras === 'number'
             ? { tiempoReingresoHoras: match.reingresoHoras }
             : {}),
+          ...(!kiwiManualOverride && typeof match.autorizadoKiwi === 'boolean'
+            ? {
+                autorizadoKiwi: match.autorizadoKiwi,
+                estadoAutorizacionKiwi:
+                  match.estadoAutorizacionKiwi ||
+                  (match.autorizadoKiwi ? 'autorizado' : 'revisar_etiqueta'),
+                autorizadoKiwiDetalle:
+                  match.autorizadoKiwiDetalle || prev.autorizadoKiwiDetalle,
+              }
+            : {}),
         };
       });
     },
@@ -327,8 +378,40 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     try {
       const updated = await syncSagOfficialRegistry();
       if (updated) setSagStatus(updated);
+      if (onRetroactiveEnrich) {
+        const res = await onRetroactiveEnrich(false);
+        if (res) {
+          const total =
+            res.changedInventoryCount + res.changedLaboresCount + res.changedOrdenesCount;
+          setRetroUpdateMessage(
+            total > 0
+              ? `Actualización SAG completada: ${res.changedInventoryCount} productos, ${res.changedLaboresCount} labores y ${res.changedOrdenesCount} órdenes actualizadas.`
+              : 'Registro SAG sincronizado. Todos tus productos y registros ya están al día.'
+          );
+        }
+      }
     } finally {
       setIsSyncingSag(false);
+    }
+  };
+
+  const handleManualRetroactiveEnrich = async () => {
+    if (!onRetroactiveEnrich) return;
+    setIsUpdatingRecords(true);
+    setRetroUpdateMessage(null);
+    try {
+      const res = await onRetroactiveEnrich(true);
+      if (res) {
+        const total =
+          res.changedInventoryCount + res.changedLaboresCount + res.changedOrdenesCount;
+        setRetroUpdateMessage(
+          total > 0
+            ? `✓ Registros actualizados: ${res.changedInventoryCount} productos, ${res.changedLaboresCount} labores y ${res.changedOrdenesCount} órdenes con ingredientes activos y etiqueta Kiwi.`
+            : '✓ Todos los productos, labores y órdenes ya tienen sus ingredientes activos y etiqueta Kiwi actualizados.'
+        );
+      }
+    } finally {
+      setIsUpdatingRecords(false);
     }
   };
 
@@ -336,6 +419,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     sagSuggestionSelectedRef.current = true;
     setIngredienteManualOverride(false);
     setCarenciaManualOverride(false);
+    setKiwiManualOverride(false);
     setAutoIngredienteSource('sag_oficial');
     setShowSagDropdown(false);
     setSagSuggestions([]);
@@ -365,12 +449,29 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       setCarenciaAutoDetected(true);
     }
 
+    const kiwiFallback =
+      typeof item.autorizadoKiwi === 'boolean' && item.estadoAutorizacionKiwi
+        ? {
+            autorizadoKiwi: item.autorizadoKiwi,
+            estadoAutorizacionKiwi: item.estadoAutorizacionKiwi,
+            autorizadoKiwiDetalle: item.autorizadoKiwiDetalle || '',
+          }
+        : evaluateAutorizacionKiwiPorTexto(
+            item.nombreComercial,
+            item.ingredienteActivoFormateado,
+            mappedCat || item.categoriaSugerida,
+            item.esOrganico
+          );
+
     setFormFito((prev) => ({
       ...prev,
       nombreComercial: item.nombreComercial,
       ingredienteActivo: item.ingredienteActivoFormateado,
       numeroRegistroSAG: item.numeroRegistroFormateado,
       fabricante: item.titular || prev.fabricante,
+      autorizadoKiwi: kiwiFallback.autorizadoKiwi,
+      estadoAutorizacionKiwi: kiwiFallback.estadoAutorizacionKiwi,
+      autorizadoKiwiDetalle: kiwiFallback.autorizadoKiwiDetalle,
       ...(mappedCat ? { categoriaFito: mappedCat } : {}),
       ...(typeof item.carenciaDias === 'number'
         ? {
@@ -392,6 +493,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     setIngredienteManualOverride(false);
     setCarenciaManualOverride(false);
     setCarenciaAutoDetected(false);
+    setKiwiManualOverride(false);
     resetAutoIngrediente();
     setFormFito({
       nombreComercial: '',
@@ -404,6 +506,11 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       sinVencimiento: defaultCat === 'enmienda',
       fechaVencimiento: '',
       destinosUso: ['kiwi'],
+      autorizadoKiwi: true,
+      estadoAutorizacionKiwi: isExempt ? 'exento' : 'autorizado',
+      autorizadoKiwiDetalle: isExempt
+        ? 'Nutrición, bioestimulante o coadyuvante apto para programa de Kiwi.'
+        : '',
       fabricante: '',
       numeroRegistroSAG: defaultCat === 'fertilizante' ? 'SAG F-' : defaultCat === 'enmienda' ? 'Sin registro' : 'SAG ',
       stockActual: 10,
@@ -438,7 +545,9 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       typeof item.periodoCarenciaDias === 'number' || typeof item.tiempoReingresoHoras === 'number'
     );
     setCarenciaAutoDetected(false);
+    setKiwiManualOverride(typeof item.autorizadoKiwi === 'boolean');
     resetAutoIngrediente();
+    const kiwiInfo = getKiwiStatusForItem(item);
 
     setFormFito({
       nombreComercial: item.nombreComercial,
@@ -451,6 +560,9 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       sinVencimiento: sinVenc,
       fechaVencimiento: sinVenc ? '' : (hasExactDay ? (item.fechaVencimiento || '') : toMonthValue(item.fechaVencimiento)),
       destinosUso: item.destinosUso && item.destinosUso.length > 0 ? item.destinosUso : ['kiwi'],
+      autorizadoKiwi: kiwiInfo.autorizadoKiwi,
+      estadoAutorizacionKiwi: kiwiInfo.estadoAutorizacionKiwi,
+      autorizadoKiwiDetalle: kiwiInfo.autorizadoKiwiDetalle,
       fabricante: item.fabricante,
       numeroRegistroSAG: item.numeroRegistroSAG || 'SAG',
       stockActual: item.stockActual,
@@ -496,6 +608,18 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       syncFallback?.ingredienteActivo ||
       '';
 
+    const kiwiResolved = kiwiManualOverride
+      ? {
+          autorizadoKiwi: formFito.autorizadoKiwi,
+          estadoAutorizacionKiwi: formFito.estadoAutorizacionKiwi,
+          autorizadoKiwiDetalle: formFito.autorizadoKiwiDetalle.trim() || undefined,
+        }
+      : evaluateAutorizacionKiwiPorTexto(
+          formFito.nombreComercial,
+          finalIngrediente || finalComposicion,
+          formFito.categoriaFito
+        );
+
     const nuevo: InsumoInventario = {
       id: `fito-${Date.now()}`,
       nombreComercial: formFito.nombreComercial,
@@ -514,6 +638,9 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
           ? undefined
           : formFito.fechaVencimiento.trim(),
       destinosUso: formFito.destinosUso,
+      autorizadoKiwi: kiwiResolved.autorizadoKiwi,
+      estadoAutorizacionKiwi: kiwiResolved.estadoAutorizacionKiwi,
+      autorizadoKiwiDetalle: kiwiResolved.autorizadoKiwiDetalle,
       fabricante: formFito.fabricante || 'Fabricante Agroquímico',
       numeroRegistroSAG: formFito.numeroRegistroSAG || 'SAG',
       stockActual: Number(formFito.stockActual) || 0,
@@ -551,6 +678,18 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       syncFallback?.ingredienteActivo ||
       '';
 
+    const kiwiResolved = kiwiManualOverride
+      ? {
+          autorizadoKiwi: formFito.autorizadoKiwi,
+          estadoAutorizacionKiwi: formFito.estadoAutorizacionKiwi,
+          autorizadoKiwiDetalle: formFito.autorizadoKiwiDetalle.trim() || undefined,
+        }
+      : evaluateAutorizacionKiwiPorTexto(
+          formFito.nombreComercial,
+          finalIngrediente || finalComposicion,
+          formFito.categoriaFito
+        );
+
     const actualizado: InsumoInventario = {
       ...editingInsumo,
       nombreComercial: formFito.nombreComercial,
@@ -569,6 +708,9 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
           ? undefined
           : formFito.fechaVencimiento.trim(),
       destinosUso: formFito.destinosUso,
+      autorizadoKiwi: kiwiResolved.autorizadoKiwi,
+      estadoAutorizacionKiwi: kiwiResolved.estadoAutorizacionKiwi,
+      autorizadoKiwiDetalle: kiwiResolved.autorizadoKiwiDetalle,
       fabricante: formFito.fabricante,
       numeroRegistroSAG: formFito.numeroRegistroSAG,
       stockActual: Number(formFito.stockActual) || 0,
@@ -642,7 +784,35 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
               <RefreshCw className={`w-3 h-3 ${isSyncingSag ? 'animate-spin' : ''}`} />
               <span>{isSyncingSag ? 'Sincronizando SAG...' : 'Sincronizar SAG'}</span>
             </button>
+            {canEdit && onRetroactiveEnrich && (
+              <button
+                type="button"
+                onClick={handleManualRetroactiveEnrich}
+                disabled={isUpdatingRecords}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 hover:bg-emerald-200 dark:hover:bg-emerald-900 text-emerald-900 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 font-bold cursor-pointer disabled:opacity-60 transition-colors"
+                title="Actualiza etiqueta Autorizado Kiwi e Ingredientes Activos en productos, labores y órdenes ya ingresadas"
+              >
+                <Wand2 className={`w-3 h-3 ${isUpdatingRecords ? 'animate-pulse' : ''}`} />
+                <span>
+                  {isUpdatingRecords
+                    ? 'Actualizando registros...'
+                    : 'Actualizar Kiwi e Ingredientes'}
+                </span>
+              </button>
+            )}
           </div>
+          {retroUpdateMessage && (
+            <div className="mt-2 px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[11px] font-semibold text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-2">
+              <span>{retroUpdateMessage}</span>
+              <button
+                type="button"
+                onClick={() => setRetroUpdateMessage(null)}
+                className="text-emerald-700 dark:text-emerald-300 hover:underline font-bold cursor-pointer"
+              >
+                Cerrar
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2 flex-wrap self-start sm:self-center">
@@ -765,8 +935,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
           />
         </div>
 
-        {/* Filtro Destino */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0">
+        {/* Filtro Destino y Autorización Kiwi */}
+        <div className="flex flex-wrap items-center gap-1.5 pb-1 md:pb-0">
           <span className="text-stone-400 font-bold text-[11px] uppercase mr-1">Destino:</span>
           <button
             onClick={() => setSelectedDestino('todos')}
@@ -788,6 +958,35 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
               <span>{d.label}</span>
             </button>
           ))}
+
+          <span className="text-stone-300 dark:text-stone-700 mx-1 hidden sm:inline">|</span>
+          <button
+            type="button"
+            onClick={() =>
+              setKiwiFilter((prev) => (prev === 'autorizados' ? 'todos' : 'autorizados'))
+            }
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center gap-1 border ${
+              kiwiFilter === 'autorizados'
+                ? 'bg-emerald-700 text-white border-emerald-700'
+                : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/50'
+            }`}
+          >
+            <span>🥝</span>
+            <span>Autorizados en Kiwi ({kiwiAutorizadosCount})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setKiwiFilter((prev) => (prev === 'por_revisar' ? 'todos' : 'por_revisar'))
+            }
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center gap-1 border ${
+              kiwiFilter === 'por_revisar'
+                ? 'bg-amber-700 text-white border-amber-700'
+                : 'bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/50'
+            }`}
+          >
+            <span>⚠ Revisar / No Kiwi ({fitosanitarios.length - kiwiAutorizadosCount})</span>
+          </button>
         </div>
       </div>
 
@@ -835,6 +1034,47 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 uppercase">
                           {(item.categoriaFito || item.tipo).replace('_', ' ')}
                         </span>
+                        {(() => {
+                          const kiwiInfo = getKiwiStatusForItem(item);
+                          if (kiwiInfo.estadoAutorizacionKiwi === 'exento') {
+                            return (
+                              <span
+                                title={kiwiInfo.autorizadoKiwiDetalle || 'Apto en programa de Kiwi'}
+                                className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 inline-flex items-center gap-1"
+                              >
+                                🥝 Apto Kiwi (Exento)
+                              </span>
+                            );
+                          }
+                          if (kiwiInfo.autorizadoKiwi) {
+                            return (
+                              <span
+                                title={kiwiInfo.autorizadoKiwiDetalle || 'Autorizado para cultivo de Kiwi en Chile'}
+                                className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-600 text-white inline-flex items-center gap-1 shadow-2xs"
+                              >
+                                🥝 Autorizado en Kiwi
+                              </span>
+                            );
+                          }
+                          if (kiwiInfo.estadoAutorizacionKiwi === 'no_autorizado') {
+                            return (
+                              <span
+                                title={kiwiInfo.autorizadoKiwiDetalle || 'No autorizado o prohibido por SAG en Kiwi'}
+                                className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950/70 text-rose-800 dark:text-rose-200 border border-rose-300 dark:border-rose-700 inline-flex items-center gap-1"
+                              >
+                                ✕ No Autorizado Kiwi
+                              </span>
+                            );
+                          }
+                          return (
+                            <span
+                              title={kiwiInfo.autorizadoKiwiDetalle || 'Verificar etiqueta SAG para cultivo Kiwi'}
+                              className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 inline-flex items-center gap-1"
+                            >
+                              ⚠ Revisar etiqueta Kiwi
+                            </span>
+                          );
+                        })()}
                         {!hasCarencia && (
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950/60 text-blue-900 dark:text-blue-200 uppercase">
                             Exento SAG
@@ -1379,6 +1619,38 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                 </div>
               </div>
 
+              {/* Etiqueta de Autorización en Kiwi */}
+              <div className="p-3 bg-emerald-50/70 dark:bg-emerald-950/30 rounded-xl border border-emerald-200 dark:border-emerald-800/80 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-emerald-950 dark:text-emerald-100 text-xs flex items-center gap-1.5">
+                    🥝 Etiqueta de Uso Autorizado en Kiwi (SAG / Exportadora)
+                  </span>
+                  <select
+                    value={formFito.estadoAutorizacionKiwi}
+                    onChange={(e) => {
+                      const val = e.target.value as EstadoAutorizacionKiwi;
+                      setKiwiManualOverride(true);
+                      setFormFito({
+                        ...formFito,
+                        estadoAutorizacionKiwi: val,
+                        autorizadoKiwi: val === 'autorizado' || val === 'exento',
+                      });
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-stone-800 border border-emerald-300 dark:border-emerald-700 font-bold text-xs text-emerald-900 dark:text-emerald-200"
+                  >
+                    <option value="autorizado">✓ Autorizado en Kiwi</option>
+                    <option value="exento">✓ Apto Kiwi (Exento / Fertilizante)</option>
+                    <option value="revisar_etiqueta">⚠ Revisar etiqueta SAG en Kiwi</option>
+                    <option value="no_autorizado">✕ No autorizado / Prohibido</option>
+                  </select>
+                </div>
+                {formFito.autorizadoKiwiDetalle && (
+                  <p className="text-[11px] text-emerald-900/90 dark:text-emerald-200/90">
+                    {formFito.autorizadoKiwiDetalle}
+                  </p>
+                )}
+              </div>
+
               {/* Registro SAG, Fabricante y Lote */}
               <div className="grid grid-cols-3 gap-2">
                 <div>
@@ -1846,6 +2118,38 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Etiqueta de Autorización en Kiwi */}
+              <div className="p-3 bg-emerald-50/70 dark:bg-emerald-950/30 rounded-xl border border-emerald-200 dark:border-emerald-800/80 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-emerald-950 dark:text-emerald-100 text-xs flex items-center gap-1.5">
+                    🥝 Etiqueta de Uso Autorizado en Kiwi (SAG / Exportadora)
+                  </span>
+                  <select
+                    value={formFito.estadoAutorizacionKiwi}
+                    onChange={(e) => {
+                      const val = e.target.value as EstadoAutorizacionKiwi;
+                      setKiwiManualOverride(true);
+                      setFormFito({
+                        ...formFito,
+                        estadoAutorizacionKiwi: val,
+                        autorizadoKiwi: val === 'autorizado' || val === 'exento',
+                      });
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-stone-800 border border-emerald-300 dark:border-emerald-700 font-bold text-xs text-emerald-900 dark:text-emerald-200"
+                  >
+                    <option value="autorizado">✓ Autorizado en Kiwi</option>
+                    <option value="exento">✓ Apto Kiwi (Exento / Fertilizante)</option>
+                    <option value="revisar_etiqueta">⚠ Revisar etiqueta SAG en Kiwi</option>
+                    <option value="no_autorizado">✕ No autorizado / Prohibido</option>
+                  </select>
+                </div>
+                {formFito.autorizadoKiwiDetalle && (
+                  <p className="text-[11px] text-emerald-900/90 dark:text-emerald-200/90">
+                    {formFito.autorizadoKiwiDetalle}
+                  </p>
+                )}
               </div>
 
               {/* Registro SAG, Fabricante y Lote */}

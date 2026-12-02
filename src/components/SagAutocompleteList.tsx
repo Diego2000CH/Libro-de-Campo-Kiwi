@@ -49,7 +49,20 @@ export const SagAutocompleteList: React.FC<SagAutocompleteListProps> = ({
                   <span className="font-bold text-stone-900 dark:text-stone-100 text-xs">
                     {item.nombreComercial}
                   </span>
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                    {item.estadoAutorizacionKiwi === 'autorizado' || item.autorizadoKiwi ? (
+                      <span className="px-1.5 py-0.2 rounded bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 font-bold text-[10px]">
+                        ✓ Autorizado Kiwi
+                      </span>
+                    ) : item.estadoAutorizacionKiwi === 'no_autorizado' ? (
+                      <span className="px-1.5 py-0.2 rounded bg-red-100 dark:bg-red-950/70 text-red-800 dark:text-red-300 font-bold text-[10px]">
+                        ✕ Prohibido SAG
+                      </span>
+                    ) : (
+                      <span className="px-1.5 py-0.2 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 font-bold text-[10px]">
+                        ⚠ Revisar etiqueta Kiwi
+                      </span>
+                    )}
                     {item.esOrganico && (
                       <span className="px-1.5 py-0.2 rounded bg-lime-100 dark:bg-lime-950/60 text-lime-800 dark:text-lime-300 font-bold text-[10px]">
                         Orgánico

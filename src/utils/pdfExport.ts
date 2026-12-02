@@ -20,6 +20,7 @@ import {
   formatProductDateLabel,
   isProductoSinVencimiento,
 } from './productDates';
+import { evaluateAutorizacionKiwiPorTexto } from './agroquimicosCatalogo';
 
 export type PdfSectionKey =
   | 'cuarteles'
@@ -503,7 +504,25 @@ function renderBodegaFitoSection(
 
     const body = items.map((item) => {
       const catKey = item.categoriaFito || item.tipo || 'fitosanitario';
-      const catTxt = CAT_FITO_LABEL[catKey] || str(catKey);
+      const kiwiEval =
+        typeof item.autorizadoKiwi === 'boolean' && item.estadoAutorizacionKiwi
+          ? {
+              estadoAutorizacionKiwi: item.estadoAutorizacionKiwi,
+            }
+          : evaluateAutorizacionKiwiPorTexto(
+              item.nombreComercial,
+              item.ingredienteActivo || item.composicionFertilizante || '',
+              catKey
+            );
+      const kiwiTag =
+        kiwiEval.estadoAutorizacionKiwi === 'autorizado'
+          ? 'Autorizado Kiwi'
+          : kiwiEval.estadoAutorizacionKiwi === 'exento'
+          ? 'Exento Kiwi'
+          : kiwiEval.estadoAutorizacionKiwi === 'no_autorizado'
+          ? 'No Autorizado Kiwi'
+          : 'Revisar Kiwi';
+      const catTxt = `${CAT_FITO_LABEL[catKey] || str(catKey)}\n[${kiwiTag}]`;
       const composicion =
         catKey === 'fertilizante'
           ? [

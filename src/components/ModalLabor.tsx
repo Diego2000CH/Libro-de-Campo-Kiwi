@@ -5,7 +5,8 @@ import {
   InsumoInventario, 
   TipoLabor, 
   ClimaCondiciones,
-  UsuarioPredio 
+  UsuarioPredio,
+  EstadoAutorizacionKiwi
 } from '../types/campo';
 import { 
   X, 
@@ -23,6 +24,7 @@ import { evaluarVentanaPulverizacion } from '../utils/pulverizacionHelper';
 import { NumericInput } from './NumericInput';
 import { useAutoIngredienteActivo } from '../hooks/useAutoIngredienteActivo';
 import {
+  evaluateAutorizacionKiwiPorTexto,
   lookupCatalogoAgroquimico,
   searchSagOfficialProducts,
   type SagProductoOficial,
@@ -94,6 +96,9 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
   const [reingresoManualHoras, setReingresoManualHoras] = useState<number>(0);
   const [carenciaManualOverride, setCarenciaManualOverride] = useState(false);
   const [carenciaAutoDetected, setCarenciaAutoDetected] = useState(false);
+  const [autorizadoKiwi, setAutorizadoKiwi] = useState<boolean | undefined>(undefined);
+  const [estadoAutorizacionKiwi, setEstadoAutorizacionKiwi] = useState<EstadoAutorizacionKiwi | undefined>(undefined);
+  const [autorizadoKiwiDetalle, setAutorizadoKiwiDetalle] = useState<string>('');
   const [sagSuggestions, setSagSuggestions] = useState<SagProductoOficial[]>([]);
   const [showSagDropdown, setShowSagDropdown] = useState(false);
   const [isSearchingSag, setIsSearchingSag] = useState(false);
@@ -201,6 +206,9 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
           typeof initialLabor.reingresoHoras === 'number'
       );
       setCarenciaAutoDetected(false);
+      setAutorizadoKiwi(initialLabor.autorizadoKiwi ?? ins?.autorizadoKiwi);
+      setEstadoAutorizacionKiwi(initialLabor.estadoAutorizacionKiwi ?? ins?.estadoAutorizacionKiwi);
+      setAutorizadoKiwiDetalle(initialLabor.autorizadoKiwiDetalle ?? ins?.autorizadoKiwiDetalle ?? '');
     } else {
       const targetTipo = defaultTipoLabor || 'fitosanitario';
       const pId = defaultParcelaId || parcelas[0]?.id || '';
@@ -250,6 +258,9 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
       setReingresoManualHoras(initialProd?.tiempoReingresoHoras ?? 0);
       setCarenciaManualOverride(false);
       setCarenciaAutoDetected(false);
+      setAutorizadoKiwi(initialProd?.autorizadoKiwi);
+      setEstadoAutorizacionKiwi(initialProd?.estadoAutorizacionKiwi);
+      setAutorizadoKiwiDetalle(initialProd?.autorizadoKiwiDetalle ?? '');
     }
   }, [initialLabor, defaultParcelaId, defaultTipoLabor, isOpen]);
 
@@ -286,6 +297,16 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
             setReingresoManualHoras(match.reingresoHoras);
             setCarenciaAutoDetected(true);
           }
+        }
+      }
+      if (typeof match.autorizadoKiwi === 'boolean') {
+        setAutorizadoKiwi(match.autorizadoKiwi);
+        setEstadoAutorizacionKiwi(
+          match.estadoAutorizacionKiwi ||
+            (match.autorizadoKiwi ? 'autorizado' : 'revisar_etiqueta')
+        );
+        if (match.autorizadoKiwiDetalle) {
+          setAutorizadoKiwiDetalle(match.autorizadoKiwiDetalle);
         }
       }
     },
@@ -345,6 +366,22 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
       setReingresoManualHoras(item.reingresoHoras);
       setCarenciaAutoDetected(true);
     }
+    const kiwiEval =
+      typeof item.autorizadoKiwi === 'boolean' && item.estadoAutorizacionKiwi
+        ? {
+            autorizadoKiwi: item.autorizadoKiwi,
+            estadoAutorizacionKiwi: item.estadoAutorizacionKiwi,
+            autorizadoKiwiDetalle: item.autorizadoKiwiDetalle || '',
+          }
+        : evaluateAutorizacionKiwiPorTexto(
+            item.nombreComercial,
+            item.ingredienteActivoFormateado,
+            item.categoriaSugerida,
+            item.esOrganico
+          );
+    setAutorizadoKiwi(kiwiEval.autorizadoKiwi);
+    setEstadoAutorizacionKiwi(kiwiEval.estadoAutorizacionKiwi);
+    setAutorizadoKiwiDetalle(kiwiEval.autorizadoKiwiDetalle);
   };
 
   if (!isOpen) return null;
@@ -428,9 +465,15 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
     if (ins) {
       setIngredienteActivo(ins.ingredienteActivo || '');
       setComposicionQuimica(ins.composicionFertilizante || '');
+      setAutorizadoKiwi(ins.autorizadoKiwi);
+      setEstadoAutorizacionKiwi(ins.estadoAutorizacionKiwi);
+      setAutorizadoKiwiDetalle(ins.autorizadoKiwiDetalle || '');
     } else {
       setIngredienteActivo('');
       setComposicionQuimica('');
+      setAutorizadoKiwi(undefined);
+      setEstadoAutorizacionKiwi(undefined);
+      setAutorizadoKiwiDetalle('');
     }
   };
 
@@ -496,6 +539,26 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
       syncFallback?.ingredienteActivo ||
       '';
 
+    const kiwiEvalFinal = isFitoOrFert
+      ? selectedInsumo && typeof selectedInsumo.autorizadoKiwi === 'boolean' && selectedInsumo.estadoAutorizacionKiwi
+        ? {
+            autorizadoKiwi: selectedInsumo.autorizadoKiwi,
+            estadoAutorizacionKiwi: selectedInsumo.estadoAutorizacionKiwi,
+            autorizadoKiwiDetalle: selectedInsumo.autorizadoKiwiDetalle || '',
+          }
+        : typeof autorizadoKiwi === 'boolean' && estadoAutorizacionKiwi
+        ? {
+            autorizadoKiwi,
+            estadoAutorizacionKiwi,
+            autorizadoKiwiDetalle,
+          }
+        : evaluateAutorizacionKiwiPorTexto(
+            insumoNombreFinal || '',
+            isFert ? resolvedComposicion : resolvedIngrediente,
+            isFert ? 'fertilizante' : selectedInsumo?.categoriaFito
+          )
+      : null;
+
     const laborToSave: RegistroLabor = {
       id: initialLabor ? initialLabor.id : `lab-${Date.now()}`,
       fecha,
@@ -516,6 +579,13 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
       nombreInsumo: isFitoOrFert ? insumoNombreFinal : undefined,
       ingredienteActivo: isFito ? (resolvedIngrediente || undefined) : undefined,
       composicionQuimica: isFert ? (resolvedComposicion || undefined) : undefined,
+      ...(isFitoOrFert && kiwiEvalFinal
+        ? {
+            autorizadoKiwi: kiwiEvalFinal.autorizadoKiwi,
+            estadoAutorizacionKiwi: kiwiEvalFinal.estadoAutorizacionKiwi,
+            autorizadoKiwiDetalle: kiwiEvalFinal.autorizadoKiwiDetalle || undefined,
+          }
+        : {}),
       dosisPorHa: isFitoOrFert ? Number(dosisPorHa) || 0 : undefined,
       dosisPorPlanta: isFert ? Number(dosisPorPlanta) || 0 : undefined,
       unidadDosisPlanta: isFert ? unidadDosisPlanta : undefined,
@@ -809,6 +879,54 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
                   className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg text-xs font-medium dark:text-stone-100"
                   required
                 />
+                {(() => {
+                  const nomRef = selectedInsumo?.nombreComercial || nombreInsumoManual.trim();
+                  if (!nomRef && !ingredienteActivo.trim()) return null;
+                  const kiwiInfo =
+                    selectedInsumo && typeof selectedInsumo.autorizadoKiwi === 'boolean' && selectedInsumo.estadoAutorizacionKiwi
+                      ? {
+                          autorizadoKiwi: selectedInsumo.autorizadoKiwi,
+                          estadoAutorizacionKiwi: selectedInsumo.estadoAutorizacionKiwi,
+                          autorizadoKiwiDetalle: selectedInsumo.autorizadoKiwiDetalle || '',
+                        }
+                      : typeof autorizadoKiwi === 'boolean' && estadoAutorizacionKiwi
+                      ? {
+                          autorizadoKiwi,
+                          estadoAutorizacionKiwi,
+                          autorizadoKiwiDetalle,
+                        }
+                      : evaluateAutorizacionKiwiPorTexto(
+                          nomRef,
+                          ingredienteActivo,
+                          selectedInsumo?.categoriaFito
+                        );
+                  const cls =
+                    kiwiInfo.estadoAutorizacionKiwi === 'autorizado'
+                      ? 'bg-lime-100 dark:bg-lime-950/60 text-lime-900 dark:text-lime-200 border-lime-300 dark:border-lime-700'
+                      : kiwiInfo.estadoAutorizacionKiwi === 'exento'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800'
+                      : kiwiInfo.estadoAutorizacionKiwi === 'no_autorizado'
+                      ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-700'
+                      : 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700';
+                  const lbl =
+                    kiwiInfo.estadoAutorizacionKiwi === 'autorizado'
+                      ? '🥝 Autorizado en Kiwi'
+                      : kiwiInfo.estadoAutorizacionKiwi === 'exento'
+                      ? '🥝 Apto en Kiwi (Exento)'
+                      : kiwiInfo.estadoAutorizacionKiwi === 'no_autorizado'
+                      ? '✕ Producto NO autorizado en Kiwi / Prohibido SAG'
+                      : '⚠ Revisar etiqueta SAG para uso en Kiwi';
+                  return (
+                    <div className={`mt-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center justify-between gap-2 ${cls}`}>
+                      <span>{lbl}</span>
+                      {kiwiInfo.autorizadoKiwiDetalle && (
+                        <span className="text-[10px] font-medium opacity-85 truncate max-w-[58%]">
+                          {kiwiInfo.autorizadoKiwiDetalle}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">

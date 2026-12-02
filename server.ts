@@ -30,6 +30,7 @@ import { lookupIngredienteActivoWithGemini } from './src/lib/agroquimicoLookupSe
 import {
   ensureSagRegistryLoaded,
   findBestSagMatch,
+  inferAutorizacionKiwiChile,
   searchSagProducts,
   syncSagRegistry,
 } from './src/lib/sagRegistryServer.ts';
@@ -322,6 +323,9 @@ async function startServer() {
             esOrganico: sagMatch.esOrganico,
             carenciaDias: sagMatch.carenciaDias,
             reingresoHoras: sagMatch.reingresoHoras,
+            autorizadoKiwi: sagMatch.autorizadoKiwi,
+            estadoAutorizacionKiwi: sagMatch.estadoAutorizacionKiwi,
+            autorizadoKiwiDetalle: sagMatch.autorizadoKiwiDetalle,
           });
         }
       }
@@ -332,12 +336,205 @@ async function startServer() {
         categoria,
       });
 
-      res.json({ ok: true, fuente: 'gemini_ai', ...result });
+      const kiwiRule = inferAutorizacionKiwiChile(
+        result.ingredienteActivo || '',
+        nombreComercial,
+        false,
+        result.categoriaSugerida || categoria
+      );
+
+      res.json({
+        ok: true,
+        fuente: 'gemini_ai',
+        ...result,
+        autorizadoKiwi:
+          typeof result.autorizadoKiwi === 'boolean'
+            ? result.autorizadoKiwi
+            : kiwiRule.autorizadoKiwi,
+        estadoAutorizacionKiwi:
+          result.estadoAutorizacionKiwi || kiwiRule.estadoAutorizacionKiwi,
+        autorizadoKiwiDetalle:
+          result.autorizadoKiwiDetalle || kiwiRule.autorizadoKiwiDetalle,
+      });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Error consultando ingrediente activo';
       if (message === 'GEMINI_API_KEY_NOT_CONFIGURED') {
         return res.status(503).json({ ok: false, error: message });
       }
+      res.status(500).json({ ok: false, error: message });
+    }
+  });
+
+  app.post('/api/agroquimicos/enrich-batch', async (req, res) => {
+    try {
+      const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+      if (rawItems.length === 0) {
+        return res.json({ ok: true, results: {}, sagLoaded: false });
+      }
+
+      const sagStatus = await ensureSagRegistryLoaded();
+      const itemsToProcess = rawItems.slice(0, 120) as Array<{
+        key: string;
+        nombreComercial: string;
+        categoria?: string;
+        numeroRegistroSAG?: string;
+        currentIngrediente?: string;
+        needsIngrediente?: boolean;
+      }>;
+
+      const results: Record<
+        string,
+        {
+          ingredienteActivo?: string;
+          composicionFertilizante?: string;
+          categoriaSugerida?: string;
+          fabricanteSugerido?: string;
+          numeroRegistroSAG?: string;
+          nombreComercialOficial?: string;
+          carenciaDias?: number;
+          reingresoHoras?: number;
+          autorizadoKiwi?: boolean;
+          estadoAutorizacionKiwi?: string;
+          autorizadoKiwiDetalle?: string;
+          fuente: string;
+        }
+      > = {};
+
+      const geminiQueue: typeof itemsToProcess = [];
+
+      for (const item of itemsToProcess) {
+        const key = String(item?.key || '').trim();
+        const nombreComercial = String(item?.nombreComercial || '').trim();
+        const categoria =
+          typeof item?.categoria === 'string' ? item.categoria.trim() : undefined;
+        const numeroRegistroSAG =
+          typeof item?.numeroRegistroSAG === 'string' ? item.numeroRegistroSAG.trim() : undefined;
+        const currentIngrediente =
+          typeof item?.currentIngrediente === 'string' ? item.currentIngrediente.trim() : '';
+
+        if (!key || nombreComercial.length < 2) continue;
+
+        if (categoria !== 'fertilizante') {
+          const sagMatch = await findBestSagMatch(nombreComercial, numeroRegistroSAG);
+          if (sagMatch) {
+            results[key] = {
+              ingredienteActivo: sagMatch.ingredienteActivoFormateado,
+              categoriaSugerida: sagMatch.categoriaSugerida,
+              fabricanteSugerido: sagMatch.titular,
+              numeroRegistroSAG: sagMatch.numeroRegistroFormateado,
+              nombreComercialOficial: sagMatch.nombreComercial,
+              carenciaDias: sagMatch.carenciaDias,
+              reingresoHoras: sagMatch.reingresoHoras,
+              autorizadoKiwi: sagMatch.autorizadoKiwi,
+              estadoAutorizacionKiwi: sagMatch.estadoAutorizacionKiwi,
+              autorizadoKiwiDetalle: sagMatch.autorizadoKiwiDetalle,
+              fuente: 'sag_oficial',
+            };
+            continue;
+          }
+        }
+
+        // Si ya tiene ingrediente activo conocido (o es fertilizante), calcular etiqueta Kiwi al menos
+        if (currentIngrediente && !item.needsIngrediente) {
+          const kiwiRule = inferAutorizacionKiwiChile(
+            currentIngrediente,
+            nombreComercial,
+            false,
+            categoria
+          );
+          results[key] = {
+            autorizadoKiwi: kiwiRule.autorizadoKiwi,
+            estadoAutorizacionKiwi: kiwiRule.estadoAutorizacionKiwi,
+            autorizadoKiwiDetalle: kiwiRule.autorizadoKiwiDetalle,
+            fuente: 'regla_sag_kiwi',
+          };
+          continue;
+        }
+
+        if (item.needsIngrediente && geminiQueue.length < 15) {
+          geminiQueue.push(item);
+        } else {
+          const kiwiRule = inferAutorizacionKiwiChile(
+            currentIngrediente,
+            nombreComercial,
+            false,
+            categoria
+          );
+          results[key] = {
+            autorizadoKiwi: kiwiRule.autorizadoKiwi,
+            estadoAutorizacionKiwi: kiwiRule.estadoAutorizacionKiwi,
+            autorizadoKiwiDetalle: kiwiRule.autorizadoKiwiDetalle,
+            fuente: 'regla_sag_kiwi',
+          };
+        }
+      }
+
+      if (geminiQueue.length > 0 && (process.env.GEMINI_API_KEY || '').trim()) {
+        const concurrency = 4;
+        for (let i = 0; i < geminiQueue.length; i += concurrency) {
+          const slice = geminiQueue.slice(i, i + concurrency);
+          await Promise.all(
+            slice.map(async (item) => {
+              const key = String(item.key).trim();
+              const nombreComercial = String(item.nombreComercial).trim();
+              const categoria =
+                typeof item.categoria === 'string' ? item.categoria.trim() : undefined;
+              try {
+                const gem = await lookupIngredienteActivoWithGemini({
+                  nombreComercial,
+                  categoria,
+                });
+                const kiwiRule = inferAutorizacionKiwiChile(
+                  gem.ingredienteActivo || '',
+                  nombreComercial,
+                  false,
+                  gem.categoriaSugerida || categoria
+                );
+                results[key] = {
+                  ingredienteActivo: gem.ingredienteActivo || undefined,
+                  composicionFertilizante: gem.composicionFertilizante,
+                  categoriaSugerida: gem.categoriaSugerida,
+                  fabricanteSugerido: gem.fabricanteSugerido,
+                  carenciaDias: gem.carenciaDias,
+                  reingresoHoras: gem.reingresoHoras,
+                  autorizadoKiwi:
+                    typeof gem.autorizadoKiwi === 'boolean'
+                      ? gem.autorizadoKiwi
+                      : kiwiRule.autorizadoKiwi,
+                  estadoAutorizacionKiwi:
+                    gem.estadoAutorizacionKiwi || kiwiRule.estadoAutorizacionKiwi,
+                  autorizadoKiwiDetalle:
+                    gem.autorizadoKiwiDetalle || kiwiRule.autorizadoKiwiDetalle,
+                  fuente: 'gemini_ai',
+                };
+              } catch {
+                const kiwiRule = inferAutorizacionKiwiChile(
+                  item.currentIngrediente || '',
+                  nombreComercial,
+                  false,
+                  categoria
+                );
+                results[key] = {
+                  autorizadoKiwi: kiwiRule.autorizadoKiwi,
+                  estadoAutorizacionKiwi: kiwiRule.estadoAutorizacionKiwi,
+                  autorizadoKiwiDetalle: kiwiRule.autorizadoKiwiDetalle,
+                  fuente: 'regla_sag_kiwi',
+                };
+              }
+            })
+          );
+        }
+      }
+
+      res.json({
+        ok: true,
+        sagLoaded: sagStatus.loaded,
+        totalProductosSag: sagStatus.totalProductos,
+        results,
+      });
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error ? error.message : 'Error ejecutando enriquecimiento masivo SAG';
       res.status(500).json({ ok: false, error: message });
     }
   });

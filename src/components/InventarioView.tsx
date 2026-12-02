@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { InsumoInventario, CategoriaInventario } from '../types/campo';
+import { InsumoInventario, CategoriaInventario, EstadoAutorizacionKiwi } from '../types/campo';
 import { 
   Package, 
   Search, 
@@ -23,6 +23,7 @@ import {
 import { isInsumoStockBajoActivo } from '../utils/alertasHuerto';
 import { useAutoIngredienteActivo } from '../hooks/useAutoIngredienteActivo';
 import {
+  evaluateAutorizacionKiwiPorTexto,
   lookupCatalogoAgroquimico,
   searchSagOfficialProducts,
   type SagProductoOficial,
@@ -80,6 +81,7 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
   const [ingredienteManualOverride, setIngredienteManualOverride] = useState<boolean>(false);
   const [carenciaManualOverride, setCarenciaManualOverride] = useState<boolean>(false);
   const [carenciaAutoDetected, setCarenciaAutoDetected] = useState<boolean>(false);
+  const [kiwiManualOverride, setKiwiManualOverride] = useState<boolean>(false);
   const [sagSuggestions, setSagSuggestions] = useState<SagProductoOficial[]>([]);
   const [showSagDropdown, setShowSagDropdown] = useState<boolean>(false);
   const [isSearchingSag, setIsSearchingSag] = useState<boolean>(false);
@@ -190,6 +192,16 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
           ...(!carenciaManualOverride && typeof match.reingresoHoras === 'number'
             ? { tiempoReingresoHoras: match.reingresoHoras }
             : {}),
+          ...(!kiwiManualOverride && typeof match.autorizadoKiwi === 'boolean'
+            ? {
+                autorizadoKiwi: match.autorizadoKiwi,
+                estadoAutorizacionKiwi:
+                  match.estadoAutorizacionKiwi ||
+                  (match.autorizadoKiwi ? 'autorizado' : 'revisar_etiqueta'),
+                autorizadoKiwiDetalle:
+                  match.autorizadoKiwiDetalle || prev.autorizadoKiwiDetalle,
+              }
+            : {}),
         };
       });
     },
@@ -237,12 +249,27 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
     sagSuggestionSelectedRef.current = true;
     setIngredienteManualOverride(false);
     setCarenciaManualOverride(false);
+    setKiwiManualOverride(false);
     setAutoIngredienteSource('sag_oficial');
     setShowSagDropdown(false);
     setSagSuggestions([]);
     if (typeof item.carenciaDias === 'number' || typeof item.reingresoHoras === 'number') {
       setCarenciaAutoDetected(true);
     }
+
+    const kiwiEval =
+      typeof item.autorizadoKiwi === 'boolean' && item.estadoAutorizacionKiwi
+        ? {
+            autorizadoKiwi: item.autorizadoKiwi,
+            estadoAutorizacionKiwi: item.estadoAutorizacionKiwi,
+            autorizadoKiwiDetalle: item.autorizadoKiwiDetalle || '',
+          }
+        : evaluateAutorizacionKiwiPorTexto(
+            item.nombreComercial,
+            item.ingredienteActivoFormateado,
+            item.categoriaSugerida,
+            item.esOrganico
+          );
 
     setFormData((prev) => ({
       ...prev,
@@ -257,6 +284,9 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
       ...(typeof item.reingresoHoras === 'number'
         ? { tiempoReingresoHoras: item.reingresoHoras }
         : {}),
+      autorizadoKiwi: kiwiEval.autorizadoKiwi,
+      estadoAutorizacionKiwi: kiwiEval.estadoAutorizacionKiwi,
+      autorizadoKiwiDetalle: kiwiEval.autorizadoKiwiDetalle,
     }));
   };
 
@@ -273,6 +303,7 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
       typeof insumo.periodoCarenciaDias === 'number' ||
         typeof insumo.tiempoReingresoHoras === 'number'
     );
+    setKiwiManualOverride(typeof insumo.autorizadoKiwi === 'boolean');
     setCarenciaAutoDetected(false);
     resetAutoIngrediente();
     setFormData({
@@ -290,6 +321,7 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
     setUsarDiaExacto(false);
     setIngredienteManualOverride(false);
     setCarenciaManualOverride(false);
+    setKiwiManualOverride(false);
     setCarenciaAutoDetected(false);
     resetAutoIngrediente();
     setFormData({
@@ -312,7 +344,10 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
       dosisRecomendadaHa: '',
       especificacionTecnica: '',
       ubicacionBodega: 'Bodega de Materiales y Riego',
-      observaciones: ''
+      observaciones: '',
+      autorizadoKiwi: undefined,
+      estadoAutorizacionKiwi: undefined,
+      autorizadoKiwiDetalle: undefined,
     });
     setIsNewModalOpen(true);
   };
@@ -346,6 +381,23 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
         : syncFallback?.ingredienteActivo) ||
       '';
 
+    const isChem = cat === 'fitosanitario' || cat === 'fertilizante';
+    const kiwiEval = isChem
+      ? evaluateAutorizacionKiwiPorTexto(
+          formData.nombreComercial,
+          resolvedIngrediente,
+          cat
+        )
+      : null;
+    const estadoKiwiFinal: EstadoAutorizacionKiwi | undefined = isChem
+      ? formData.estadoAutorizacionKiwi ||
+        syncFallback?.estadoAutorizacionKiwi ||
+        kiwiEval?.estadoAutorizacionKiwi
+      : undefined;
+    const autorizadoKiwiFinal: boolean | undefined = isChem
+      ? estadoKiwiFinal === 'autorizado' || estadoKiwiFinal === 'exento'
+      : undefined;
+
     const sinVenc = Boolean(formData.sinVencimiento) || !formData.fechaVencimiento?.trim();
     const nuevo: InsumoInventario = {
       id: `ins-${Date.now()}`,
@@ -370,7 +422,17 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
       especificacionTecnica: formData.especificacionTecnica || '',
       ubicacionBodega: formData.ubicacionBodega || 'Bodega General',
       observaciones: formData.observaciones || '',
-      consumoHistoricoAcumulado: 0
+      consumoHistoricoAcumulado: 0,
+      ...(isChem
+        ? {
+            autorizadoKiwi: autorizadoKiwiFinal,
+            estadoAutorizacionKiwi: estadoKiwiFinal,
+            autorizadoKiwiDetalle:
+              formData.autorizadoKiwiDetalle ||
+              syncFallback?.autorizadoKiwiDetalle ||
+              kiwiEval?.autorizadoKiwiDetalle,
+          }
+        : {}),
     };
 
     onAddInsumo(nuevo);
@@ -381,6 +443,22 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
   const handleGuardarEdicion = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingInsumo || !formData.nombreComercial) return;
+
+    const catEdit = formData.categoria || editingInsumo.categoria || 'otro';
+    const isChemEdit = catEdit === 'fitosanitario' || catEdit === 'fertilizante';
+    const kiwiEvalEdit = isChemEdit
+      ? evaluateAutorizacionKiwiPorTexto(
+          formData.nombreComercial,
+          formData.ingredienteActivo || formData.especificacionTecnica || '',
+          catEdit
+        )
+      : null;
+    const estadoKiwiEdit = isChemEdit
+      ? formData.estadoAutorizacionKiwi || kiwiEvalEdit?.estadoAutorizacionKiwi
+      : undefined;
+    const autorizadoKiwiEdit = isChemEdit
+      ? estadoKiwiEdit === 'autorizado' || estadoKiwiEdit === 'exento'
+      : undefined;
 
     const sinVenc = Boolean(formData.sinVencimiento) || !formData.fechaVencimiento?.trim();
     const actualizado: InsumoInventario = {
@@ -393,7 +471,15 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
       stockMinimo: Number(formData.stockMinimo) || 0,
       costoUnitarioCLP: 0,
       periodoCarenciaDias: Number(formData.periodoCarenciaDias) || 0,
-      tiempoReingresoHoras: Number(formData.tiempoReingresoHoras) || 0
+      tiempoReingresoHoras: Number(formData.tiempoReingresoHoras) || 0,
+      ...(isChemEdit
+        ? {
+            autorizadoKiwi: autorizadoKiwiEdit,
+            estadoAutorizacionKiwi: estadoKiwiEdit,
+            autorizadoKiwiDetalle:
+              formData.autorizadoKiwiDetalle || kiwiEvalEdit?.autorizadoKiwiDetalle,
+          }
+        : {}),
     };
 
     onUpdateInsumo(actualizado);
@@ -582,6 +668,46 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                     <div className="text-[11px] text-stone-500 dark:text-stone-400 line-clamp-2">
                       {item.especificacionTecnica || item.ingredienteActivo || item.fabricante}
                     </div>
+                    {isQuimico && (() => {
+                      const kiwiEval =
+                        typeof item.autorizadoKiwi === 'boolean' && item.estadoAutorizacionKiwi
+                          ? {
+                              autorizadoKiwi: item.autorizadoKiwi,
+                              estadoAutorizacionKiwi: item.estadoAutorizacionKiwi,
+                              autorizadoKiwiDetalle: item.autorizadoKiwiDetalle || '',
+                            }
+                          : evaluateAutorizacionKiwiPorTexto(
+                              item.nombreComercial,
+                              item.ingredienteActivo || item.composicionFertilizante || '',
+                              item.categoriaFito || item.categoria
+                            );
+                      const badgeCls =
+                        kiwiEval.estadoAutorizacionKiwi === 'autorizado'
+                          ? 'bg-lime-100 dark:bg-lime-950/60 text-lime-900 dark:text-lime-200 border border-lime-300 dark:border-lime-700'
+                          : kiwiEval.estadoAutorizacionKiwi === 'exento'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800'
+                          : kiwiEval.estadoAutorizacionKiwi === 'no_autorizado'
+                          ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 border border-rose-300 dark:border-rose-700'
+                          : 'bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700';
+                      const label =
+                        kiwiEval.estadoAutorizacionKiwi === 'autorizado'
+                          ? '🥝 Autorizado en Kiwi'
+                          : kiwiEval.estadoAutorizacionKiwi === 'exento'
+                          ? '🥝 Apto Kiwi (Exento)'
+                          : kiwiEval.estadoAutorizacionKiwi === 'no_autorizado'
+                          ? '✕ No Autorizado Kiwi'
+                          : '⚠ Revisar etiqueta Kiwi';
+                      return (
+                        <div className="mt-1.5">
+                          <span
+                            title={kiwiEval.autorizadoKiwiDetalle}
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${badgeCls}`}
+                          >
+                            {label}
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
@@ -1073,6 +1199,32 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                       />
                     </div>
                   </div>
+                  <div className="pt-1 border-t border-amber-200/70 dark:border-amber-800/60">
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                      Autorización para cultivo Kiwi (SAG Chile):
+                    </label>
+                    <select
+                      value={
+                        formData.estadoAutorizacionKiwi ||
+                        (formData.categoria === 'fertilizante' ? 'exento' : 'revisar_etiqueta')
+                      }
+                      onChange={(e) => {
+                        const est = e.target.value as EstadoAutorizacionKiwi;
+                        setKiwiManualOverride(true);
+                        setFormData({
+                          ...formData,
+                          estadoAutorizacionKiwi: est,
+                          autorizadoKiwi: est === 'autorizado' || est === 'exento',
+                        });
+                      }}
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-semibold dark:text-stone-100"
+                    >
+                      <option value="autorizado">🥝 Autorizado para uso en Kiwi</option>
+                      <option value="exento">🥝 Apto en Kiwi (Nutrición / Bioestimulante / Coadyuvante)</option>
+                      <option value="revisar_etiqueta">⚠ Revisar etiqueta oficial SAG (uso no confirmado en Kiwi)</option>
+                      <option value="no_autorizado">✕ No autorizado / Prohibido en Kiwi o SAG</option>
+                    </select>
+                  </div>
                 </div>
               )}
 
@@ -1391,6 +1543,32 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                         className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
                       />
                     </div>
+                  </div>
+                  <div className="pt-1 border-t border-amber-200/70 dark:border-amber-800/60">
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                      Autorización para cultivo Kiwi (SAG Chile):
+                    </label>
+                    <select
+                      value={
+                        formData.estadoAutorizacionKiwi ||
+                        (formData.categoria === 'fertilizante' ? 'exento' : 'revisar_etiqueta')
+                      }
+                      onChange={(e) => {
+                        const est = e.target.value as EstadoAutorizacionKiwi;
+                        setKiwiManualOverride(true);
+                        setFormData({
+                          ...formData,
+                          estadoAutorizacionKiwi: est,
+                          autorizadoKiwi: est === 'autorizado' || est === 'exento',
+                        });
+                      }}
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-semibold dark:text-stone-100"
+                    >
+                      <option value="autorizado">🥝 Autorizado para uso en Kiwi</option>
+                      <option value="exento">🥝 Apto en Kiwi (Nutrición / Bioestimulante / Coadyuvante)</option>
+                      <option value="revisar_etiqueta">⚠ Revisar etiqueta oficial SAG (uso no confirmado en Kiwi)</option>
+                      <option value="no_autorizado">✕ No autorizado / Prohibido en Kiwi o SAG</option>
+                    </select>
                   </div>
                 </div>
               )}

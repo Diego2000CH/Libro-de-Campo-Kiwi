@@ -235,6 +235,8 @@ export type CategoriaInventario =
   | 'epp_seguridad' 
   | 'otro';
 
+export type EstadoAutorizacionKiwi = 'autorizado' | 'no_autorizado' | 'revisar_etiqueta' | 'exento';
+
 export interface InsumoInventario {
   id: string;
   nombreComercial: string;
@@ -262,6 +264,11 @@ export interface InsumoInventario {
   
   // Destino autorizado del producto
   destinosUso?: DestinoProducto[]; // Kiwi, Quinta Frutal, Vivero, Casa Patronal
+
+  // Autorización oficial SAG / LMR para cultivo de Kiwi
+  autorizadoKiwi?: boolean;
+  estadoAutorizacionKiwi?: EstadoAutorizacionKiwi;
+  autorizadoKiwiDetalle?: string;
   
   fabricante: string;
   numeroRegistroSAG?: string;
@@ -296,6 +303,9 @@ export interface RegistroLabor {
   nombreInsumo?: string;
   ingredienteActivo?: string; // Ingrediente activo (fitosanitarios)
   composicionQuimica?: string; // Composición química N-P-K (fertilización)
+  autorizadoKiwi?: boolean;
+  estadoAutorizacionKiwi?: EstadoAutorizacionKiwi;
+  autorizadoKiwiDetalle?: string;
   dosisPorHa?: number;
   dosisPorPlanta?: number;
   unidadDosisPlanta?: 'g/planta' | 'kg/planta' | 'cc/planta' | 'ml/planta' | string;
@@ -411,6 +421,9 @@ export interface ProductoItemOrden {
   ubicacionBodega?: string;
   ingredienteActivoOComposicion?: string;
   numeroRegistroSAG?: string;
+  autorizadoKiwi?: boolean;
+  estadoAutorizacionKiwi?: EstadoAutorizacionKiwi;
+  autorizadoKiwiDetalle?: string;
   dosisPorHa: number;
   totalProductoRequerido: number;
   unidad: InsumoInventario['unidad'];

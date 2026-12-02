@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { RegistroLabor, Parcela, TipoLabor, ExplotacionAgricola } from '../types/campo';
 import { exportLaboresPDF } from '../utils/pdfExport';
+import { evaluateAutorizacionKiwiPorTexto } from '../utils/agroquimicosCatalogo';
 import { 
   Sprout, 
   Search, 
@@ -253,6 +254,44 @@ export const LaboresView: React.FC<LaboresViewProps> = ({
                     <div>
                       <span className="text-stone-500 dark:text-stone-400 block text-[10px] uppercase font-bold">Ingrediente Activo</span>
                       <span className="font-semibold text-purple-950 dark:text-purple-100">{labor.ingredienteActivo || 'No especificado'}</span>
+                      {(() => {
+                        if (!labor.nombreInsumo && !labor.ingredienteActivo) return null;
+                        const kiwiEval =
+                          typeof labor.autorizadoKiwi === 'boolean' && labor.estadoAutorizacionKiwi
+                            ? {
+                                autorizadoKiwi: labor.autorizadoKiwi,
+                                estadoAutorizacionKiwi: labor.estadoAutorizacionKiwi,
+                                autorizadoKiwiDetalle: labor.autorizadoKiwiDetalle || '',
+                              }
+                            : evaluateAutorizacionKiwiPorTexto(
+                                labor.nombreInsumo || '',
+                                labor.ingredienteActivo || ''
+                              );
+                        const cls =
+                          kiwiEval.estadoAutorizacionKiwi === 'autorizado'
+                            ? 'bg-lime-100 dark:bg-lime-950/60 text-lime-900 dark:text-lime-200 border border-lime-300 dark:border-lime-700'
+                            : kiwiEval.estadoAutorizacionKiwi === 'exento'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800'
+                            : kiwiEval.estadoAutorizacionKiwi === 'no_autorizado'
+                            ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 border border-rose-300 dark:border-rose-700'
+                            : 'bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700';
+                        const lbl =
+                          kiwiEval.estadoAutorizacionKiwi === 'autorizado'
+                            ? '🥝 Autorizado Kiwi'
+                            : kiwiEval.estadoAutorizacionKiwi === 'exento'
+                            ? '🥝 Apto Kiwi'
+                            : kiwiEval.estadoAutorizacionKiwi === 'no_autorizado'
+                            ? '✕ No Kiwi'
+                            : '⚠ Revisar Kiwi';
+                        return (
+                          <span
+                            title={kiwiEval.autorizadoKiwiDetalle}
+                            className={`mt-1 inline-flex items-center px-1.5 py-0.2 rounded-full text-[9px] font-bold ${cls}`}
+                          >
+                            {lbl}
+                          </span>
+                        );
+                      })()}
                     </div>
                     <div>
                       <span className="text-stone-500 dark:text-stone-400 block text-[10px] uppercase font-bold">Dosis / Total</span>
@@ -295,6 +334,11 @@ export const LaboresView: React.FC<LaboresViewProps> = ({
                       <span className="font-mono font-semibold text-emerald-950 dark:text-emerald-100">
                         {labor.composicionQuimica || 'No especificada'}
                       </span>
+                      {(labor.nombreInsumo || labor.composicionQuimica) && (
+                        <span className="mt-1 inline-flex items-center px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800">
+                          🥝 Apto Kiwi
+                        </span>
+                      )}
                     </div>
                     <div>
                       <span className="text-stone-500 dark:text-stone-400 block text-[10px] uppercase font-bold">Método</span>

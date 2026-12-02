@@ -3,6 +3,8 @@ import os from 'os';
 import path from 'path';
 import * as XLSX from 'xlsx';
 
+export type EstadoAutorizacionKiwi = 'autorizado' | 'no_autorizado' | 'revisar_etiqueta' | 'exento';
+
 export interface SagProductoOficial {
   registroSag: string;
   numeroRegistroFormateado: string;
@@ -17,6 +19,9 @@ export interface SagProductoOficial {
   categoriaSugerida?: string;
   carenciaDias?: number;
   reingresoHoras?: number;
+  autorizadoKiwi?: boolean;
+  estadoAutorizacionKiwi?: EstadoAutorizacionKiwi;
+  autorizadoKiwiDetalle?: string;
 }
 
 export interface SagRegistryStatus {
@@ -236,15 +241,224 @@ function inferCarenciaReingresoChile(
   return {};
 }
 
-function enrichSagProducto(p: SagProductoOficial): SagProductoOficial {
-  if (typeof p.carenciaDias === 'number' && typeof p.reingresoHoras === 'number') {
-    return p;
+const KIWI_PROHIBIDOS_O_CANCELADOS_SAG: Array<{ keywords: string[]; detalle: string }> = [
+  {
+    keywords: ['clorpirifos', 'chlorpyrifos', 'lorsban', 'pyrinex', 'troya'],
+    detalle: 'Prohibido por SAG Chile (Res. Ex. 4149) y sin LMR para exportación de kiwi.',
+  },
+  {
+    keywords: ['carbendazim', 'benomilo', 'benomyl', 'bavistin'],
+    detalle: 'Uso cancelado/restringido SAG y rechazado en LMR de kiwi de exportación.',
+  },
+  {
+    keywords: ['metamidofos', 'monocrotofos', 'endosulfan', 'azinfos', 'carbofurano', 'aldicarb', 'lindano'],
+    detalle: 'Plaguicida prohibido/cancelado en Chile por SAG.',
+  },
+  {
+    keywords: ['2 4 d', '2,4-d', 'mcpa', 'picloram', 'dicamba', 'triclopyr', 'diuron', 'simazina'],
+    detalle: 'Herbicida hormonal o residual de alto riesgo fitotóxico en huerto de kiwi.',
+  },
+];
+
+const KIWI_AUTORIZADO_SUSTANCIAS: Array<{ keywords: string[]; detalle: string }> = [
+  {
+    keywords: [
+      'ciprodinil',
+      'ciprodinilo',
+      'fludioxonil',
+      'fludioxonilo',
+      'fluopyram',
+      'pirimetanil',
+      'pyrimethanil',
+      'fenhexamid',
+      'fenhexamida',
+      'captan',
+      'iprodiona',
+      'iprodione',
+      'boscalid',
+      'piraclostrobin',
+      'pyraclostrobin',
+      'pidiflumetofen',
+      'isofetamida',
+      'fenpirazamina',
+      'azir',
+      'ziram',
+      'fosetil',
+      'fosfito',
+      'mancozeb',
+    ],
+    detalle: 'Fungicida registrado y de uso habitual en programa sanitario de Kiwi en Chile.',
+  },
+  {
+    keywords: [
+      'oxicloruro de cobre',
+      'oxido cuproso',
+      'hidroxido de cobre',
+      'sulfato de cobre',
+      'cobre',
+      'kasugamicina',
+      'acibenzolar',
+      'laminarina',
+      'quitosano',
+      'bacillus',
+      'aureobasidium',
+      'trichoderma',
+      'melaleuca',
+      'azufre',
+    ],
+    detalle: 'Autorizado en Kiwi Chile (manejo preventivo Psa, bacteriosis o botritis).',
+  },
+  {
+    keywords: [
+      'cianamida',
+      'forclorfenuron',
+      'giberelico',
+      'giberelinas',
+      '6 benciladenina',
+      'benciladenina',
+    ],
+    detalle: 'Fitorregulador autorizado en Kiwi Chile (brotación / calibre según estado fenológico).',
+  },
+  {
+    keywords: [
+      'espirodiclofeno',
+      'spirodiclofen',
+      'espiromesifeno',
+      'spiromesifen',
+      'abamectina',
+      'etoxazol',
+      'espirotetramat',
+      'spirotetramat',
+      'acetamiprid',
+      'tiametoxam',
+      'thiamethoxam',
+      'clorantraniliprol',
+      'spinetoram',
+      'spinosad',
+      'buprofezin',
+      'piriproxifen',
+      'piriproxifeno',
+      'aceite mineral',
+      'aceite parafinico',
+      'azadiractina',
+      'bifenazato',
+      'hexitiazox',
+      'fenpiroximato',
+    ],
+    detalle: 'Insecticida/acaricida con uso autorizado en Kiwi Chile (Brevipalpus, escamas, eulias o chanchito blanco).',
+  },
+  {
+    keywords: [
+      'glifosato',
+      'glufosinato',
+      'oxifluorfen',
+      'oxyfluorfen',
+      'indaziflam',
+      'flumioxazin',
+      'cletodim',
+      'haloxifop',
+      'carfentrazone',
+      'pendimetalina',
+      'saflufenacil',
+    ],
+    detalle: 'Herbicida autorizado bajo hilera en huertos frutales/kiwi (evitar contacto foliar).',
+  },
+];
+
+export function inferAutorizacionKiwiChile(
+  sustanciasRaw: string,
+  nombreComercial: string,
+  esOrganico: boolean,
+  categoriaSugerida?: string
+): {
+  autorizadoKiwi: boolean;
+  estadoAutorizacionKiwi: EstadoAutorizacionKiwi;
+  autorizadoKiwiDetalle: string;
+} {
+  const norm = normalizeText(`${sustanciasRaw} ${nombreComercial}`);
+
+  for (const prohibido of KIWI_PROHIBIDOS_O_CANCELADOS_SAG) {
+    if (prohibido.keywords.some((kw) => norm.includes(normalizeText(kw)))) {
+      return {
+        autorizadoKiwi: false,
+        estadoAutorizacionKiwi: 'no_autorizado',
+        autorizadoKiwiDetalle: prohibido.detalle,
+      };
+    }
   }
-  const ref = inferCarenciaReingresoChile(p.sustanciasActivas, p.esOrganico);
+
+  if (norm.includes('paraquat')) {
+    return {
+      autorizadoKiwi: false,
+      estadoAutorizacionKiwi: 'revisar_etiqueta',
+      autorizadoKiwiDetalle: 'Paraquat con restricción/cancelación progresiva SAG; verificar vigencia y alternativa.',
+    };
+  }
+
+  if (
+    categoriaSugerida === 'fertilizante' ||
+    categoriaSugerida === 'enmienda' ||
+    categoriaSugerida === 'coadyuvante' ||
+    categoriaSugerida === 'bioestimulante'
+  ) {
+    return {
+      autorizadoKiwi: true,
+      estadoAutorizacionKiwi: 'exento',
+      autorizadoKiwiDetalle: 'Nutrición, bioestimulante o coadyuvante apto para programa de Kiwi.',
+    };
+  }
+
+  for (const autorizado of KIWI_AUTORIZADO_SUSTANCIAS) {
+    if (autorizado.keywords.some((kw) => norm.includes(normalizeText(kw)))) {
+      return {
+        autorizadoKiwi: true,
+        estadoAutorizacionKiwi: 'autorizado',
+        autorizadoKiwiDetalle: autorizado.detalle,
+      };
+    }
+  }
+
+  if (esOrganico) {
+    return {
+      autorizadoKiwi: true,
+      estadoAutorizacionKiwi: 'autorizado',
+      autorizadoKiwiDetalle: 'Insumo biológico/orgánico con registro SAG vigente apto en Kiwi.',
+    };
+  }
+
+  return {
+    autorizadoKiwi: false,
+    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    autorizadoKiwiDetalle: 'Verificar en etiqueta oficial SAG y LMR de exportadora si incluye cultivo Kiwi.',
+  };
+}
+
+function enrichSagProducto(p: SagProductoOficial): SagProductoOficial {
+  const ref =
+    typeof p.carenciaDias === 'number' && typeof p.reingresoHoras === 'number'
+      ? { carenciaDias: p.carenciaDias, reingresoHoras: p.reingresoHoras }
+      : inferCarenciaReingresoChile(p.sustanciasActivas, p.esOrganico);
+  const kiwiInfo =
+    typeof p.autorizadoKiwi === 'boolean' && p.estadoAutorizacionKiwi
+      ? {
+          autorizadoKiwi: p.autorizadoKiwi,
+          estadoAutorizacionKiwi: p.estadoAutorizacionKiwi,
+          autorizadoKiwiDetalle: p.autorizadoKiwiDetalle,
+        }
+      : inferAutorizacionKiwiChile(
+          p.sustanciasActivas,
+          p.nombreComercial,
+          p.esOrganico,
+          p.categoriaSugerida
+        );
+
   return {
     ...p,
     carenciaDias: p.carenciaDias ?? ref.carenciaDias,
     reingresoHoras: p.reingresoHoras ?? ref.reingresoHoras,
+    autorizadoKiwi: kiwiInfo.autorizadoKiwi,
+    estadoAutorizacionKiwi: kiwiInfo.estadoAutorizacionKiwi,
+    autorizadoKiwiDetalle: kiwiInfo.autorizadoKiwiDetalle,
   };
 }
 
@@ -387,6 +601,13 @@ export async function syncSagRegistry(force = false): Promise<SagRegistryStatus>
           : 'SAG Vigente';
 
         const refCarencia = inferCarenciaReingresoChile(sustanciasActivas, esOrganico);
+        const categoriaSugerida = inferCategoriaFromSag(registroSag, sustanciasActivas);
+        const kiwiAuth = inferAutorizacionKiwiChile(
+          sustanciasActivas,
+          nombreComercial,
+          esOrganico,
+          categoriaSugerida
+        );
 
         productos.push({
           registroSag,
@@ -399,9 +620,12 @@ export async function syncSagRegistry(force = false): Promise<SagRegistryStatus>
           anioPrimeraAutorizacion: Number.isFinite(anioIniRaw) && anioIniRaw > 1900 ? anioIniRaw : undefined,
           anioVencimiento: Number.isFinite(anioVenRaw) && anioVenRaw > 1900 ? anioVenRaw : undefined,
           esOrganico,
-          categoriaSugerida: inferCategoriaFromSag(registroSag, sustanciasActivas),
+          categoriaSugerida,
           carenciaDias: refCarencia.carenciaDias,
           reingresoHoras: refCarencia.reingresoHoras,
+          autorizadoKiwi: kiwiAuth.autorizadoKiwi,
+          estadoAutorizacionKiwi: kiwiAuth.estadoAutorizacionKiwi,
+          autorizadoKiwiDetalle: kiwiAuth.autorizadoKiwiDetalle,
         });
       }
 

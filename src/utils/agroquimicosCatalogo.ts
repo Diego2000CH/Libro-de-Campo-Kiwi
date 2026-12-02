@@ -1,4 +1,10 @@
-import type { CategoriaFitosanitario, InsumoInventario } from '../types/campo';
+import type {
+  CategoriaFitosanitario,
+  EstadoAutorizacionKiwi,
+  InsumoInventario,
+  OrdenTrabajoFitosanitaria,
+  RegistroLabor,
+} from '../types/campo';
 
 export interface AgroquimicoCatalogEntry {
   aliases: string[];
@@ -8,6 +14,9 @@ export interface AgroquimicoCatalogEntry {
   fabricante?: string;
   carenciaDias?: number;
   reingresoHoras?: number;
+  autorizadoKiwi?: boolean;
+  estadoAutorizacionKiwi?: EstadoAutorizacionKiwi;
+  autorizadoKiwiDetalle?: string;
 }
 
 export interface SagProductoOficial {
@@ -24,6 +33,9 @@ export interface SagProductoOficial {
   categoriaSugerida?: string;
   carenciaDias?: number;
   reingresoHoras?: number;
+  autorizadoKiwi?: boolean;
+  estadoAutorizacionKiwi?: EstadoAutorizacionKiwi;
+  autorizadoKiwiDetalle?: string;
 }
 
 export interface SagRegistryStatus {
@@ -48,6 +60,9 @@ export interface IngredienteLookupResult {
   esOrganico?: boolean;
   carenciaDias?: number;
   reingresoHoras?: number;
+  autorizadoKiwi?: boolean;
+  estadoAutorizacionKiwi?: EstadoAutorizacionKiwi;
+  autorizadoKiwiDetalle?: string;
   fuente: 'inventario_local' | 'sag_oficial' | 'catalogo_sag' | 'gemini_ai';
 }
 
@@ -1121,6 +1136,18 @@ export function lookupCatalogoAgroquimico(
       itemNorm === normInput ||
       (strippedInput.length >= 3 && itemStripped && itemStripped === strippedInput)
     ) {
+      const kiwiEval =
+        typeof item.autorizadoKiwi === 'boolean' && item.estadoAutorizacionKiwi
+          ? {
+              autorizadoKiwi: item.autorizadoKiwi,
+              estadoAutorizacionKiwi: item.estadoAutorizacionKiwi,
+              autorizadoKiwiDetalle: item.autorizadoKiwiDetalle,
+            }
+          : evaluateAutorizacionKiwiPorTexto(
+              item.nombreComercial,
+              ing || comp,
+              item.categoriaFito || item.categoria
+            );
       return {
         ingredienteActivo: ing || comp,
         composicionFertilizante: comp || undefined,
@@ -1134,6 +1161,9 @@ export function lookupCatalogoAgroquimico(
           typeof item.periodoCarenciaDias === 'number' ? item.periodoCarenciaDias : undefined,
         reingresoHoras:
           typeof item.tiempoReingresoHoras === 'number' ? item.tiempoReingresoHoras : undefined,
+        autorizadoKiwi: kiwiEval.autorizadoKiwi,
+        estadoAutorizacionKiwi: kiwiEval.estadoAutorizacionKiwi,
+        autorizadoKiwiDetalle: kiwiEval.autorizadoKiwiDetalle,
         fuente: 'inventario_local',
       };
     }
@@ -1144,6 +1174,18 @@ export function lookupCatalogoAgroquimico(
     for (const alias of entry.aliases) {
       const normAlias = normalizeText(alias);
       if (normAlias === normInput || (strippedInput && normAlias === strippedInput)) {
+        const kiwiEval =
+          typeof entry.autorizadoKiwi === 'boolean' && entry.estadoAutorizacionKiwi
+            ? {
+                autorizadoKiwi: entry.autorizadoKiwi,
+                estadoAutorizacionKiwi: entry.estadoAutorizacionKiwi,
+                autorizadoKiwiDetalle: entry.autorizadoKiwiDetalle,
+              }
+            : evaluateAutorizacionKiwiPorTexto(
+                nombreComercial,
+                entry.ingredienteActivo,
+                entry.categoria
+              );
         return {
           ingredienteActivo: entry.ingredienteActivo,
           composicionFertilizante: entry.composicionFertilizante,
@@ -1152,6 +1194,9 @@ export function lookupCatalogoAgroquimico(
           carenciaDias: entry.carenciaDias ?? (entry.categoria === 'fertilizante' ? 0 : undefined),
           reingresoHoras:
             entry.reingresoHoras ?? (entry.categoria === 'fertilizante' ? 0 : undefined),
+          autorizadoKiwi: kiwiEval.autorizadoKiwi,
+          estadoAutorizacionKiwi: kiwiEval.estadoAutorizacionKiwi,
+          autorizadoKiwiDetalle: kiwiEval.autorizadoKiwiDetalle,
           fuente: 'catalogo_sag',
         };
       }
@@ -1178,6 +1223,18 @@ export function lookupCatalogoAgroquimico(
   }
 
   if (bestEntry) {
+    const kiwiEval =
+      typeof bestEntry.autorizadoKiwi === 'boolean' && bestEntry.estadoAutorizacionKiwi
+        ? {
+            autorizadoKiwi: bestEntry.autorizadoKiwi,
+            estadoAutorizacionKiwi: bestEntry.estadoAutorizacionKiwi,
+            autorizadoKiwiDetalle: bestEntry.autorizadoKiwiDetalle,
+          }
+        : evaluateAutorizacionKiwiPorTexto(
+            nombreComercial,
+            bestEntry.ingredienteActivo,
+            bestEntry.categoria
+          );
     return {
       ingredienteActivo: bestEntry.ingredienteActivo,
       composicionFertilizante: bestEntry.composicionFertilizante,
@@ -1187,6 +1244,9 @@ export function lookupCatalogoAgroquimico(
         bestEntry.carenciaDias ?? (bestEntry.categoria === 'fertilizante' ? 0 : undefined),
       reingresoHoras:
         bestEntry.reingresoHoras ?? (bestEntry.categoria === 'fertilizante' ? 0 : undefined),
+      autorizadoKiwi: kiwiEval.autorizadoKiwi,
+      estadoAutorizacionKiwi: kiwiEval.estadoAutorizacionKiwi,
+      autorizadoKiwiDetalle: kiwiEval.autorizadoKiwiDetalle,
       fuente: 'catalogo_sag',
     };
   }
@@ -1294,6 +1354,14 @@ export async function lookupIngredienteViaApi(
         carenciaDias: typeof data.carenciaDias === 'number' ? data.carenciaDias : undefined,
         reingresoHoras:
           typeof data.reingresoHoras === 'number' ? data.reingresoHoras : undefined,
+        autorizadoKiwi:
+          typeof data.autorizadoKiwi === 'boolean' ? data.autorizadoKiwi : undefined,
+        estadoAutorizacionKiwi: data.estadoAutorizacionKiwi
+          ? (String(data.estadoAutorizacionKiwi).trim() as EstadoAutorizacionKiwi)
+          : undefined,
+        autorizadoKiwiDetalle: data.autorizadoKiwiDetalle
+          ? String(data.autorizadoKiwiDetalle).trim()
+          : undefined,
         fuente,
       };
     }
@@ -1349,3 +1417,1034 @@ export async function searchSagOfficialProducts(
     return { status: null, items: [] };
   }
 }
+
+// ==================== CLASIFICACIÓN KIWI + ACTUALIZACIÓN RETROACTIVA DE REGISTROS ====================
+
+const KIWI_PROHIBIDOS_KEYWORDS: Array<{ keywords: string[]; detalle: string }> = [
+  {
+    keywords: ['clorpirifos', 'chlorpyrifos', 'lorsban', 'pyrinex', 'troya'],
+    detalle: 'Prohibido por SAG Chile (Res. Ex. 4149) y sin LMR para exportación de kiwi.',
+  },
+  {
+    keywords: ['carbendazim', 'benomilo', 'benomyl', 'bavistin'],
+    detalle: 'Uso cancelado/restringido SAG y rechazado en LMR de kiwi de exportación.',
+  },
+  {
+    keywords: ['metamidofos', 'monocrotofos', 'endosulfan', 'azinfos', 'carbofurano', 'aldicarb', 'lindano'],
+    detalle: 'Plaguicida prohibido/cancelado en Chile por SAG.',
+  },
+  {
+    keywords: ['2 4 d', '2,4-d', 'mcpa', 'picloram', 'dicamba', 'triclopyr', 'diuron', 'simazina'],
+    detalle: 'Herbicida hormonal o residual de alto riesgo fitotóxico en huerto de kiwi.',
+  },
+];
+
+const KIWI_AUTORIZADO_KEYWORDS: Array<{ keywords: string[]; detalle: string }> = [
+  {
+    keywords: [
+      'ciprodinil',
+      'ciprodinilo',
+      'fludioxonil',
+      'fludioxonilo',
+      'fluopyram',
+      'pirimetanil',
+      'pyrimethanil',
+      'fenhexamid',
+      'fenhexamida',
+      'captan',
+      'iprodiona',
+      'iprodione',
+      'boscalid',
+      'piraclostrobin',
+      'pyraclostrobin',
+      'pidiflumetofen',
+      'isofetamida',
+      'fenpirazamina',
+      'ziram',
+      'fosetil',
+      'fosfito',
+      'mancozeb',
+      'switch',
+      'geoxe',
+      'teldor',
+      'scala',
+      'luna tranquility',
+      'moon privilege',
+      'miravis',
+      'kenja',
+      'prolectus',
+      'bellis',
+      'rovral',
+      'merpan',
+    ],
+    detalle: 'Fungicida registrado y de uso habitual en programa sanitario de Kiwi en Chile.',
+  },
+  {
+    keywords: [
+      'oxicloruro de cobre',
+      'oxido cuproso',
+      'hidroxido de cobre',
+      'sulfato de cobre',
+      'cobre',
+      'nordox',
+      'kocide',
+      'phyton',
+      'mastercop',
+      'kasugamicina',
+      'kasumin',
+      'acibenzolar',
+      'bion',
+      'laminarina',
+      'vacciplant',
+      'quitosano',
+      'bacillus',
+      'serenade',
+      'serifel',
+      'double nickel',
+      'aureobasidium',
+      'botector',
+      'trichoderma',
+      'tricoderma',
+      'melaleuca',
+      'timorex',
+      'azufre',
+    ],
+    detalle: 'Autorizado en Kiwi Chile (manejo preventivo Psa, bacteriosis o botritis).',
+  },
+  {
+    keywords: [
+      'cianamida',
+      'dormex',
+      'forclorfenuron',
+      'cppu',
+      'sitofex',
+      'capo',
+      'prestige',
+      'giberelico',
+      'giberelinas',
+      'progibb',
+      'promalin',
+      'benciladenina',
+      'erger',
+      'siberio',
+    ],
+    detalle: 'Fitorregulador autorizado en Kiwi Chile (brotación / calibre según estado fenológico).',
+  },
+  {
+    keywords: [
+      'espirodiclofen',
+      'spirodiclofen',
+      'envidor',
+      'espiromesifen',
+      'spiromesifen',
+      'oberon',
+      'abamectina',
+      'etoxazol',
+      'borneo',
+      'espirotetramat',
+      'spirotetramat',
+      'movento',
+      'acetamiprid',
+      'mospilan',
+      'tiametoxam',
+      'thiamethoxam',
+      'actara',
+      'clorantraniliprol',
+      'coragen',
+      'spinetoram',
+      'delegate',
+      'spinosad',
+      'success',
+      'buprofezin',
+      'applaud',
+      'piriproxifen',
+      'piriproxifeno',
+      'admiral',
+      'aceite mineral',
+      'aceite parafinico',
+      'azadiractina',
+      'bifenazato',
+      'hexitiazox',
+      'fenpiroximato',
+    ],
+    detalle: 'Insecticida/acaricida autorizado en Kiwi Chile (Brevipalpus, escamas, eulias o chanchito blanco).',
+  },
+  {
+    keywords: [
+      'glifosato',
+      'glufosinato',
+      'basta',
+      'roundup',
+      'panzer',
+      'oxifluorfen',
+      'oxyfluorfen',
+      'goal',
+      'indaziflam',
+      'alion',
+      'flumioxazin',
+      'pledge',
+      'cletodim',
+      'haloxifop',
+      'carfentrazone',
+      'shark',
+      'pendimetalina',
+      'prowl',
+      'saflufenacil',
+      'heat',
+    ],
+    detalle: 'Herbicida autorizado bajo hilera en huertos frutales/kiwi (evitar contacto foliar).',
+  },
+];
+
+export function evaluateAutorizacionKiwiPorTexto(
+  nombreComercial: string,
+  ingredienteActivo = '',
+  categoria?: string,
+  esOrganico?: boolean
+): {
+  autorizadoKiwi: boolean;
+  estadoAutorizacionKiwi: EstadoAutorizacionKiwi;
+  autorizadoKiwiDetalle: string;
+} {
+  const norm = normalizeText(`${nombreComercial} ${ingredienteActivo}`);
+
+  for (const prohibido of KIWI_PROHIBIDOS_KEYWORDS) {
+    if (prohibido.keywords.some((kw) => norm.includes(normalizeText(kw)))) {
+      return {
+        autorizadoKiwi: false,
+        estadoAutorizacionKiwi: 'no_autorizado',
+        autorizadoKiwiDetalle: prohibido.detalle,
+      };
+    }
+  }
+
+  if (norm.includes('paraquat') || norm.includes('gramoxone')) {
+    return {
+      autorizadoKiwi: false,
+      estadoAutorizacionKiwi: 'revisar_etiqueta',
+      autorizadoKiwiDetalle:
+        'Paraquat con restricción/cancelación progresiva SAG; verificar vigencia y alternativa.',
+    };
+  }
+
+  if (
+    categoria === 'fertilizante' ||
+    categoria === 'enmienda' ||
+    categoria === 'coadyuvante' ||
+    categoria === 'bioestimulante'
+  ) {
+    return {
+      autorizadoKiwi: true,
+      estadoAutorizacionKiwi: 'exento',
+      autorizadoKiwiDetalle: 'Nutrición, bioestimulante o coadyuvante apto para programa de Kiwi.',
+    };
+  }
+
+  for (const rule of KIWI_AUTORIZADO_KEYWORDS) {
+    if (rule.keywords.some((kw) => norm.includes(normalizeText(kw)))) {
+      return {
+        autorizadoKiwi: true,
+        estadoAutorizacionKiwi: 'autorizado',
+        autorizadoKiwiDetalle: rule.detalle,
+      };
+    }
+  }
+
+  if (esOrganico) {
+    return {
+      autorizadoKiwi: true,
+      estadoAutorizacionKiwi: 'autorizado',
+      autorizadoKiwiDetalle: 'Insumo biológico/orgánico con registro SAG vigente apto en Kiwi.',
+    };
+  }
+
+  return {
+    autorizadoKiwi: false,
+    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    autorizadoKiwiDetalle:
+      'Verificar en etiqueta oficial SAG y LMR de exportadora si incluye cultivo Kiwi.',
+  };
+}
+
+export function isWeakIngredienteValue(val: string | undefined, productName = ''): boolean {
+  const trimmed = (val || '').trim();
+  if (!trimmed) return true;
+  const norm = normalizeText(trimmed);
+  if (
+    norm === 'n a' ||
+    norm === 'na' ||
+    norm === 's i' ||
+    norm === 'si' ||
+    norm === 'sin especificar' ||
+    norm === 'no especificado' ||
+    norm === 'por definir' ||
+    norm === 'desconocido' ||
+    norm === 'ingrediente activo' ||
+    norm === 'varios' ||
+    norm === 'pendiente'
+  ) {
+    return true;
+  }
+  const normName = normalizeText(productName);
+  if (normName && norm === normName && trimmed.length < 30 && !/%|g\/l|g\/kg|npk|\d+-\d+-\d+/i.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
+export function shouldUpgradeIngredienteActivo(
+  currentVal: string | undefined,
+  candidateVal: string | undefined,
+  productName = ''
+): boolean {
+  const cand = (candidateVal || '').trim();
+  if (!cand || isWeakIngredienteValue(cand, productName)) return false;
+
+  const curr = (currentVal || '').trim();
+  if (isWeakIngredienteValue(curr, productName)) return true;
+
+  // Si el actual no trae concentración (% / g/L / g/Kg) pero el oficial SAG/catálogo sí trae concentración detallada, mejorar
+  const currHasConc = /(%|\d+\s*(?:g\/l|g\/kg|ml|cc|ppm)|\d+-\d+-\d+)/i.test(curr);
+  const candHasConc = /(%|\d+\s*(?:g\/l|g\/kg|ml|cc|ppm)|\d+-\d+-\d+)/i.test(cand);
+  if (!currHasConc && candHasConc) {
+    const normCurr = normalizeText(curr);
+    const normCand = normalizeText(cand);
+    const firstWordCurr = normCurr.split(' ')[0];
+    if (
+      normCand.includes(normCurr) ||
+      (firstWordCurr && firstWordCurr.length >= 4 && normCand.includes(firstWordCurr))
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export interface RetroactiveEnrichDataset {
+  inventario: InsumoInventario[];
+  labores: RegistroLabor[];
+  ordenesTrabajo: OrdenTrabajoFitosanitaria[];
+}
+
+export interface RetroactiveEnrichResult extends RetroactiveEnrichDataset {
+  changedCount: number;
+  changedInventoryCount: number;
+  changedLaboresCount: number;
+  changedOrdenesCount: number;
+}
+
+function isFitoOrFertInventory(item: InsumoInventario): boolean {
+  if (item.categoriaBodega === 'material_riego') return false;
+  if (item.categoriaBodega === 'fitosanitario') return true;
+  return item.categoria === 'fitosanitario' || item.categoria === 'fertilizante';
+}
+
+export function enrichRecordsOfflineDeterministic(
+  dataset: RetroactiveEnrichDataset
+): RetroactiveEnrichResult {
+  let changedInventoryCount = 0;
+  let changedLaboresCount = 0;
+  let changedOrdenesCount = 0;
+
+  // 1. Inventario primero
+  const nextInventario: InsumoInventario[] = dataset.inventario.map((item) => {
+    if (!isFitoOrFertInventory(item)) return item;
+
+    const match = lookupCatalogoAgroquimico(
+      item.nombreComercial,
+      item.categoriaFito || item.categoria,
+      [] // consultar catálogo oficial base primero para no re-leer valores débiles
+    );
+
+    const next = { ...item };
+    let changed = false;
+
+    const currentIng =
+      item.categoria === 'fertilizante'
+        ? item.composicionFertilizante || item.ingredienteActivo
+        : item.ingredienteActivo;
+
+    if (match) {
+      if (item.categoria === 'fertilizante') {
+        const candComp = match.composicionFertilizante || match.ingredienteActivo;
+        if (shouldUpgradeIngredienteActivo(item.composicionFertilizante, candComp, item.nombreComercial)) {
+          next.composicionFertilizante = candComp;
+          changed = true;
+        }
+        if (shouldUpgradeIngredienteActivo(item.ingredienteActivo, match.ingredienteActivo, item.nombreComercial)) {
+          next.ingredienteActivo = match.ingredienteActivo;
+          changed = true;
+        }
+      } else if (
+        shouldUpgradeIngredienteActivo(currentIng, match.ingredienteActivo, item.nombreComercial)
+      ) {
+        next.ingredienteActivo = match.ingredienteActivo;
+        changed = true;
+      }
+
+      if ((!next.fabricante || next.fabricante === 'Por definir' || next.fabricante === 'N/A') && match.fabricanteSugerido) {
+        next.fabricante = match.fabricanteSugerido;
+        changed = true;
+      }
+      if (
+        (!next.numeroRegistroSAG || next.numeroRegistroSAG === 'N/A') &&
+        match.numeroRegistroSAG
+      ) {
+        next.numeroRegistroSAG = match.numeroRegistroSAG;
+        changed = true;
+      }
+      if (
+        typeof next.periodoCarenciaDias !== 'number' &&
+        typeof match.carenciaDias === 'number'
+      ) {
+        next.periodoCarenciaDias = match.carenciaDias;
+        next.tieneCarencia = match.carenciaDias > 0;
+        changed = true;
+      }
+      if (
+        typeof next.tiempoReingresoHoras !== 'number' &&
+        typeof match.reingresoHoras === 'number'
+      ) {
+        next.tiempoReingresoHoras = match.reingresoHoras;
+        changed = true;
+      }
+    }
+
+    // Completar carencia/reingreso faltante por texto si aún no tiene
+    if (
+      typeof next.periodoCarenciaDias !== 'number' ||
+      typeof next.tiempoReingresoHoras !== 'number'
+    ) {
+      const carenciaRef = lookupCarenciaPorTexto(
+        `${next.ingredienteActivo || ''} ${next.nombreComercial}`,
+        next.categoriaFito || next.categoria
+      );
+      if (typeof next.periodoCarenciaDias !== 'number' && typeof carenciaRef.carenciaDias === 'number') {
+        next.periodoCarenciaDias = carenciaRef.carenciaDias;
+        next.tieneCarencia = carenciaRef.carenciaDias > 0;
+        changed = true;
+      }
+      if (typeof next.tiempoReingresoHoras !== 'number' && typeof carenciaRef.reingresoHoras === 'number') {
+        next.tiempoReingresoHoras = carenciaRef.reingresoHoras;
+        changed = true;
+      }
+    }
+
+    // Asignar etiqueta Kiwi si no existe
+    if (typeof next.autorizadoKiwi !== 'boolean' || !next.estadoAutorizacionKiwi) {
+      const kiwiEval =
+        match && typeof match.autorizadoKiwi === 'boolean' && match.estadoAutorizacionKiwi
+          ? {
+              autorizadoKiwi: match.autorizadoKiwi,
+              estadoAutorizacionKiwi: match.estadoAutorizacionKiwi,
+              autorizadoKiwiDetalle: match.autorizadoKiwiDetalle,
+            }
+          : evaluateAutorizacionKiwiPorTexto(
+              next.nombreComercial,
+              next.ingredienteActivo || next.composicionFertilizante || '',
+              next.categoriaFito || next.categoria
+            );
+      next.autorizadoKiwi = kiwiEval.autorizadoKiwi;
+      next.estadoAutorizacionKiwi = kiwiEval.estadoAutorizacionKiwi;
+      if (!next.autorizadoKiwiDetalle && kiwiEval.autorizadoKiwiDetalle) {
+        next.autorizadoKiwiDetalle = kiwiEval.autorizadoKiwiDetalle;
+      }
+      changed = true;
+    }
+
+    if (changed) changedInventoryCount++;
+    return changed ? next : item;
+  });
+
+  const findInvMatch = (insumoId?: string, nombreInsumo?: string): InsumoInventario | undefined => {
+    if (insumoId) {
+      const byId = nextInventario.find((i) => i.id === insumoId);
+      if (byId) return byId;
+    }
+    const norm = normalizeText(nombreInsumo || '');
+    if (!norm) return undefined;
+    return nextInventario.find(
+      (i) =>
+        isFitoOrFertInventory(i) &&
+        (normalizeText(i.nombreComercial) === norm ||
+          (stripFormulationTokens(norm).length >= 3 &&
+            stripFormulationTokens(normalizeText(i.nombreComercial)) === stripFormulationTokens(norm)))
+    );
+  };
+
+  // 2. Labores (fitosanitario y fertilizacion)
+  const nextLabores: RegistroLabor[] = dataset.labores.map((labor) => {
+    if (labor.tipoLabor !== 'fitosanitario' && labor.tipoLabor !== 'fertilizacion') {
+      return labor;
+    }
+    const nombre = (labor.nombreInsumo || '').trim();
+    if (!nombre && !labor.insumoId) return labor;
+
+    const inv = findInvMatch(labor.insumoId, nombre);
+    const catHint = labor.tipoLabor === 'fertilizacion' ? 'fertilizante' : inv?.categoriaFito || 'fitosanitario';
+    const catMatch = lookupCatalogoAgroquimico(
+      inv?.nombreComercial || nombre,
+      catHint,
+      nextInventario
+    );
+
+    const next = { ...labor };
+    let changed = false;
+
+    if (!next.nombreInsumo && inv?.nombreComercial) {
+      next.nombreInsumo = inv.nombreComercial;
+      changed = true;
+    }
+
+    if (labor.tipoLabor === 'fertilizacion') {
+      const candidateComp =
+        inv?.composicionFertilizante ||
+        catMatch?.composicionFertilizante ||
+        inv?.ingredienteActivo ||
+        catMatch?.ingredienteActivo;
+      if (shouldUpgradeIngredienteActivo(next.composicionQuimica, candidateComp, nombre)) {
+        next.composicionQuimica = candidateComp;
+        changed = true;
+      }
+      if (shouldUpgradeIngredienteActivo(next.ingredienteActivo, inv?.ingredienteActivo || catMatch?.ingredienteActivo, nombre)) {
+        next.ingredienteActivo = inv?.ingredienteActivo || catMatch?.ingredienteActivo;
+        changed = true;
+      }
+    } else {
+      const candidateIng = inv?.ingredienteActivo || catMatch?.ingredienteActivo;
+      if (shouldUpgradeIngredienteActivo(next.ingredienteActivo, candidateIng, nombre)) {
+        next.ingredienteActivo = candidateIng;
+        changed = true;
+      }
+    }
+
+    if (typeof next.autorizadoKiwi !== 'boolean' || !next.estadoAutorizacionKiwi) {
+      const kiwiEval =
+        inv && typeof inv.autorizadoKiwi === 'boolean' && inv.estadoAutorizacionKiwi
+          ? {
+              autorizadoKiwi: inv.autorizadoKiwi,
+              estadoAutorizacionKiwi: inv.estadoAutorizacionKiwi,
+              autorizadoKiwiDetalle: inv.autorizadoKiwiDetalle,
+            }
+          : evaluateAutorizacionKiwiPorTexto(
+              next.nombreInsumo || nombre,
+              next.ingredienteActivo || next.composicionQuimica || '',
+              catHint
+            );
+      next.autorizadoKiwi = kiwiEval.autorizadoKiwi;
+      next.estadoAutorizacionKiwi = kiwiEval.estadoAutorizacionKiwi;
+      if (!next.autorizadoKiwiDetalle && kiwiEval.autorizadoKiwiDetalle) {
+        next.autorizadoKiwiDetalle = kiwiEval.autorizadoKiwiDetalle;
+      }
+      changed = true;
+    }
+
+    if (changed) changedLaboresCount++;
+    return changed ? next : labor;
+  });
+
+  // 3. Órdenes de trabajo fitosanitarias
+  const nextOrdenes: OrdenTrabajoFitosanitaria[] = dataset.ordenesTrabajo.map((orden) => {
+    if (orden.tipoOrden === 'entrega_material_riego') return orden;
+    const next = { ...orden };
+    let changed = false;
+
+    const mainInv = findInvMatch(orden.insumoId, orden.nombreInsumo);
+    const mainMatch = lookupCatalogoAgroquimico(
+      mainInv?.nombreComercial || orden.nombreInsumo,
+      mainInv?.categoriaFito || mainInv?.categoria,
+      nextInventario
+    );
+    const mainCandidateIng = mainInv?.ingredienteActivo || mainInv?.composicionFertilizante || mainMatch?.ingredienteActivo;
+    if (shouldUpgradeIngredienteActivo(next.ingredienteActivo, mainCandidateIng, orden.nombreInsumo)) {
+      next.ingredienteActivo = mainCandidateIng || next.ingredienteActivo;
+      changed = true;
+    }
+    const mainCandidateSag =
+      (mainInv?.numeroRegistroSAG && mainInv.numeroRegistroSAG !== 'N/A'
+        ? mainInv.numeroRegistroSAG
+        : undefined) || mainMatch?.numeroRegistroSAG;
+    if (
+      (!next.numeroRegistroSAG || next.numeroRegistroSAG === 'N/A' || next.numeroRegistroSAG === 'S/I') &&
+      mainCandidateSag
+    ) {
+      next.numeroRegistroSAG = mainCandidateSag;
+      changed = true;
+    }
+
+    if (Array.isArray(orden.productos) && orden.productos.length > 0) {
+      let productsChanged = false;
+      const nextProductos = orden.productos.map((prod) => {
+        const pInv = findInvMatch(prod.insumoId, prod.nombreInsumo);
+        const pMatch = lookupCatalogoAgroquimico(
+          pInv?.nombreComercial || prod.nombreInsumo,
+          pInv?.categoriaFito || prod.categoria,
+          nextInventario
+        );
+        const pNext = { ...prod };
+        let pChanged = false;
+
+        const candIng =
+          pInv?.ingredienteActivo ||
+          pInv?.composicionFertilizante ||
+          pMatch?.ingredienteActivo;
+        if (
+          shouldUpgradeIngredienteActivo(
+            pNext.ingredienteActivoOComposicion,
+            candIng,
+            prod.nombreInsumo
+          )
+        ) {
+          pNext.ingredienteActivoOComposicion = candIng;
+          pChanged = true;
+        }
+        const candSag =
+          (pInv?.numeroRegistroSAG && pInv.numeroRegistroSAG !== 'N/A'
+            ? pInv.numeroRegistroSAG
+            : undefined) || pMatch?.numeroRegistroSAG;
+        if ((!pNext.numeroRegistroSAG || pNext.numeroRegistroSAG === 'N/A') && candSag) {
+          pNext.numeroRegistroSAG = candSag;
+          pChanged = true;
+        }
+        if (typeof pNext.autorizadoKiwi !== 'boolean' || !pNext.estadoAutorizacionKiwi) {
+          const kiwiEval =
+            pInv && typeof pInv.autorizadoKiwi === 'boolean' && pInv.estadoAutorizacionKiwi
+              ? {
+                  autorizadoKiwi: pInv.autorizadoKiwi,
+                  estadoAutorizacionKiwi: pInv.estadoAutorizacionKiwi,
+                  autorizadoKiwiDetalle: pInv.autorizadoKiwiDetalle,
+                }
+              : evaluateAutorizacionKiwiPorTexto(
+                  prod.nombreInsumo,
+                  pNext.ingredienteActivoOComposicion || '',
+                  pInv?.categoriaFito || prod.categoria
+                );
+          pNext.autorizadoKiwi = kiwiEval.autorizadoKiwi;
+          pNext.estadoAutorizacionKiwi = kiwiEval.estadoAutorizacionKiwi;
+          if (!pNext.autorizadoKiwiDetalle && kiwiEval.autorizadoKiwiDetalle) {
+            pNext.autorizadoKiwiDetalle = kiwiEval.autorizadoKiwiDetalle;
+          }
+          pChanged = true;
+        }
+        if (pChanged) productsChanged = true;
+        return pChanged ? pNext : prod;
+      });
+      if (productsChanged) {
+        next.productos = nextProductos;
+        changed = true;
+      }
+    }
+
+    if (changed) changedOrdenesCount++;
+    return changed ? next : orden;
+  });
+
+  return {
+    inventario: nextInventario,
+    labores: nextLabores,
+    ordenesTrabajo: nextOrdenes,
+    changedCount: changedInventoryCount + changedLaboresCount + changedOrdenesCount,
+    changedInventoryCount,
+    changedLaboresCount,
+    changedOrdenesCount,
+  };
+}
+
+interface ServerBatchItemResult {
+  ingredienteActivo?: string;
+  composicionFertilizante?: string;
+  categoriaSugerida?: string;
+  fabricanteSugerido?: string;
+  numeroRegistroSAG?: string;
+  nombreComercialOficial?: string;
+  carenciaDias?: number;
+  reingresoHoras?: number;
+  autorizadoKiwi?: boolean;
+  estadoAutorizacionKiwi?: EstadoAutorizacionKiwi;
+  autorizadoKiwiDetalle?: string;
+  fuente: string;
+}
+
+export async function enrichRecordsViaServerBatch(
+  dataset: RetroactiveEnrichDataset,
+  forceRefreshAll = false
+): Promise<RetroactiveEnrichResult> {
+  // Primero aplicar pasada determinista local
+  const offlinePass = enrichRecordsOfflineDeterministic(dataset);
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return offlinePass;
+  }
+
+  // Recopilar productos únicos para consultar SAG oficial (+ Gemini si falta ingrediente)
+  const itemsMap = new Map<
+    string,
+    {
+      key: string;
+      nombreComercial: string;
+      categoria?: string;
+      numeroRegistroSAG?: string;
+      currentIngrediente?: string;
+      needsIngrediente?: boolean;
+    }
+  >();
+
+  const registerQuery = (
+    nombreComercial: string,
+    categoria?: string,
+    numeroRegistroSAG?: string,
+    currentIngrediente?: string
+  ) => {
+    const clean = nombreComercial.trim();
+    if (clean.length < 2) return;
+    const key = normalizeText(clean);
+    if (!key) return;
+    const weak = isWeakIngredienteValue(currentIngrediente, clean);
+    const existing = itemsMap.get(key);
+    if (!existing) {
+      itemsMap.set(key, {
+        key,
+        nombreComercial: clean,
+        categoria,
+        numeroRegistroSAG,
+        currentIngrediente: currentIngrediente || '',
+        needsIngrediente: weak || forceRefreshAll,
+      });
+    } else if (weak && !existing.needsIngrediente) {
+      existing.needsIngrediente = true;
+    }
+  };
+
+  for (const item of offlinePass.inventario) {
+    if (!isFitoOrFertInventory(item)) continue;
+    const curr =
+      item.categoria === 'fertilizante'
+        ? item.composicionFertilizante || item.ingredienteActivo
+        : item.ingredienteActivo;
+    registerQuery(
+      item.nombreComercial,
+      item.categoriaFito || item.categoria,
+      item.numeroRegistroSAG,
+      curr
+    );
+  }
+  for (const labor of offlinePass.labores) {
+    if (labor.tipoLabor !== 'fitosanitario' && labor.tipoLabor !== 'fertilizacion') continue;
+    if (!labor.nombreInsumo) continue;
+    const curr =
+      labor.tipoLabor === 'fertilizacion'
+        ? labor.composicionQuimica || labor.ingredienteActivo
+        : labor.ingredienteActivo;
+    registerQuery(
+      labor.nombreInsumo,
+      labor.tipoLabor === 'fertilizacion' ? 'fertilizante' : undefined,
+      undefined,
+      curr
+    );
+  }
+  for (const orden of offlinePass.ordenesTrabajo) {
+    if (orden.tipoOrden === 'entrega_material_riego') continue;
+    if (orden.nombreInsumo) {
+      registerQuery(
+        orden.nombreInsumo,
+        undefined,
+        orden.numeroRegistroSAG,
+        orden.ingredienteActivo
+      );
+    }
+    if (Array.isArray(orden.productos)) {
+      for (const p of orden.productos) {
+        registerQuery(
+          p.nombreInsumo,
+          p.categoria,
+          p.numeroRegistroSAG,
+          p.ingredienteActivoOComposicion
+        );
+      }
+    }
+  }
+
+  if (itemsMap.size === 0) {
+    return offlinePass;
+  }
+
+  let serverResults: Record<string, ServerBatchItemResult> = {};
+  try {
+    const res = await fetch('/api/agroquimicos/enrich-batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: Array.from(itemsMap.values()) }),
+    });
+    if (!res.ok) return offlinePass;
+    const json = await res.json();
+    if (!json?.ok || !json?.results) return offlinePass;
+    serverResults = json.results as Record<string, ServerBatchItemResult>;
+  } catch {
+    return offlinePass;
+  }
+
+  let extraInv = 0;
+  let extraLab = 0;
+  let extraOrd = 0;
+
+  const finalInventario = offlinePass.inventario.map((item) => {
+    if (!isFitoOrFertInventory(item)) return item;
+    const key = normalizeText(item.nombreComercial);
+    const srv = serverResults[key];
+    if (!srv) return item;
+
+    const next = { ...item };
+    let changed = false;
+
+    if (item.categoria === 'fertilizante') {
+      const candComp = srv.composicionFertilizante || srv.ingredienteActivo;
+      if (shouldUpgradeIngredienteActivo(next.composicionFertilizante, candComp, item.nombreComercial)) {
+        next.composicionFertilizante = candComp;
+        changed = true;
+      }
+      if (shouldUpgradeIngredienteActivo(next.ingredienteActivo, srv.ingredienteActivo, item.nombreComercial)) {
+        next.ingredienteActivo = srv.ingredienteActivo;
+        changed = true;
+      }
+    } else if (
+      shouldUpgradeIngredienteActivo(next.ingredienteActivo, srv.ingredienteActivo, item.nombreComercial) ||
+      (forceRefreshAll &&
+        srv.fuente === 'sag_oficial' &&
+        srv.ingredienteActivo &&
+        next.ingredienteActivo !== srv.ingredienteActivo)
+    ) {
+      next.ingredienteActivo = srv.ingredienteActivo;
+      changed = true;
+    }
+
+    if (
+      srv.numeroRegistroSAG &&
+      (!next.numeroRegistroSAG ||
+        next.numeroRegistroSAG === 'N/A' ||
+        (srv.fuente === 'sag_oficial' && next.numeroRegistroSAG !== srv.numeroRegistroSAG))
+    ) {
+      next.numeroRegistroSAG = srv.numeroRegistroSAG;
+      changed = true;
+    }
+    if (
+      srv.fabricanteSugerido &&
+      (!next.fabricante || next.fabricante === 'Por definir' || next.fabricante === 'N/A')
+    ) {
+      next.fabricante = srv.fabricanteSugerido;
+      changed = true;
+    }
+    if (typeof next.periodoCarenciaDias !== 'number' && typeof srv.carenciaDias === 'number') {
+      next.periodoCarenciaDias = srv.carenciaDias;
+      next.tieneCarencia = srv.carenciaDias > 0;
+      changed = true;
+    }
+    if (typeof next.tiempoReingresoHoras !== 'number' && typeof srv.reingresoHoras === 'number') {
+      next.tiempoReingresoHoras = srv.reingresoHoras;
+      changed = true;
+    }
+    if (
+      typeof srv.autorizadoKiwi === 'boolean' &&
+      (forceRefreshAll ||
+        typeof next.autorizadoKiwi !== 'boolean' ||
+        !next.estadoAutorizacionKiwi ||
+        next.estadoAutorizacionKiwi === 'revisar_etiqueta')
+    ) {
+      if (
+        next.autorizadoKiwi !== srv.autorizadoKiwi ||
+        next.estadoAutorizacionKiwi !== srv.estadoAutorizacionKiwi ||
+        (!next.autorizadoKiwiDetalle && srv.autorizadoKiwiDetalle)
+      ) {
+        next.autorizadoKiwi = srv.autorizadoKiwi;
+        next.estadoAutorizacionKiwi =
+          srv.estadoAutorizacionKiwi || (srv.autorizadoKiwi ? 'autorizado' : 'revisar_etiqueta');
+        if (srv.autorizadoKiwiDetalle) {
+          next.autorizadoKiwiDetalle = srv.autorizadoKiwiDetalle;
+        }
+        changed = true;
+      }
+    }
+
+    if (changed) extraInv++;
+    return changed ? next : item;
+  });
+
+  const finalLabores = offlinePass.labores.map((labor) => {
+    if (labor.tipoLabor !== 'fitosanitario' && labor.tipoLabor !== 'fertilizacion') return labor;
+    const nombre = (labor.nombreInsumo || '').trim();
+    if (!nombre) return labor;
+    const srv = serverResults[normalizeText(nombre)];
+    const inv = finalInventario.find(
+      (i) => i.id === labor.insumoId || normalizeText(i.nombreComercial) === normalizeText(nombre)
+    );
+    if (!srv && !inv) return labor;
+
+    const next = { ...labor };
+    let changed = false;
+
+    if (labor.tipoLabor === 'fertilizacion') {
+      const candComp =
+        inv?.composicionFertilizante || srv?.composicionFertilizante || srv?.ingredienteActivo;
+      if (shouldUpgradeIngredienteActivo(next.composicionQuimica, candComp, nombre)) {
+        next.composicionQuimica = candComp;
+        changed = true;
+      }
+      const candIng = inv?.ingredienteActivo || srv?.ingredienteActivo;
+      if (shouldUpgradeIngredienteActivo(next.ingredienteActivo, candIng, nombre)) {
+        next.ingredienteActivo = candIng;
+        changed = true;
+      }
+    } else {
+      const candIng = inv?.ingredienteActivo || srv?.ingredienteActivo;
+      if (
+        shouldUpgradeIngredienteActivo(next.ingredienteActivo, candIng, nombre) ||
+        (forceRefreshAll &&
+          srv?.fuente === 'sag_oficial' &&
+          candIng &&
+          next.ingredienteActivo !== candIng)
+      ) {
+        next.ingredienteActivo = candIng;
+        changed = true;
+      }
+    }
+
+    const authKiwi = inv?.autorizadoKiwi ?? srv?.autorizadoKiwi;
+    const estadoKiwi = inv?.estadoAutorizacionKiwi ?? srv?.estadoAutorizacionKiwi;
+    const detalleKiwi = inv?.autorizadoKiwiDetalle ?? srv?.autorizadoKiwiDetalle;
+    if (
+      typeof authKiwi === 'boolean' &&
+      (forceRefreshAll ||
+        typeof next.autorizadoKiwi !== 'boolean' ||
+        !next.estadoAutorizacionKiwi ||
+        next.estadoAutorizacionKiwi === 'revisar_etiqueta')
+    ) {
+      if (next.autorizadoKiwi !== authKiwi || next.estadoAutorizacionKiwi !== estadoKiwi) {
+        next.autorizadoKiwi = authKiwi;
+        next.estadoAutorizacionKiwi = estadoKiwi;
+        if (detalleKiwi) next.autorizadoKiwiDetalle = detalleKiwi;
+        changed = true;
+      }
+    }
+
+    if (changed) extraLab++;
+    return changed ? next : labor;
+  });
+
+  const finalOrdenes = offlinePass.ordenesTrabajo.map((orden) => {
+    if (orden.tipoOrden === 'entrega_material_riego') return orden;
+    const next = { ...orden };
+    let changed = false;
+
+    const mainKey = normalizeText(orden.nombreInsumo || '');
+    const mainSrv = mainKey ? serverResults[mainKey] : undefined;
+    const mainInv = finalInventario.find(
+      (i) => i.id === orden.insumoId || normalizeText(i.nombreComercial) === mainKey
+    );
+    const mainCandIng =
+      mainInv?.ingredienteActivo ||
+      mainInv?.composicionFertilizante ||
+      mainSrv?.ingredienteActivo;
+    if (
+      shouldUpgradeIngredienteActivo(next.ingredienteActivo, mainCandIng, orden.nombreInsumo) ||
+      (forceRefreshAll &&
+        mainSrv?.fuente === 'sag_oficial' &&
+        mainCandIng &&
+        next.ingredienteActivo !== mainCandIng)
+    ) {
+      next.ingredienteActivo = mainCandIng || next.ingredienteActivo;
+      changed = true;
+    }
+    const mainCandSag =
+      (mainInv?.numeroRegistroSAG && mainInv.numeroRegistroSAG !== 'N/A'
+        ? mainInv.numeroRegistroSAG
+        : undefined) || mainSrv?.numeroRegistroSAG;
+    if (
+      mainCandSag &&
+      (!next.numeroRegistroSAG || next.numeroRegistroSAG === 'N/A' || next.numeroRegistroSAG === 'S/I')
+    ) {
+      next.numeroRegistroSAG = mainCandSag;
+      changed = true;
+    }
+
+    if (Array.isArray(orden.productos) && orden.productos.length > 0) {
+      let productsChanged = false;
+      const nextProductos = orden.productos.map((prod) => {
+        const pKey = normalizeText(prod.nombreInsumo || '');
+        const pSrv = pKey ? serverResults[pKey] : undefined;
+        const pInv = finalInventario.find(
+          (i) => i.id === prod.insumoId || normalizeText(i.nombreComercial) === pKey
+        );
+        const pNext = { ...prod };
+        let pChanged = false;
+
+        const candIng =
+          pInv?.ingredienteActivo ||
+          pInv?.composicionFertilizante ||
+          pSrv?.ingredienteActivo;
+        if (
+          shouldUpgradeIngredienteActivo(
+            pNext.ingredienteActivoOComposicion,
+            candIng,
+            prod.nombreInsumo
+          ) ||
+          (forceRefreshAll &&
+            pSrv?.fuente === 'sag_oficial' &&
+            candIng &&
+            pNext.ingredienteActivoOComposicion !== candIng)
+        ) {
+          pNext.ingredienteActivoOComposicion = candIng;
+          pChanged = true;
+        }
+        const candSag =
+          (pInv?.numeroRegistroSAG && pInv.numeroRegistroSAG !== 'N/A'
+            ? pInv.numeroRegistroSAG
+            : undefined) || pSrv?.numeroRegistroSAG;
+        if (candSag && (!pNext.numeroRegistroSAG || pNext.numeroRegistroSAG === 'N/A')) {
+          pNext.numeroRegistroSAG = candSag;
+          pChanged = true;
+        }
+        const authKiwi = pInv?.autorizadoKiwi ?? pSrv?.autorizadoKiwi;
+        const estadoKiwi = pInv?.estadoAutorizacionKiwi ?? pSrv?.estadoAutorizacionKiwi;
+        const detalleKiwi = pInv?.autorizadoKiwiDetalle ?? pSrv?.autorizadoKiwiDetalle;
+        if (
+          typeof authKiwi === 'boolean' &&
+          (forceRefreshAll ||
+            typeof pNext.autorizadoKiwi !== 'boolean' ||
+            !pNext.estadoAutorizacionKiwi ||
+            pNext.estadoAutorizacionKiwi === 'revisar_etiqueta')
+        ) {
+          if (pNext.autorizadoKiwi !== authKiwi || pNext.estadoAutorizacionKiwi !== estadoKiwi) {
+            pNext.autorizadoKiwi = authKiwi;
+            pNext.estadoAutorizacionKiwi = estadoKiwi;
+            if (detalleKiwi) pNext.autorizadoKiwiDetalle = detalleKiwi;
+            pChanged = true;
+          }
+        }
+        if (pChanged) productsChanged = true;
+        return pChanged ? pNext : prod;
+      });
+      if (productsChanged) {
+        next.productos = nextProductos;
+        changed = true;
+      }
+    }
+
+    if (changed) extraOrd++;
+    return changed ? next : orden;
+  });
+
+  const changedInventoryCount = offlinePass.changedInventoryCount + extraInv;
+  const changedLaboresCount = offlinePass.changedLaboresCount + extraLab;
+  const changedOrdenesCount = offlinePass.changedOrdenesCount + extraOrd;
+
+  return {
+    inventario: finalInventario,
+    labores: finalLabores,
+    ordenesTrabajo: finalOrdenes,
+    changedCount: changedInventoryCount + changedLaboresCount + changedOrdenesCount,
+    changedInventoryCount,
+    changedLaboresCount,
+    changedOrdenesCount,
+  };
+}
+

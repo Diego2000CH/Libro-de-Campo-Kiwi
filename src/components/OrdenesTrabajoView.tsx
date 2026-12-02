@@ -19,6 +19,7 @@ import {
   evaluarCarenciaVsCosecha,
   evaluarVentanaPulverizacion,
 } from '../utils/pulverizacionHelper';
+import { evaluateAutorizacionKiwiPorTexto } from '../utils/agroquimicosCatalogo';
 import { NumericInput } from './NumericInput';
 import {
   FileCheck2,
@@ -406,18 +407,34 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
         const ins = productosFitoDisponibles.find((i) => i.id === item.insumoId);
         if (!ins) return null;
         const totalReq = Number((superficieTotalCalculada * item.dosisPorHa).toFixed(2));
+        const ingFinal =
+          ins.composicionFertilizante || ins.ingredienteActivo || ins.especificacionTecnica || '';
+        const kiwiEval =
+          typeof ins.autorizadoKiwi === 'boolean' && ins.estadoAutorizacionKiwi
+            ? {
+                autorizadoKiwi: ins.autorizadoKiwi,
+                estadoAutorizacionKiwi: ins.estadoAutorizacionKiwi,
+                autorizadoKiwiDetalle: ins.autorizadoKiwiDetalle,
+              }
+            : evaluateAutorizacionKiwiPorTexto(
+                ins.nombreComercial,
+                ingFinal,
+                ins.categoriaFito || ins.categoria
+              );
         return {
           insumoId: ins.id,
           nombreInsumo: ins.nombreComercial,
           categoria: ins.categoriaFito || ins.tipo,
-          ingredienteActivoOComposicion:
-            ins.composicionFertilizante || ins.ingredienteActivo || ins.especificacionTecnica || '',
+          ingredienteActivoOComposicion: ingFinal,
           numeroRegistroSAG: ins.numeroRegistroSAG || 'SAG',
           dosisPorHa: Number(item.dosisPorHa),
           totalProductoRequerido: totalReq,
           unidad: ins.unidad || 'kg',
           carenciaDias: ins.periodoCarenciaDias || 0,
           tiempoReingresoHoras: ins.tiempoReingresoHoras || 0,
+          autorizadoKiwi: kiwiEval.autorizadoKiwi,
+          estadoAutorizacionKiwi: kiwiEval.estadoAutorizacionKiwi,
+          autorizadoKiwiDetalle: kiwiEval.autorizadoKiwiDetalle,
         } as ProductoItemOrden;
       })
       .filter((x): x is ProductoItemOrden => x !== null);
@@ -1057,12 +1074,52 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                             {listaProductos.map((prod, idx) => (
                               <tr key={idx} className="hover:bg-stone-50/70 dark:hover:bg-stone-800/70">
                                 <td className="p-2.5 font-bold text-stone-900 dark:text-stone-100">
-                                  {prod.nombreInsumo}
-                                  {prod.categoria && (
-                                    <span className="ml-1.5 px-1.5 py-0.2 rounded text-[9px] font-semibold bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-400 uppercase">
-                                      {prod.categoria.replace('_', ' ')}
-                                    </span>
-                                  )}
+                                  <div>
+                                    {prod.nombreInsumo}
+                                    {prod.categoria && (
+                                      <span className="ml-1.5 px-1.5 py-0.2 rounded text-[9px] font-semibold bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-400 uppercase">
+                                        {prod.categoria.replace('_', ' ')}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {(() => {
+                                    const kEval =
+                                      typeof prod.autorizadoKiwi === 'boolean' && prod.estadoAutorizacionKiwi
+                                        ? {
+                                            autorizadoKiwi: prod.autorizadoKiwi,
+                                            estadoAutorizacionKiwi: prod.estadoAutorizacionKiwi,
+                                            autorizadoKiwiDetalle: prod.autorizadoKiwiDetalle || '',
+                                          }
+                                        : evaluateAutorizacionKiwiPorTexto(
+                                            prod.nombreInsumo,
+                                            prod.ingredienteActivoOComposicion || '',
+                                            prod.categoria
+                                          );
+                                    const cls =
+                                      kEval.estadoAutorizacionKiwi === 'autorizado'
+                                        ? 'bg-lime-100 dark:bg-lime-950/60 text-lime-900 dark:text-lime-200 border border-lime-300 dark:border-lime-700'
+                                        : kEval.estadoAutorizacionKiwi === 'exento'
+                                        ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800'
+                                        : kEval.estadoAutorizacionKiwi === 'no_autorizado'
+                                        ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 border border-rose-300 dark:border-rose-700'
+                                        : 'bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700';
+                                    const lbl =
+                                      kEval.estadoAutorizacionKiwi === 'autorizado'
+                                        ? '🥝 Autorizado Kiwi'
+                                        : kEval.estadoAutorizacionKiwi === 'exento'
+                                        ? '🥝 Apto Kiwi'
+                                        : kEval.estadoAutorizacionKiwi === 'no_autorizado'
+                                        ? '✕ No Autorizado Kiwi'
+                                        : '⚠ Revisar Kiwi';
+                                    return (
+                                      <span
+                                        title={kEval.autorizadoKiwiDetalle}
+                                        className={`mt-1 inline-flex items-center px-1.5 py-0.2 rounded-full text-[9px] font-bold ${cls}`}
+                                      >
+                                        {lbl}
+                                      </span>
+                                    );
+                                  })()}
                                 </td>
                                 <td className="p-2.5 text-stone-600 dark:text-stone-400 font-mono text-[11px]">
                                   {prod.ingredienteActivoOComposicion || 'N/A'}
@@ -2201,11 +2258,28 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                                 onChange={(e) => handleUpdateProductoMezcla(index, 'insumoId', e.target.value)}
                                 className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-xs dark:text-stone-100"
                               >
-                                {productosFitoDisponibles.map((f) => (
-                                  <option key={f.id} value={f.id}>
-                                    {f.nombreComercial} ({f.categoriaFito || f.tipo}) · Stock: {f.stockActual} {f.unidad}
-                                  </option>
-                                ))}
+                                {productosFitoDisponibles.map((f) => {
+                                  const kEst =
+                                    f.estadoAutorizacionKiwi ||
+                                    evaluateAutorizacionKiwiPorTexto(
+                                      f.nombreComercial,
+                                      f.ingredienteActivo || f.composicionFertilizante || '',
+                                      f.categoriaFito || f.categoria
+                                    ).estadoAutorizacionKiwi;
+                                  const kTag =
+                                    kEst === 'autorizado'
+                                      ? '[🥝 Kiwi OK]'
+                                      : kEst === 'exento'
+                                      ? '[🥝 Exento]'
+                                      : kEst === 'no_autorizado'
+                                      ? '[✕ No Kiwi]'
+                                      : '[⚠ Revisar Kiwi]';
+                                  return (
+                                    <option key={f.id} value={f.id}>
+                                      {kTag} {f.nombreComercial} ({f.categoriaFito || f.tipo}) · Stock: {f.stockActual} {f.unidad}
+                                    </option>
+                                  );
+                                })}
                               </select>
                             </div>
 
@@ -2280,6 +2354,45 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                             Atención: La cantidad requerida ({totalReq} {insumoSeleccionado.unidad}) supera el stock actual disponible ({insumoSeleccionado.stockActual} {insumoSeleccionado.unidad}).
                           </div>
                         )}
+
+                        {destinoSeleccionado === 'kiwi' && insumoSeleccionado && (() => {
+                          const kEval =
+                            typeof insumoSeleccionado.autorizadoKiwi === 'boolean' &&
+                            insumoSeleccionado.estadoAutorizacionKiwi
+                              ? {
+                                  autorizadoKiwi: insumoSeleccionado.autorizadoKiwi,
+                                  estadoAutorizacionKiwi: insumoSeleccionado.estadoAutorizacionKiwi,
+                                  autorizadoKiwiDetalle: insumoSeleccionado.autorizadoKiwiDetalle || '',
+                                }
+                              : evaluateAutorizacionKiwiPorTexto(
+                                  insumoSeleccionado.nombreComercial,
+                                  insumoSeleccionado.ingredienteActivo ||
+                                    insumoSeleccionado.composicionFertilizante ||
+                                    '',
+                                  insumoSeleccionado.categoriaFito || insumoSeleccionado.categoria
+                                );
+                          if (kEval.autorizadoKiwi) {
+                            return (
+                              <div className="text-[10px] px-2.5 py-1 rounded-lg bg-lime-50 dark:bg-lime-950/40 border border-lime-300 dark:border-lime-800 text-lime-900 dark:text-lime-200 font-bold">
+                                🥝 Producto autorizado/apto para aplicación en Kiwi.
+                              </div>
+                            );
+                          }
+                          return (
+                            <div className={`text-[10px] px-2.5 py-1.5 rounded-lg border font-bold flex items-center gap-1.5 ${
+                              kEval.estadoAutorizacionKiwi === 'no_autorizado'
+                                ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-300 dark:border-rose-700 text-rose-900 dark:text-rose-200'
+                                : 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200'
+                            }`}>
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                {kEval.estadoAutorizacionKiwi === 'no_autorizado'
+                                  ? `No autorizado para Kiwi: ${kEval.autorizadoKiwiDetalle}`
+                                  : `Revisar etiqueta SAG para Kiwi: ${kEval.autorizadoKiwiDetalle}`}
+                              </span>
+                            </div>
+                          );
+                        })()}
 
                         {insumoSeleccionado && (() => {
                           const evalLmr = evaluarCarenciaVsCosecha({

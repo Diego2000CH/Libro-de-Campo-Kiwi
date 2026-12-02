@@ -90,6 +90,11 @@ import {
   saveDataToLocalStorage
 } from './services/cloudSync';
 import { normalizarCondicionHorasFrio } from './utils/agroClimaCalculos';
+import {
+  enrichRecordsOfflineDeterministic,
+  enrichRecordsViaServerBatch,
+  RetroactiveEnrichResult,
+} from './utils/agroquimicosCatalogo';
 import { 
   ExplotacionAgricola, 
   Parcela, 
@@ -262,6 +267,10 @@ export default function App() {
   const skipNextRemoteSaveRef = useRef<boolean>(false);
   const firebaseSessionActiveRef = useRef<boolean>(false);
   const remoteHydratedRef = useRef<boolean>(false);
+  const recordsSnapshotRef = useRef({ inventario, labores, ordenesTrabajo });
+  recordsSnapshotRef.current = { inventario, labores, ordenesTrabajo };
+  const autoEnrichedFingerprintRef = useRef<string>('');
+  const autoEnrichRunningRef = useRef<boolean>(false);
 
   // Estados de Modales
   const [isLaborModalOpen, setIsLaborModalOpen] = useState(false);
@@ -921,6 +930,141 @@ export default function App() {
     tareasHuerto,
     resumenesTemporada
   ]);
+
+  const computeEnrichFingerprint = (
+    inv: InsumoInventario[],
+    labs: RegistroLabor[],
+    ords: OrdenTrabajoFitosanitaria[]
+  ): string => {
+    const invSig = inv
+      .filter(
+        (i) =>
+          i.categoriaBodega !== 'material_riego' &&
+          (i.categoriaBodega === 'fitosanitario' ||
+            i.categoria === 'fitosanitario' ||
+            i.categoria === 'fertilizante')
+      )
+      .map(
+        (i) =>
+          `${i.id}:${i.nombreComercial}:${i.ingredienteActivo || i.composicionFertilizante || ''}:${i.estadoAutorizacionKiwi || ''}`
+      )
+      .join('|');
+    const labSig = labs
+      .filter((l) => l.tipoLabor === 'fitosanitario' || l.tipoLabor === 'fertilizacion')
+      .map(
+        (l) =>
+          `${l.id}:${l.nombreInsumo || ''}:${l.ingredienteActivo || l.composicionQuimica || ''}:${l.estadoAutorizacionKiwi || ''}`
+      )
+      .join('|');
+    const ordSig = ords
+      .filter((o) => o.tipoOrden !== 'entrega_material_riego')
+      .map(
+        (o) =>
+          `${o.id}:${o.nombreInsumo || ''}:${o.ingredienteActivo || ''}:${(o.productos || [])
+            .map(
+              (p) =>
+                `${p.nombreInsumo}=${p.ingredienteActivoOComposicion || ''}=${p.estadoAutorizacionKiwi || ''}`
+            )
+            .join(',')}`
+      )
+      .join('|');
+    return `${invSig}##${labSig}##${ordSig}`;
+  };
+
+  const runRetroactiveEnrichment = async (
+    forceAll = false
+  ): Promise<RetroactiveEnrichResult> => {
+    if (autoEnrichRunningRef.current) {
+      const snap = recordsSnapshotRef.current;
+      return enrichRecordsOfflineDeterministic(snap);
+    }
+    autoEnrichRunningRef.current = true;
+    try {
+      const current = recordsSnapshotRef.current;
+      const result = await enrichRecordsViaServerBatch(current, forceAll);
+      autoEnrichedFingerprintRef.current = computeEnrichFingerprint(
+        result.inventario,
+        result.labores,
+        result.ordenesTrabajo
+      );
+      if (result.changedInventoryCount > 0) {
+        setInventario(result.inventario);
+      }
+      if (result.changedLaboresCount > 0) {
+        setLabores(result.labores);
+      }
+      if (result.changedOrdenesCount > 0) {
+        setOrdenesTrabajo(result.ordenesTrabajo);
+      }
+      return result;
+    } finally {
+      autoEnrichRunningRef.current = false;
+    }
+  };
+
+  // 2b. ENRIQUECIMIENTO AUTOMÁTICO RETROACTIVO (Etiqueta Kiwi + Ingredientes Activos SAG)
+  const isMountedEnrichRef = useRef<boolean>(true);
+  useEffect(() => {
+    isMountedEnrichRef.current = true;
+    return () => {
+      isMountedEnrichRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isLoadedInitially || autoEnrichRunningRef.current) return;
+    const fp = computeEnrichFingerprint(inventario, labores, ordenesTrabajo);
+    if (!fp || fp === '####' || fp === autoEnrichedFingerprintRef.current) return;
+
+    const offlineRes = enrichRecordsOfflineDeterministic({
+      inventario,
+      labores,
+      ordenesTrabajo,
+    });
+    const postOfflineFp = computeEnrichFingerprint(
+      offlineRes.inventario,
+      offlineRes.labores,
+      offlineRes.ordenesTrabajo
+    );
+    autoEnrichedFingerprintRef.current = postOfflineFp;
+
+    if (offlineRes.changedInventoryCount > 0) {
+      setInventario(offlineRes.inventario);
+    }
+    if (offlineRes.changedLaboresCount > 0) {
+      setLabores(offlineRes.labores);
+    }
+    if (offlineRes.changedOrdenesCount > 0) {
+      setOrdenesTrabajo(offlineRes.ordenesTrabajo);
+    }
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return;
+    }
+
+    autoEnrichRunningRef.current = true;
+    void enrichRecordsViaServerBatch(offlineRes, false)
+      .then((serverRes) => {
+        if (!isMountedEnrichRef.current) return;
+        autoEnrichedFingerprintRef.current = computeEnrichFingerprint(
+          serverRes.inventario,
+          serverRes.labores,
+          serverRes.ordenesTrabajo
+        );
+        if (serverRes.changedInventoryCount > offlineRes.changedInventoryCount) {
+          setInventario(serverRes.inventario);
+        }
+        if (serverRes.changedLaboresCount > offlineRes.changedLaboresCount) {
+          setLabores(serverRes.labores);
+        }
+        if (serverRes.changedOrdenesCount > offlineRes.changedOrdenesCount) {
+          setOrdenesTrabajo(serverRes.ordenesTrabajo);
+        }
+      })
+      .finally(() => {
+        autoEnrichRunningRef.current = false;
+      });
+  }, [isLoadedInitially, inventario, labores, ordenesTrabajo]);
 
   // Forzar sincronización manual
   const handleForceSync = async () => {
@@ -2220,6 +2364,7 @@ export default function App() {
             onUpdateInsumo={handleUpdateInsumoSafe}
             onDeleteInsumo={guardTabEdit('fitosanitarios', (id) => setInventario((prev) => prev.filter((item) => item.id !== id)))}
             onOpenAlertsModal={() => setIsAlertsModalOpen(true)}
+            onRetroactiveEnrich={runRetroactiveEnrichment}
           />
         )}
 

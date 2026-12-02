@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InsumoInventario } from '../types/campo';
 import {
+  evaluateAutorizacionKiwiPorTexto,
   type IngredienteLookupResult,
   lookupCarenciaPorTexto,
   lookupCatalogoAgroquimico,
@@ -24,12 +25,15 @@ function enrichMatchCarencia(
   categoria?: string,
   localMatch?: IngredienteLookupResult | null
 ): IngredienteLookupResult {
-  if (typeof match.carenciaDias === 'number' && typeof match.reingresoHoras === 'number') {
-    return match;
-  }
   const bySubstance = lookupCarenciaPorTexto(
     `${match.ingredienteActivo} ${nombreComercial}`,
     match.categoriaSugerida || categoria
+  );
+  const kiwiEval = evaluateAutorizacionKiwiPorTexto(
+    nombreComercial,
+    match.ingredienteActivo || match.composicionFertilizante || '',
+    match.categoriaSugerida || categoria,
+    match.esOrganico
   );
   return {
     ...match,
@@ -37,6 +41,20 @@ function enrichMatchCarencia(
       match.carenciaDias ?? localMatch?.carenciaDias ?? bySubstance.carenciaDias,
     reingresoHoras:
       match.reingresoHoras ?? localMatch?.reingresoHoras ?? bySubstance.reingresoHoras,
+    autorizadoKiwi:
+      typeof match.autorizadoKiwi === 'boolean'
+        ? match.autorizadoKiwi
+        : typeof localMatch?.autorizadoKiwi === 'boolean'
+        ? localMatch.autorizadoKiwi
+        : kiwiEval.autorizadoKiwi,
+    estadoAutorizacionKiwi:
+      match.estadoAutorizacionKiwi ??
+      localMatch?.estadoAutorizacionKiwi ??
+      kiwiEval.estadoAutorizacionKiwi,
+    autorizadoKiwiDetalle:
+      match.autorizadoKiwiDetalle ??
+      localMatch?.autorizadoKiwiDetalle ??
+      kiwiEval.autorizadoKiwiDetalle,
   };
 }
 
