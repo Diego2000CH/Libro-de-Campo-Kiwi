@@ -47,7 +47,9 @@ import type { EstadoAutorizacionKiwi } from '../types/campo';
 import {
   evaluateAutorizacionKiwiPorTexto,
   fetchSagStatus,
+  isManualKiwiDetalle,
   lookupCatalogoAgroquimico,
+  MANUAL_KIWI_PREFIX,
   searchSagOfficialProducts,
   syncSagOfficialRegistry,
   type SagProductoOficial,
@@ -171,8 +173,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     sinVencimiento: false,
     fechaVencimiento: '',
     destinosUso: ['kiwi'],
-    autorizadoKiwi: true,
-    estadoAutorizacionKiwi: 'autorizado',
+    autorizadoKiwi: false,
+    estadoAutorizacionKiwi: 'revisar_etiqueta',
     autorizadoKiwiDetalle: '',
     fabricante: '',
     numeroRegistroSAG: 'SAG ',
@@ -488,7 +490,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
   // Apertura modal nuevo
   const handleOpenNew = () => {
     const defaultCat = (selectedCategoria !== 'todos' ? selectedCategoria : 'fungicida') as CategoriaFitosanitario;
-    const isExempt = defaultCat === 'fertilizante' || defaultCat === 'enmienda' || defaultCat === 'coadyuvante' || defaultCat === 'bioestimulante';
+    const isNutricionExenta = defaultCat === 'fertilizante' || defaultCat === 'enmienda';
+    const isSinCarenciaDefault = isNutricionExenta || defaultCat === 'coadyuvante' || defaultCat === 'bioestimulante';
     setUsarDiaExacto(false);
     setIngredienteManualOverride(false);
     setCarenciaManualOverride(false);
@@ -506,11 +509,11 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       sinVencimiento: defaultCat === 'enmienda',
       fechaVencimiento: '',
       destinosUso: ['kiwi'],
-      autorizadoKiwi: true,
-      estadoAutorizacionKiwi: isExempt ? 'exento' : 'autorizado',
-      autorizadoKiwiDetalle: isExempt
-        ? 'Nutrición, bioestimulante o coadyuvante apto para programa de Kiwi.'
-        : '',
+      autorizadoKiwi: isNutricionExenta,
+      estadoAutorizacionKiwi: isNutricionExenta ? 'exento' : 'revisar_etiqueta',
+      autorizadoKiwiDetalle: isNutricionExenta
+        ? 'Fertilizante o enmienda nutricional apto para programa de Kiwi (sin carencia SAG).'
+        : 'Se evaluará automáticamente al ingresar el producto comercial o consultar SAG.',
       fabricante: '',
       numeroRegistroSAG: defaultCat === 'fertilizante' ? 'SAG F-' : defaultCat === 'enmienda' ? 'Sin registro' : 'SAG ',
       stockActual: 10,
@@ -518,9 +521,9 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       unidad: 'Kg',
       costoUnitarioCLP: 0,
       lote: `LT-${new Date().getFullYear()}`,
-      tieneCarencia: !isExempt,
-      periodoCarenciaDias: isExempt ? 0 : 7,
-      tiempoReingresoHoras: isExempt ? 4 : 12,
+      tieneCarencia: !isSinCarenciaDefault,
+      periodoCarenciaDias: isSinCarenciaDefault ? 0 : 7,
+      tiempoReingresoHoras: isSinCarenciaDefault ? 4 : 12,
       dosisRecomendadaHa: '1.0 kg/ha',
       ubicacionBodega: 'Bodega Químicos SAG - Estante A',
       observaciones: ''
@@ -545,7 +548,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       typeof item.periodoCarenciaDias === 'number' || typeof item.tiempoReingresoHoras === 'number'
     );
     setCarenciaAutoDetected(false);
-    setKiwiManualOverride(typeof item.autorizadoKiwi === 'boolean');
+    setKiwiManualOverride(isManualKiwiDetalle(item.autorizadoKiwiDetalle));
     resetAutoIngrediente();
     const kiwiInfo = getKiwiStatusForItem(item);
 
@@ -1330,14 +1333,30 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                         nextCat === 'enmienda' ||
                         nextCat === 'coadyuvante' ||
                         nextCat === 'bioestimulante';
-                      setFormFito((prev) => ({
-                        ...prev,
-                        categoriaFito: nextCat,
-                        tieneCarencia: !nextExempt,
-                        periodoCarenciaDias: nextExempt ? 0 : (prev.periodoCarenciaDias || 7),
-                        tiempoReingresoHoras: nextExempt ? 4 : (prev.tiempoReingresoHoras || 12),
-                        sinVencimiento: nextCat === 'enmienda' ? true : prev.sinVencimiento,
-                      }));
+                      setFormFito((prev) => {
+                        const kiwiEval = evaluateAutorizacionKiwiPorTexto(
+                          prev.nombreComercial,
+                          nextCat === 'fertilizante'
+                            ? prev.composicionFertilizante
+                            : prev.ingredienteActivo,
+                          nextCat
+                        );
+                        return {
+                          ...prev,
+                          categoriaFito: nextCat,
+                          tieneCarencia: !nextExempt,
+                          periodoCarenciaDias: nextExempt ? 0 : (prev.periodoCarenciaDias || 7),
+                          tiempoReingresoHoras: nextExempt ? 4 : (prev.tiempoReingresoHoras || 12),
+                          sinVencimiento: nextCat === 'enmienda' ? true : prev.sinVencimiento,
+                          ...(!kiwiManualOverride
+                            ? {
+                                autorizadoKiwi: kiwiEval.autorizadoKiwi,
+                                estadoAutorizacionKiwi: kiwiEval.estadoAutorizacionKiwi,
+                                autorizadoKiwiDetalle: kiwiEval.autorizadoKiwiDetalle,
+                              }
+                            : {}),
+                        };
+                      });
                     }}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-emerald-900 dark:text-emerald-200"
                   >
@@ -1634,12 +1653,13 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                         ...formFito,
                         estadoAutorizacionKiwi: val,
                         autorizadoKiwi: val === 'autorizado' || val === 'exento',
+                        autorizadoKiwiDetalle: `${MANUAL_KIWI_PREFIX} Clasificación ajustada manualmente por el encargado.`,
                       });
                     }}
                     className="px-2.5 py-1 rounded-lg bg-white dark:bg-stone-800 border border-emerald-300 dark:border-emerald-700 font-bold text-xs text-emerald-900 dark:text-emerald-200"
                   >
                     <option value="autorizado">✓ Autorizado en Kiwi</option>
-                    <option value="exento">✓ Apto Kiwi (Exento / Fertilizante)</option>
+                    <option value="exento">✓ Apto Kiwi (Fertilizante / Enmienda exenta)</option>
                     <option value="revisar_etiqueta">⚠ Revisar etiqueta SAG en Kiwi</option>
                     <option value="no_autorizado">✕ No autorizado / Prohibido</option>
                   </select>
@@ -1856,7 +1876,29 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Categoría del Producto:</label>
                   <select
                     value={formFito.categoriaFito}
-                    onChange={(e) => setFormFito({ ...formFito, categoriaFito: e.target.value as any })}
+                    onChange={(e) => {
+                      const nextCat = e.target.value as CategoriaFitosanitario;
+                      setFormFito((prev) => {
+                        const kiwiEval = evaluateAutorizacionKiwiPorTexto(
+                          prev.nombreComercial,
+                          nextCat === 'fertilizante'
+                            ? prev.composicionFertilizante
+                            : prev.ingredienteActivo,
+                          nextCat
+                        );
+                        return {
+                          ...prev,
+                          categoriaFito: nextCat,
+                          ...(!kiwiManualOverride
+                            ? {
+                                autorizadoKiwi: kiwiEval.autorizadoKiwi,
+                                estadoAutorizacionKiwi: kiwiEval.estadoAutorizacionKiwi,
+                                autorizadoKiwiDetalle: kiwiEval.autorizadoKiwiDetalle,
+                              }
+                            : {}),
+                        };
+                      });
+                    }}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-emerald-900 dark:text-emerald-200"
                   >
                     <option value="herbicida">Herbicida</option>
@@ -2135,12 +2177,13 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                         ...formFito,
                         estadoAutorizacionKiwi: val,
                         autorizadoKiwi: val === 'autorizado' || val === 'exento',
+                        autorizadoKiwiDetalle: `${MANUAL_KIWI_PREFIX} Clasificación ajustada manualmente por el encargado.`,
                       });
                     }}
                     className="px-2.5 py-1 rounded-lg bg-white dark:bg-stone-800 border border-emerald-300 dark:border-emerald-700 font-bold text-xs text-emerald-900 dark:text-emerald-200"
                   >
                     <option value="autorizado">✓ Autorizado en Kiwi</option>
-                    <option value="exento">✓ Apto Kiwi (Exento / Fertilizante)</option>
+                    <option value="exento">✓ Apto Kiwi (Fertilizante / Enmienda exenta)</option>
                     <option value="revisar_etiqueta">⚠ Revisar etiqueta SAG en Kiwi</option>
                     <option value="no_autorizado">✕ No autorizado / Prohibido</option>
                   </select>

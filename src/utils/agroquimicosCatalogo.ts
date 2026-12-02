@@ -1420,179 +1420,159 @@ export async function searchSagOfficialProducts(
 
 // ==================== CLASIFICACIÓN KIWI + ACTUALIZACIÓN RETROACTIVA DE REGISTROS ====================
 
+export const MANUAL_KIWI_PREFIX = '[Manual]';
+
+export function isManualKiwiDetalle(detalle?: string): boolean {
+  return typeof detalle === 'string' && detalle.trim().startsWith(MANUAL_KIWI_PREFIX);
+}
+
+function escapeRegexKiwi(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasKiwiKeywordToken(normalizedHaystack: string, rawKeyword: string): boolean {
+  const kw = normalizeText(rawKeyword);
+  if (!kw || !normalizedHaystack) return false;
+  const rx = new RegExp(`(?:^|\\s)${escapeRegexKiwi(kw)}(?:\\s|$)`);
+  return rx.test(normalizedHaystack);
+}
+
 const KIWI_PROHIBIDOS_KEYWORDS: Array<{ keywords: string[]; detalle: string }> = [
   {
-    keywords: ['clorpirifos', 'chlorpyrifos', 'lorsban', 'pyrinex', 'troya'],
+    keywords: ['clorpirifos', 'chlorpyrifos', 'clorpirifos metil', 'lorsban', 'pyrinex', 'troya'],
     detalle: 'Prohibido por SAG Chile (Res. Ex. 4149) y sin LMR para exportación de kiwi.',
   },
   {
-    keywords: ['carbendazim', 'benomilo', 'benomyl', 'bavistin'],
+    keywords: ['carbendazim', 'carbendazima', 'benomilo', 'benomyl', 'bavistin', 'benlate'],
     detalle: 'Uso cancelado/restringido SAG y rechazado en LMR de kiwi de exportación.',
   },
   {
-    keywords: ['metamidofos', 'monocrotofos', 'endosulfan', 'azinfos', 'carbofurano', 'aldicarb', 'lindano'],
-    detalle: 'Plaguicida prohibido/cancelado en Chile por SAG.',
+    keywords: [
+      'metamidofos',
+      'monocrotofos',
+      'endosulfan',
+      'azinfos',
+      'carbofurano',
+      'furadan',
+      'aldicarb',
+      'lindano',
+      'paraquat',
+      'gramoxone',
+      'dicofol',
+      'propargite',
+      'omite',
+      'metidation',
+      'diazinon',
+      'fention',
+      'triclorfon',
+      'pentaclorofenol',
+      'bromuro de metilo',
+      'clordano',
+    ],
+    detalle: 'Plaguicida prohibido o cancelado en Chile por SAG; no autorizado en Kiwi.',
   },
   {
-    keywords: ['2 4 d', '2,4-d', 'mcpa', 'picloram', 'dicamba', 'triclopyr', 'diuron', 'simazina'],
+    keywords: ['mancozeb', 'dithane', 'manzate', 'penncozeb', 'metiram', 'polyram', 'propineb', 'antracol'],
+    detalle: 'Ditiocarbamato sin aprobación/LMR vigente en UE y restringido en kiwi de exportación.',
+  },
+  {
+    keywords: ['iprodiona', 'iprodione', 'rovral'],
+    detalle: 'Iprodiona con LMR cancelado/restringido en UE y rechazada en programas de kiwi de exportación.',
+  },
+  {
+    keywords: ['clorotalonil', 'clorotalonilo', 'bravo', 'daconil'],
+    detalle: 'Clorotalonilo sin LMR vigente en mercados de exportación de kiwi.',
+  },
+  {
+    keywords: ['tiametoxam', 'thiamethoxam', 'actara', 'imidacloprid', 'confidor', 'clotianidina', 'cruiser', 'engeo'],
+    detalle: 'Neonicotinoide restringido/sin LMR UE y altamente tóxico para polinizadores en kiwi.',
+  },
+  {
+    keywords: ['nonilfenol', 'octilfenol', 'agral'],
+    detalle: 'Coadyuvante con alquilfenol etoxilado restringido/rechazado en mercados de exportación.',
+  },
+  {
+    keywords: ['2 4 d', 'mcpa', 'picloram', 'tordon', 'dicamba', 'triclopyr', 'garlon', 'diuron', 'simazina', 'atrazina', 'terbutilazina'],
     detalle: 'Herbicida hormonal o residual de alto riesgo fitotóxico en huerto de kiwi.',
+  },
+  {
+    keywords: ['promalin', '6 benciladenina', 'benciladenina', 'etefon', 'ethephon', 'ethrel', 'paclobutrazol', 'cultar'],
+    detalle: 'Fitorregulador de otros cultivos no autorizado ni recomendado para uso en kiwi.',
   },
 ];
 
+// Únicamente marcas/formulaciones con autorización explícita verificada para Kiwi en etiquetas SAG Chile
 const KIWI_AUTORIZADO_KEYWORDS: Array<{ keywords: string[]; detalle: string }> = [
   {
-    keywords: [
-      'ciprodinil',
-      'ciprodinilo',
-      'fludioxonil',
-      'fludioxonilo',
-      'fluopyram',
-      'pirimetanil',
-      'pyrimethanil',
-      'fenhexamid',
-      'fenhexamida',
-      'captan',
-      'iprodiona',
-      'iprodione',
-      'boscalid',
-      'piraclostrobin',
-      'pyraclostrobin',
-      'pidiflumetofen',
-      'isofetamida',
-      'fenpirazamina',
-      'ziram',
-      'fosetil',
-      'fosfito',
-      'mancozeb',
-      'switch',
-      'geoxe',
-      'teldor',
-      'scala',
-      'luna tranquility',
-      'moon privilege',
-      'miravis',
-      'kenja',
-      'prolectus',
-      'bellis',
-      'rovral',
-      'merpan',
-    ],
-    detalle: 'Fungicida registrado y de uso habitual en programa sanitario de Kiwi en Chile.',
+    keywords: ['switch'],
+    detalle: 'Botriticida autorizado en Kiwi Chile según etiqueta oficial SAG (Cyprodinil + Fludioxonil).',
   },
   {
-    keywords: [
-      'oxicloruro de cobre',
-      'oxido cuproso',
-      'hidroxido de cobre',
-      'sulfato de cobre',
-      'cobre',
-      'nordox',
-      'kocide',
-      'phyton',
-      'mastercop',
-      'kasugamicina',
-      'kasumin',
-      'acibenzolar',
-      'bion',
-      'laminarina',
-      'vacciplant',
-      'quitosano',
-      'bacillus',
-      'serenade',
-      'serifel',
-      'double nickel',
-      'aureobasidium',
-      'botector',
-      'trichoderma',
-      'tricoderma',
-      'melaleuca',
-      'timorex',
-      'azufre',
-    ],
-    detalle: 'Autorizado en Kiwi Chile (manejo preventivo Psa, bacteriosis o botritis).',
+    keywords: ['teldor'],
+    detalle: 'Botriticida autorizado en Kiwi Chile según etiqueta oficial SAG (Fenhexamida).',
   },
   {
-    keywords: [
-      'cianamida',
-      'dormex',
-      'forclorfenuron',
-      'cppu',
-      'sitofex',
-      'capo',
-      'prestige',
-      'giberelico',
-      'giberelinas',
-      'progibb',
-      'promalin',
-      'benciladenina',
-      'erger',
-      'siberio',
-    ],
-    detalle: 'Fitorregulador autorizado en Kiwi Chile (brotación / calibre según estado fenológico).',
+    keywords: ['moon privilege'],
+    detalle: 'Fungicida con extensión/autorización SAG vigente para Kiwi en Chile (Fluopyram).',
   },
   {
-    keywords: [
-      'espirodiclofen',
-      'spirodiclofen',
-      'envidor',
-      'espiromesifen',
-      'spiromesifen',
-      'oberon',
-      'abamectina',
-      'etoxazol',
-      'borneo',
-      'espirotetramat',
-      'spirotetramat',
-      'movento',
-      'acetamiprid',
-      'mospilan',
-      'tiametoxam',
-      'thiamethoxam',
-      'actara',
-      'clorantraniliprol',
-      'coragen',
-      'spinetoram',
-      'delegate',
-      'spinosad',
-      'success',
-      'buprofezin',
-      'applaud',
-      'piriproxifen',
-      'piriproxifeno',
-      'admiral',
-      'aceite mineral',
-      'aceite parafinico',
-      'azadiractina',
-      'bifenazato',
-      'hexitiazox',
-      'fenpiroximato',
-    ],
-    detalle: 'Insecticida/acaricida autorizado en Kiwi Chile (Brevipalpus, escamas, eulias o chanchito blanco).',
+    keywords: ['botector'],
+    detalle: 'Fungicida biológico autorizado en Kiwi Chile según etiqueta SAG (Aureobasidium pullulans).',
   },
   {
-    keywords: [
-      'glifosato',
-      'glufosinato',
-      'basta',
-      'roundup',
-      'panzer',
-      'oxifluorfen',
-      'oxyfluorfen',
-      'goal',
-      'indaziflam',
-      'alion',
-      'flumioxazin',
-      'pledge',
-      'cletodim',
-      'haloxifop',
-      'carfentrazone',
-      'shark',
-      'pendimetalina',
-      'prowl',
-      'saflufenacil',
-      'heat',
-    ],
-    detalle: 'Herbicida autorizado bajo hilera en huertos frutales/kiwi (evitar contacto foliar).',
+    keywords: ['serenade'],
+    detalle: 'Bactericida/fungicida biológico autorizado en programa oficial Psa/Botrytis en Kiwi Chile.',
+  },
+  {
+    keywords: ['nordox'],
+    detalle: 'Bactericida cúprico autorizado en programa sanitario Psa de Kiwi en Chile (Óxido cuproso).',
+  },
+  {
+    keywords: ['kocide'],
+    detalle: 'Bactericida cúprico autorizado en manejo preventivo de Kiwi en Chile (Hidróxido de cobre).',
+  },
+  {
+    keywords: ['phyton', 'phyton 27'],
+    detalle: 'Bactericida cúprico autorizado en control oficial Psa de Kiwi en Chile.',
+  },
+  {
+    keywords: ['kasumin'],
+    detalle: 'Bactericida autorizado en control integrado de bacteriosis/Psa en Kiwi Chile (Kasugamicina).',
+  },
+  {
+    keywords: ['bion'],
+    detalle: 'Elicitor SAR autorizado en manejo preventivo de Psa en Kiwi Chile (Acibenzolar-S-metil).',
+  },
+  {
+    keywords: ['vacciplant'],
+    detalle: 'Elicitor biológico autorizado en Kiwi Chile según etiqueta oficial SAG (Laminarina).',
+  },
+  {
+    keywords: ['envidor'],
+    detalle: 'Acaricida autorizado explícitamente en Kiwi Chile según etiqueta SAG (Espirodiclofeno).',
+  },
+  {
+    keywords: ['dormex'],
+    detalle: 'Fitorregulador rompedor de dormancia autorizado en Kiwi Chile según etiqueta SAG (Cianamida hidrogenada).',
+  },
+  {
+    keywords: ['sitofex'],
+    detalle: 'Fitorregulador autorizado en Kiwi Chile según etiqueta SAG para calibre (Forclorfenurón / CPPU).',
+  },
+];
+
+const KIWI_ADVERTENCIA_REVISAR_KEYWORDS: Array<{ keywords: string[]; detalle: string }> = [
+  {
+    keywords: ['aceite mineral', 'aceite parafinico', 'citroliv'],
+    detalle: 'Riesgo de fitotoxicidad/necrosis en yemas y hojas de kiwi; verificar etiqueta SAG y estado fenológico.',
+  },
+  {
+    keywords: ['giberelico', 'giberelinas', 'progibb'],
+    detalle: 'Ácido giberélico no es de uso universal en Kiwi Hayward; verificar etiqueta SAG y variedad antes de aplicar.',
+  },
+  {
+    keywords: ['captan', 'merpan', 'orthocide'],
+    detalle: 'Captan requiere confirmar si su etiqueta SAG vigente incluye Kiwi y tolerancia LMR del recibidor.',
   },
 ];
 
@@ -1600,16 +1580,17 @@ export function evaluateAutorizacionKiwiPorTexto(
   nombreComercial: string,
   ingredienteActivo = '',
   categoria?: string,
-  esOrganico?: boolean
+  _esOrganico?: boolean
 ): {
   autorizadoKiwi: boolean;
   estadoAutorizacionKiwi: EstadoAutorizacionKiwi;
   autorizadoKiwiDetalle: string;
 } {
-  const norm = normalizeText(`${nombreComercial} ${ingredienteActivo}`);
+  const normProd = normalizeText(nombreComercial);
+  const normAll = normalizeText(`${nombreComercial} ${ingredienteActivo}`);
 
   for (const prohibido of KIWI_PROHIBIDOS_KEYWORDS) {
-    if (prohibido.keywords.some((kw) => norm.includes(normalizeText(kw)))) {
+    if (prohibido.keywords.some((kw) => hasKiwiKeywordToken(normAll, kw))) {
       return {
         autorizadoKiwi: false,
         estadoAutorizacionKiwi: 'no_autorizado',
@@ -1618,30 +1599,38 @@ export function evaluateAutorizacionKiwiPorTexto(
     }
   }
 
-  if (norm.includes('paraquat') || norm.includes('gramoxone')) {
+  // Solo fertilizantes minerales y enmiendas nutricionales puras se marcan como exentos
+  if (categoria === 'fertilizante' || categoria === 'enmienda') {
+    return {
+      autorizadoKiwi: true,
+      estadoAutorizacionKiwi: 'exento',
+      autorizadoKiwiDetalle: 'Fertilizante o enmienda nutricional apto para programa de Kiwi (sin carencia SAG).',
+    };
+  }
+
+  // Coadyuvantes y bioestimulantes requieren verificación de etiqueta/LMR (nunca se aprueban a ciegas)
+  if (categoria === 'coadyuvante' || categoria === 'bioestimulante') {
     return {
       autorizadoKiwi: false,
       estadoAutorizacionKiwi: 'revisar_etiqueta',
       autorizadoKiwiDetalle:
-        'Paraquat con restricción/cancelación progresiva SAG; verificar vigencia y alternativa.',
+        'Coadyuvante/bioestimulante: verificar en etiqueta tolerancia en Kiwi, compatibilidad y LMR de exportadora antes de mezclar.',
     };
   }
 
-  if (
-    categoria === 'fertilizante' ||
-    categoria === 'enmienda' ||
-    categoria === 'coadyuvante' ||
-    categoria === 'bioestimulante'
-  ) {
-    return {
-      autorizadoKiwi: true,
-      estadoAutorizacionKiwi: 'exento',
-      autorizadoKiwiDetalle: 'Nutrición, bioestimulante o coadyuvante apto para programa de Kiwi.',
-    };
+  for (const advertencia of KIWI_ADVERTENCIA_REVISAR_KEYWORDS) {
+    if (advertencia.keywords.some((kw) => hasKiwiKeywordToken(normAll, kw))) {
+      return {
+        autorizadoKiwi: false,
+        estadoAutorizacionKiwi: 'revisar_etiqueta',
+        autorizadoKiwiDetalle: advertencia.detalle,
+      };
+    }
   }
 
+  // Coincidencia estricta por producto comercial confirmado para Kiwi en Chile
   for (const rule of KIWI_AUTORIZADO_KEYWORDS) {
-    if (rule.keywords.some((kw) => norm.includes(normalizeText(kw)))) {
+    if (rule.keywords.some((kw) => hasKiwiKeywordToken(normProd, kw))) {
       return {
         autorizadoKiwi: true,
         estadoAutorizacionKiwi: 'autorizado',
@@ -1650,19 +1639,11 @@ export function evaluateAutorizacionKiwiPorTexto(
     }
   }
 
-  if (esOrganico) {
-    return {
-      autorizadoKiwi: true,
-      estadoAutorizacionKiwi: 'autorizado',
-      autorizadoKiwiDetalle: 'Insumo biológico/orgánico con registro SAG vigente apto en Kiwi.',
-    };
-  }
-
   return {
     autorizadoKiwi: false,
     estadoAutorizacionKiwi: 'revisar_etiqueta',
     autorizadoKiwiDetalle:
-      'Verificar en etiqueta oficial SAG y LMR de exportadora si incluye cultivo Kiwi.',
+      'Producto sin confirmación automática para cultivo Kiwi; verifica que la etiqueta oficial SAG del producto comercial incluya "Kiwi" y revisa LMR.',
   };
 }
 
@@ -1831,8 +1812,8 @@ export function enrichRecordsOfflineDeterministic(
       }
     }
 
-    // Asignar etiqueta Kiwi si no existe
-    if (typeof next.autorizadoKiwi !== 'boolean' || !next.estadoAutorizacionKiwi) {
+    // Recalcular etiqueta Kiwi automática estricta salvo ajuste manual explícito
+    if (!isManualKiwiDetalle(next.autorizadoKiwiDetalle)) {
       const kiwiEval =
         match && typeof match.autorizadoKiwi === 'boolean' && match.estadoAutorizacionKiwi
           ? {
@@ -1845,12 +1826,18 @@ export function enrichRecordsOfflineDeterministic(
               next.ingredienteActivo || next.composicionFertilizante || '',
               next.categoriaFito || next.categoria
             );
-      next.autorizadoKiwi = kiwiEval.autorizadoKiwi;
-      next.estadoAutorizacionKiwi = kiwiEval.estadoAutorizacionKiwi;
-      if (!next.autorizadoKiwiDetalle && kiwiEval.autorizadoKiwiDetalle) {
-        next.autorizadoKiwiDetalle = kiwiEval.autorizadoKiwiDetalle;
+      if (
+        next.autorizadoKiwi !== kiwiEval.autorizadoKiwi ||
+        next.estadoAutorizacionKiwi !== kiwiEval.estadoAutorizacionKiwi ||
+        next.autorizadoKiwiDetalle !== (kiwiEval.autorizadoKiwiDetalle || next.autorizadoKiwiDetalle)
+      ) {
+        next.autorizadoKiwi = kiwiEval.autorizadoKiwi;
+        next.estadoAutorizacionKiwi = kiwiEval.estadoAutorizacionKiwi;
+        if (kiwiEval.autorizadoKiwiDetalle) {
+          next.autorizadoKiwiDetalle = kiwiEval.autorizadoKiwiDetalle;
+        }
+        changed = true;
       }
-      changed = true;
     }
 
     if (changed) changedInventoryCount++;
@@ -1919,7 +1906,7 @@ export function enrichRecordsOfflineDeterministic(
       }
     }
 
-    if (typeof next.autorizadoKiwi !== 'boolean' || !next.estadoAutorizacionKiwi) {
+    if (!isManualKiwiDetalle(next.autorizadoKiwiDetalle)) {
       const kiwiEval =
         inv && typeof inv.autorizadoKiwi === 'boolean' && inv.estadoAutorizacionKiwi
           ? {
@@ -1932,12 +1919,18 @@ export function enrichRecordsOfflineDeterministic(
               next.ingredienteActivo || next.composicionQuimica || '',
               catHint
             );
-      next.autorizadoKiwi = kiwiEval.autorizadoKiwi;
-      next.estadoAutorizacionKiwi = kiwiEval.estadoAutorizacionKiwi;
-      if (!next.autorizadoKiwiDetalle && kiwiEval.autorizadoKiwiDetalle) {
-        next.autorizadoKiwiDetalle = kiwiEval.autorizadoKiwiDetalle;
+      if (
+        next.autorizadoKiwi !== kiwiEval.autorizadoKiwi ||
+        next.estadoAutorizacionKiwi !== kiwiEval.estadoAutorizacionKiwi ||
+        next.autorizadoKiwiDetalle !== (kiwiEval.autorizadoKiwiDetalle || next.autorizadoKiwiDetalle)
+      ) {
+        next.autorizadoKiwi = kiwiEval.autorizadoKiwi;
+        next.estadoAutorizacionKiwi = kiwiEval.estadoAutorizacionKiwi;
+        if (kiwiEval.autorizadoKiwiDetalle) {
+          next.autorizadoKiwiDetalle = kiwiEval.autorizadoKiwiDetalle;
+        }
+        changed = true;
       }
-      changed = true;
     }
 
     if (changed) changedLaboresCount++;
@@ -2007,7 +2000,7 @@ export function enrichRecordsOfflineDeterministic(
           pNext.numeroRegistroSAG = candSag;
           pChanged = true;
         }
-        if (typeof pNext.autorizadoKiwi !== 'boolean' || !pNext.estadoAutorizacionKiwi) {
+        if (!isManualKiwiDetalle(pNext.autorizadoKiwiDetalle)) {
           const kiwiEval =
             pInv && typeof pInv.autorizadoKiwi === 'boolean' && pInv.estadoAutorizacionKiwi
               ? {
@@ -2020,12 +2013,18 @@ export function enrichRecordsOfflineDeterministic(
                   pNext.ingredienteActivoOComposicion || '',
                   pInv?.categoriaFito || prod.categoria
                 );
-          pNext.autorizadoKiwi = kiwiEval.autorizadoKiwi;
-          pNext.estadoAutorizacionKiwi = kiwiEval.estadoAutorizacionKiwi;
-          if (!pNext.autorizadoKiwiDetalle && kiwiEval.autorizadoKiwiDetalle) {
-            pNext.autorizadoKiwiDetalle = kiwiEval.autorizadoKiwiDetalle;
+          if (
+            pNext.autorizadoKiwi !== kiwiEval.autorizadoKiwi ||
+            pNext.estadoAutorizacionKiwi !== kiwiEval.estadoAutorizacionKiwi ||
+            pNext.autorizadoKiwiDetalle !== (kiwiEval.autorizadoKiwiDetalle || pNext.autorizadoKiwiDetalle)
+          ) {
+            pNext.autorizadoKiwi = kiwiEval.autorizadoKiwi;
+            pNext.estadoAutorizacionKiwi = kiwiEval.estadoAutorizacionKiwi;
+            if (kiwiEval.autorizadoKiwiDetalle) {
+              pNext.autorizadoKiwiDetalle = kiwiEval.autorizadoKiwiDetalle;
+            }
+            pChanged = true;
           }
-          pChanged = true;
         }
         if (pChanged) productsChanged = true;
         return pChanged ? pNext : prod;
@@ -2245,15 +2244,12 @@ export async function enrichRecordsViaServerBatch(
     }
     if (
       typeof srv.autorizadoKiwi === 'boolean' &&
-      (forceRefreshAll ||
-        typeof next.autorizadoKiwi !== 'boolean' ||
-        !next.estadoAutorizacionKiwi ||
-        next.estadoAutorizacionKiwi === 'revisar_etiqueta')
+      !isManualKiwiDetalle(next.autorizadoKiwiDetalle)
     ) {
       if (
         next.autorizadoKiwi !== srv.autorizadoKiwi ||
         next.estadoAutorizacionKiwi !== srv.estadoAutorizacionKiwi ||
-        (!next.autorizadoKiwiDetalle && srv.autorizadoKiwiDetalle)
+        (srv.autorizadoKiwiDetalle && next.autorizadoKiwiDetalle !== srv.autorizadoKiwiDetalle)
       ) {
         next.autorizadoKiwi = srv.autorizadoKiwi;
         next.estadoAutorizacionKiwi =
@@ -2311,14 +2307,12 @@ export async function enrichRecordsViaServerBatch(
     const authKiwi = inv?.autorizadoKiwi ?? srv?.autorizadoKiwi;
     const estadoKiwi = inv?.estadoAutorizacionKiwi ?? srv?.estadoAutorizacionKiwi;
     const detalleKiwi = inv?.autorizadoKiwiDetalle ?? srv?.autorizadoKiwiDetalle;
-    if (
-      typeof authKiwi === 'boolean' &&
-      (forceRefreshAll ||
-        typeof next.autorizadoKiwi !== 'boolean' ||
-        !next.estadoAutorizacionKiwi ||
-        next.estadoAutorizacionKiwi === 'revisar_etiqueta')
-    ) {
-      if (next.autorizadoKiwi !== authKiwi || next.estadoAutorizacionKiwi !== estadoKiwi) {
+    if (typeof authKiwi === 'boolean' && !isManualKiwiDetalle(next.autorizadoKiwiDetalle)) {
+      if (
+        next.autorizadoKiwi !== authKiwi ||
+        next.estadoAutorizacionKiwi !== estadoKiwi ||
+        (detalleKiwi && next.autorizadoKiwiDetalle !== detalleKiwi)
+      ) {
         next.autorizadoKiwi = authKiwi;
         next.estadoAutorizacionKiwi = estadoKiwi;
         if (detalleKiwi) next.autorizadoKiwiDetalle = detalleKiwi;
@@ -2406,14 +2400,12 @@ export async function enrichRecordsViaServerBatch(
         const authKiwi = pInv?.autorizadoKiwi ?? pSrv?.autorizadoKiwi;
         const estadoKiwi = pInv?.estadoAutorizacionKiwi ?? pSrv?.estadoAutorizacionKiwi;
         const detalleKiwi = pInv?.autorizadoKiwiDetalle ?? pSrv?.autorizadoKiwiDetalle;
-        if (
-          typeof authKiwi === 'boolean' &&
-          (forceRefreshAll ||
-            typeof pNext.autorizadoKiwi !== 'boolean' ||
-            !pNext.estadoAutorizacionKiwi ||
-            pNext.estadoAutorizacionKiwi === 'revisar_etiqueta')
-        ) {
-          if (pNext.autorizadoKiwi !== authKiwi || pNext.estadoAutorizacionKiwi !== estadoKiwi) {
+        if (typeof authKiwi === 'boolean' && !isManualKiwiDetalle(pNext.autorizadoKiwiDetalle)) {
+          if (
+            pNext.autorizadoKiwi !== authKiwi ||
+            pNext.estadoAutorizacionKiwi !== estadoKiwi ||
+            (detalleKiwi && pNext.autorizadoKiwiDetalle !== detalleKiwi)
+          ) {
             pNext.autorizadoKiwi = authKiwi;
             pNext.estadoAutorizacionKiwi = estadoKiwi;
             if (detalleKiwi) pNext.autorizadoKiwiDetalle = detalleKiwi;

@@ -287,6 +287,53 @@ async function startServer() {
 
   // ==================== BÚSQUEDA INTELIGENTE DE INGREDIENTE ACTIVO (SAG / AGROQUÍMICOS) ====================
 
+  const reconcileKiwiStatus = (
+    ingrediente: string,
+    nombreComercial: string,
+    esOrganico: boolean,
+    cat: string | undefined,
+    aiResult?: {
+      autorizadoKiwi?: boolean;
+      estadoAutorizacionKiwi?: 'autorizado' | 'no_autorizado' | 'revisar_etiqueta' | 'exento';
+      autorizadoKiwiDetalle?: string;
+    }
+  ) => {
+    const rule = inferAutorizacionKiwiChile(ingrediente, nombreComercial, esOrganico, cat);
+    // Reglas deterministas estrictas (prohibido/cancelado, verificado Kiwi, fertilizante/enmienda exento) siempre mandan
+    if (
+      rule.estadoAutorizacionKiwi === 'no_autorizado' ||
+      rule.estadoAutorizacionKiwi === 'autorizado' ||
+      rule.estadoAutorizacionKiwi === 'exento'
+    ) {
+      return rule;
+    }
+
+    // Si la regla determinista dice "revisar_etiqueta", aceptar verificación con Google Search Grounding (salvo "exento" en no-fertilizantes)
+    if (aiResult?.estadoAutorizacionKiwi) {
+      const catNorm = (cat || '').toLowerCase();
+      if (
+        aiResult.estadoAutorizacionKiwi === 'exento' &&
+        catNorm !== 'fertilizante' &&
+        catNorm !== 'enmienda'
+      ) {
+        return {
+          autorizadoKiwi: false,
+          estadoAutorizacionKiwi: 'revisar_etiqueta' as const,
+          autorizadoKiwiDetalle: aiResult.autorizadoKiwiDetalle || rule.autorizadoKiwiDetalle,
+        };
+      }
+      return {
+        autorizadoKiwi:
+          aiResult.estadoAutorizacionKiwi === 'autorizado' ||
+          aiResult.estadoAutorizacionKiwi === 'exento',
+        estadoAutorizacionKiwi: aiResult.estadoAutorizacionKiwi,
+        autorizadoKiwiDetalle: aiResult.autorizadoKiwiDetalle || rule.autorizadoKiwiDetalle,
+      };
+    }
+
+    return rule;
+  };
+
   app.post('/api/agroquimicos/lookup-ingrediente', async (req, res) => {
     try {
       const nombreComercial =
@@ -309,6 +356,35 @@ async function startServer() {
       if (categoria !== 'fertilizante') {
         const sagMatch = await findBestSagMatch(nombreComercial, numeroRegistroSAG);
         if (sagMatch) {
+          let kiwiFinal = {
+            autorizadoKiwi: sagMatch.autorizadoKiwi,
+            estadoAutorizacionKiwi: sagMatch.estadoAutorizacionKiwi,
+            autorizadoKiwiDetalle: sagMatch.autorizadoKiwiDetalle,
+          };
+
+          // Si la planilla SAG (que no incluye cultivos) dejó el producto en "revisar_etiqueta" y hay Gemini + Search Grounding, verificar etiqueta chilena para Kiwi
+          if (
+            sagMatch.estadoAutorizacionKiwi === 'revisar_etiqueta' &&
+            (process.env.GEMINI_API_KEY || '').trim()
+          ) {
+            try {
+              const aiCheck = await lookupIngredienteActivoWithGemini({
+                nombreComercial: sagMatch.nombreComercial,
+                categoria: sagMatch.categoriaSugerida || categoria,
+                ingredienteConocido: sagMatch.ingredienteActivoFormateado,
+              });
+              kiwiFinal = reconcileKiwiStatus(
+                sagMatch.sustanciasActivas,
+                sagMatch.nombreComercial,
+                sagMatch.esOrganico,
+                sagMatch.categoriaSugerida || categoria,
+                aiCheck
+              );
+            } catch {
+              // Mantener "revisar_etiqueta" si no se pudo consultar etiqueta web
+            }
+          }
+
           return res.json({
             ok: true,
             fuente: 'sag_oficial',
@@ -323,38 +399,34 @@ async function startServer() {
             esOrganico: sagMatch.esOrganico,
             carenciaDias: sagMatch.carenciaDias,
             reingresoHoras: sagMatch.reingresoHoras,
-            autorizadoKiwi: sagMatch.autorizadoKiwi,
-            estadoAutorizacionKiwi: sagMatch.estadoAutorizacionKiwi,
-            autorizadoKiwiDetalle: sagMatch.autorizadoKiwiDetalle,
+            autorizadoKiwi: kiwiFinal.autorizadoKiwi,
+            estadoAutorizacionKiwi: kiwiFinal.estadoAutorizacionKiwi,
+            autorizadoKiwiDetalle: kiwiFinal.autorizadoKiwiDetalle,
           });
         }
       }
 
-      // 2. Respaldo IA Gemini para fertilizantes, enmiendas, bioestimulantes o productos no listados en plaguicidas SAG
+      // 2. Respaldo IA Gemini (+ Google Search Grounding) para fertilizantes, enmiendas, bioestimulantes o productos no listados en plaguicidas SAG
       const result = await lookupIngredienteActivoWithGemini({
         nombreComercial,
         categoria,
       });
 
-      const kiwiRule = inferAutorizacionKiwiChile(
+      const kiwiFinal = reconcileKiwiStatus(
         result.ingredienteActivo || '',
         nombreComercial,
         false,
-        result.categoriaSugerida || categoria
+        result.categoriaSugerida || categoria,
+        result
       );
 
       res.json({
         ok: true,
         fuente: 'gemini_ai',
         ...result,
-        autorizadoKiwi:
-          typeof result.autorizadoKiwi === 'boolean'
-            ? result.autorizadoKiwi
-            : kiwiRule.autorizadoKiwi,
-        estadoAutorizacionKiwi:
-          result.estadoAutorizacionKiwi || kiwiRule.estadoAutorizacionKiwi,
-        autorizadoKiwiDetalle:
-          result.autorizadoKiwiDetalle || kiwiRule.autorizadoKiwiDetalle,
+        autorizadoKiwi: kiwiFinal.autorizadoKiwi,
+        estadoAutorizacionKiwi: kiwiFinal.estadoAutorizacionKiwi,
+        autorizadoKiwiDetalle: kiwiFinal.autorizadoKiwiDetalle,
       });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Error consultando ingrediente activo';
@@ -434,7 +506,7 @@ async function startServer() {
           }
         }
 
-        // Si ya tiene ingrediente activo conocido (o es fertilizante), calcular etiqueta Kiwi al menos
+        // Si ya tiene ingrediente activo conocido (o es fertilizante), calcular etiqueta Kiwi estricta
         if (currentIngrediente && !item.needsIngrediente) {
           const kiwiRule = inferAutorizacionKiwiChile(
             currentIngrediente,
@@ -484,11 +556,12 @@ async function startServer() {
                   nombreComercial,
                   categoria,
                 });
-                const kiwiRule = inferAutorizacionKiwiChile(
+                const kiwiFinal = reconcileKiwiStatus(
                   gem.ingredienteActivo || '',
                   nombreComercial,
                   false,
-                  gem.categoriaSugerida || categoria
+                  gem.categoriaSugerida || categoria,
+                  gem
                 );
                 results[key] = {
                   ingredienteActivo: gem.ingredienteActivo || undefined,
@@ -497,14 +570,9 @@ async function startServer() {
                   fabricanteSugerido: gem.fabricanteSugerido,
                   carenciaDias: gem.carenciaDias,
                   reingresoHoras: gem.reingresoHoras,
-                  autorizadoKiwi:
-                    typeof gem.autorizadoKiwi === 'boolean'
-                      ? gem.autorizadoKiwi
-                      : kiwiRule.autorizadoKiwi,
-                  estadoAutorizacionKiwi:
-                    gem.estadoAutorizacionKiwi || kiwiRule.estadoAutorizacionKiwi,
-                  autorizadoKiwiDetalle:
-                    gem.autorizadoKiwiDetalle || kiwiRule.autorizadoKiwiDetalle,
+                  autorizadoKiwi: kiwiFinal.autorizadoKiwi,
+                  estadoAutorizacionKiwi: kiwiFinal.estadoAutorizacionKiwi,
+                  autorizadoKiwiDetalle: kiwiFinal.autorizadoKiwiDetalle,
                   fuente: 'gemini_ai',
                 };
               } catch {

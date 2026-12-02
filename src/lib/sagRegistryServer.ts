@@ -37,7 +37,7 @@ export interface SagRegistryStatus {
 
 const SAG_PORTAL_URL =
   'https://www.sag.gob.cl/ambitos-de-accion/listado-de-plaguicidas-autorizados-prohibidos-restringidos-y-cancelados-etiquetas-y-hds';
-const CACHE_FILE = path.join(os.tmpdir(), 'cuaderno-campo-sag-vigentes-v1.json');
+const CACHE_FILE = path.join(os.tmpdir(), 'cuaderno-campo-sag-vigentes-v2.json');
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 horas
 
 interface CachedSagData {
@@ -241,144 +241,172 @@ function inferCarenciaReingresoChile(
   return {};
 }
 
+function escapeRegex(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasKeywordToken(normalizedHaystack: string, rawKeyword: string): boolean {
+  const kw = normalizeText(rawKeyword);
+  if (!kw || !normalizedHaystack) return false;
+  const rx = new RegExp(`(?:^|\\s)${escapeRegex(kw)}(?:\\s|$)`);
+  return rx.test(normalizedHaystack);
+}
+
 const KIWI_PROHIBIDOS_O_CANCELADOS_SAG: Array<{ keywords: string[]; detalle: string }> = [
   {
-    keywords: ['clorpirifos', 'chlorpyrifos', 'lorsban', 'pyrinex', 'troya'],
+    keywords: ['clorpirifos', 'chlorpyrifos', 'clorpirifos metil', 'lorsban', 'pyrinex', 'troya'],
     detalle: 'Prohibido por SAG Chile (Res. Ex. 4149) y sin LMR para exportación de kiwi.',
   },
   {
-    keywords: ['carbendazim', 'benomilo', 'benomyl', 'bavistin'],
+    keywords: ['carbendazim', 'carbendazima', 'benomilo', 'benomyl', 'bavistin', 'benlate'],
     detalle: 'Uso cancelado/restringido SAG y rechazado en LMR de kiwi de exportación.',
   },
   {
-    keywords: ['metamidofos', 'monocrotofos', 'endosulfan', 'azinfos', 'carbofurano', 'aldicarb', 'lindano'],
-    detalle: 'Plaguicida prohibido/cancelado en Chile por SAG.',
+    keywords: [
+      'metamidofos',
+      'monocrotofos',
+      'endosulfan',
+      'azinfos',
+      'carbofurano',
+      'furadan',
+      'aldicarb',
+      'lindano',
+      'paraquat',
+      'gramoxone',
+      'dicofol',
+      'propargite',
+      'omite',
+      'metidation',
+      'diazinon',
+      'fention',
+      'triclorfon',
+      'pentaclorofenol',
+      'bromuro de metilo',
+      'clordano',
+    ],
+    detalle: 'Plaguicida prohibido o cancelado en Chile por SAG; no autorizado en Kiwi.',
   },
   {
-    keywords: ['2 4 d', '2,4-d', 'mcpa', 'picloram', 'dicamba', 'triclopyr', 'diuron', 'simazina'],
+    keywords: ['mancozeb', 'dithane', 'manzate', 'penncozeb', 'metiram', 'polyram', 'propineb', 'antracol'],
+    detalle: 'Ditiocarbamato sin aprobación/LMR vigente en UE y restringido en kiwi de exportación.',
+  },
+  {
+    keywords: ['iprodiona', 'iprodione', 'rovral'],
+    detalle: 'Iprodiona con LMR cancelado/restringido en UE y rechazada en programas de kiwi de exportación.',
+  },
+  {
+    keywords: ['clorotalonil', 'clorotalonilo', 'bravo', 'daconil'],
+    detalle: 'Clorotalonilo sin LMR vigente en mercados de exportación de kiwi.',
+  },
+  {
+    keywords: ['tiametoxam', 'thiamethoxam', 'actara', 'imidacloprid', 'confidor', 'clotianidina', 'cruiser', 'engeo'],
+    detalle: 'Neonicotinoide restringido/sin LMR UE y altamente tóxico para polinizadores en kiwi.',
+  },
+  {
+    keywords: ['nonilfenol', 'octilfenol', 'agral'],
+    detalle: 'Coadyuvante con alquilfenol etoxilado restringido/rechazado en mercados de exportación.',
+  },
+  {
+    keywords: ['2 4 d', 'mcpa', 'picloram', 'tordon', 'dicamba', 'triclopyr', 'garlon', 'diuron', 'simazina', 'atrazina', 'terbutilazina'],
     detalle: 'Herbicida hormonal o residual de alto riesgo fitotóxico en huerto de kiwi.',
+  },
+  {
+    keywords: ['promalin', '6 benciladenina', 'benciladenina', 'etefon', 'ethephon', 'ethrel', 'paclobutrazol', 'cultar'],
+    detalle: 'Fitorregulador de otros cultivos no autorizado ni recomendado para uso en kiwi.',
   },
 ];
 
-const KIWI_AUTORIZADO_SUSTANCIAS: Array<{ keywords: string[]; detalle: string }> = [
+// Únicamente marcas/formulaciones con autorización explícita verificada para Kiwi en etiquetas SAG Chile
+const KIWI_AUTORIZADO_PRODUCTOS_VERIFICADOS: Array<{ keywords: string[]; detalle: string }> = [
   {
-    keywords: [
-      'ciprodinil',
-      'ciprodinilo',
-      'fludioxonil',
-      'fludioxonilo',
-      'fluopyram',
-      'pirimetanil',
-      'pyrimethanil',
-      'fenhexamid',
-      'fenhexamida',
-      'captan',
-      'iprodiona',
-      'iprodione',
-      'boscalid',
-      'piraclostrobin',
-      'pyraclostrobin',
-      'pidiflumetofen',
-      'isofetamida',
-      'fenpirazamina',
-      'azir',
-      'ziram',
-      'fosetil',
-      'fosfito',
-      'mancozeb',
-    ],
-    detalle: 'Fungicida registrado y de uso habitual en programa sanitario de Kiwi en Chile.',
+    keywords: ['switch'],
+    detalle: 'Botriticida autorizado en Kiwi Chile según etiqueta oficial SAG (Cyprodinil + Fludioxonil).',
   },
   {
-    keywords: [
-      'oxicloruro de cobre',
-      'oxido cuproso',
-      'hidroxido de cobre',
-      'sulfato de cobre',
-      'cobre',
-      'kasugamicina',
-      'acibenzolar',
-      'laminarina',
-      'quitosano',
-      'bacillus',
-      'aureobasidium',
-      'trichoderma',
-      'melaleuca',
-      'azufre',
-    ],
-    detalle: 'Autorizado en Kiwi Chile (manejo preventivo Psa, bacteriosis o botritis).',
+    keywords: ['teldor'],
+    detalle: 'Botriticida autorizado en Kiwi Chile según etiqueta oficial SAG (Fenhexamida).',
   },
   {
-    keywords: [
-      'cianamida',
-      'forclorfenuron',
-      'giberelico',
-      'giberelinas',
-      '6 benciladenina',
-      'benciladenina',
-    ],
-    detalle: 'Fitorregulador autorizado en Kiwi Chile (brotación / calibre según estado fenológico).',
+    keywords: ['moon privilege'],
+    detalle: 'Fungicida con extensión/autorización SAG vigente para Kiwi en Chile (Fluopyram).',
   },
   {
-    keywords: [
-      'espirodiclofeno',
-      'spirodiclofen',
-      'espiromesifeno',
-      'spiromesifen',
-      'abamectina',
-      'etoxazol',
-      'espirotetramat',
-      'spirotetramat',
-      'acetamiprid',
-      'tiametoxam',
-      'thiamethoxam',
-      'clorantraniliprol',
-      'spinetoram',
-      'spinosad',
-      'buprofezin',
-      'piriproxifen',
-      'piriproxifeno',
-      'aceite mineral',
-      'aceite parafinico',
-      'azadiractina',
-      'bifenazato',
-      'hexitiazox',
-      'fenpiroximato',
-    ],
-    detalle: 'Insecticida/acaricida con uso autorizado en Kiwi Chile (Brevipalpus, escamas, eulias o chanchito blanco).',
+    keywords: ['botector'],
+    detalle: 'Fungicida biológico autorizado en Kiwi Chile según etiqueta SAG (Aureobasidium pullulans).',
   },
   {
-    keywords: [
-      'glifosato',
-      'glufosinato',
-      'oxifluorfen',
-      'oxyfluorfen',
-      'indaziflam',
-      'flumioxazin',
-      'cletodim',
-      'haloxifop',
-      'carfentrazone',
-      'pendimetalina',
-      'saflufenacil',
-    ],
-    detalle: 'Herbicida autorizado bajo hilera en huertos frutales/kiwi (evitar contacto foliar).',
+    keywords: ['serenade'],
+    detalle: 'Bactericida/fungicida biológico autorizado en programa oficial Psa/Botrytis en Kiwi Chile.',
+  },
+  {
+    keywords: ['nordox'],
+    detalle: 'Bactericida cúprico autorizado en programa sanitario Psa de Kiwi en Chile (Óxido cuproso).',
+  },
+  {
+    keywords: ['kocide'],
+    detalle: 'Bactericida cúprico autorizado en manejo preventivo de Kiwi en Chile (Hidróxido de cobre).',
+  },
+  {
+    keywords: ['phyton', 'phyton 27'],
+    detalle: 'Bactericida cúprico autorizado en control oficial Psa de Kiwi en Chile.',
+  },
+  {
+    keywords: ['kasumin'],
+    detalle: 'Bactericida autorizado en control integrado de bacteriosis/Psa en Kiwi Chile (Kasugamicina).',
+  },
+  {
+    keywords: ['bion'],
+    detalle: 'Elicitor SAR autorizado en manejo preventivo de Psa en Kiwi Chile (Acibenzolar-S-metil).',
+  },
+  {
+    keywords: ['vacciplant'],
+    detalle: 'Elicitor biológico autorizado en Kiwi Chile según etiqueta oficial SAG (Laminarina).',
+  },
+  {
+    keywords: ['envidor'],
+    detalle: 'Acaricida autorizado explícitamente en Kiwi Chile según etiqueta SAG (Espirodiclofeno).',
+  },
+  {
+    keywords: ['dormex'],
+    detalle: 'Fitorregulador rompedor de dormancia autorizado en Kiwi Chile según etiqueta SAG (Cianamida hidrogenada).',
+  },
+  {
+    keywords: ['sitofex'],
+    detalle: 'Fitorregulador autorizado en Kiwi Chile según etiqueta SAG para calibre (Forclorfenurón / CPPU).',
+  },
+];
+
+const KIWI_ADVERTENCIA_REVISAR: Array<{ keywords: string[]; detalle: string }> = [
+  {
+    keywords: ['aceite mineral', 'aceite parafinico', 'citroliv'],
+    detalle: 'Riesgo de fitotoxicidad/necrosis en yemas y hojas de kiwi; verificar etiqueta SAG y estado fenológico.',
+  },
+  {
+    keywords: ['giberelico', 'giberelinas', 'progibb'],
+    detalle: 'Ácido giberélico no es de uso universal en Kiwi Hayward; verificar etiqueta SAG y variedad antes de aplicar.',
+  },
+  {
+    keywords: ['captan', 'merpan', 'orthocide'],
+    detalle: 'Captan requiere confirmar si su etiqueta SAG vigente incluye Kiwi y tolerancia LMR del recibidor.',
   },
 ];
 
 export function inferAutorizacionKiwiChile(
   sustanciasRaw: string,
   nombreComercial: string,
-  esOrganico: boolean,
+  _esOrganico: boolean,
   categoriaSugerida?: string
 ): {
   autorizadoKiwi: boolean;
   estadoAutorizacionKiwi: EstadoAutorizacionKiwi;
   autorizadoKiwiDetalle: string;
 } {
-  const norm = normalizeText(`${sustanciasRaw} ${nombreComercial}`);
+  const normProd = normalizeText(nombreComercial);
+  const normSubs = normalizeText(sustanciasRaw);
+  const normAll = normalizeText(`${sustanciasRaw} ${nombreComercial}`);
 
   for (const prohibido of KIWI_PROHIBIDOS_O_CANCELADOS_SAG) {
-    if (prohibido.keywords.some((kw) => norm.includes(normalizeText(kw)))) {
+    if (prohibido.keywords.some((kw) => hasKeywordToken(normAll, kw))) {
       return {
         autorizadoKiwi: false,
         estadoAutorizacionKiwi: 'no_autorizado',
@@ -387,29 +415,38 @@ export function inferAutorizacionKiwiChile(
     }
   }
 
-  if (norm.includes('paraquat')) {
-    return {
-      autorizadoKiwi: false,
-      estadoAutorizacionKiwi: 'revisar_etiqueta',
-      autorizadoKiwiDetalle: 'Paraquat con restricción/cancelación progresiva SAG; verificar vigencia y alternativa.',
-    };
-  }
-
-  if (
-    categoriaSugerida === 'fertilizante' ||
-    categoriaSugerida === 'enmienda' ||
-    categoriaSugerida === 'coadyuvante' ||
-    categoriaSugerida === 'bioestimulante'
-  ) {
+  // Solo fertilizantes minerales y enmiendas de suelo (sin activos restringidos) son exentos
+  if (categoriaSugerida === 'fertilizante' || categoriaSugerida === 'enmienda') {
     return {
       autorizadoKiwi: true,
       estadoAutorizacionKiwi: 'exento',
-      autorizadoKiwiDetalle: 'Nutrición, bioestimulante o coadyuvante apto para programa de Kiwi.',
+      autorizadoKiwiDetalle: 'Fertilizante o enmienda nutricional apto para programa de Kiwi (sin carencia SAG).',
     };
   }
 
-  for (const autorizado of KIWI_AUTORIZADO_SUSTANCIAS) {
-    if (autorizado.keywords.some((kw) => norm.includes(normalizeText(kw)))) {
+  // Coadyuvantes y bioestimulantes no se aprueban a ciegas porque su registro/compatibilidad LMR varía
+  if (categoriaSugerida === 'coadyuvante' || categoriaSugerida === 'bioestimulante') {
+    return {
+      autorizadoKiwi: false,
+      estadoAutorizacionKiwi: 'revisar_etiqueta',
+      autorizadoKiwiDetalle:
+        'Coadyuvante/bioestimulante: verificar en etiqueta tolerancia en Kiwi, compatibilidad y LMR de exportadora antes de mezclar.',
+    };
+  }
+
+  for (const advertencia of KIWI_ADVERTENCIA_REVISAR) {
+    if (advertencia.keywords.some((kw) => hasKeywordToken(normAll, kw))) {
+      return {
+        autorizadoKiwi: false,
+        estadoAutorizacionKiwi: 'revisar_etiqueta',
+        autorizadoKiwiDetalle: advertencia.detalle,
+      };
+    }
+  }
+
+  // Verificar por nombre comercial confirmado en Kiwi Chile (evitando falsos positivos por ingrediente activo genérico)
+  for (const autorizado of KIWI_AUTORIZADO_PRODUCTOS_VERIFICADOS) {
+    if (autorizado.keywords.some((kw) => hasKeywordToken(normProd, kw))) {
       return {
         autorizadoKiwi: true,
         estadoAutorizacionKiwi: 'autorizado',
@@ -418,11 +455,14 @@ export function inferAutorizacionKiwiChile(
     }
   }
 
-  if (esOrganico) {
+  // Nota: La planilla general del SAG no publica columna de cultivos autorizados; muchos productos
+  // (orgánicos o convencionales) solo están autorizados para otros frutales, vides u hortalizas.
+  if (normSubs) {
     return {
-      autorizadoKiwi: true,
-      estadoAutorizacionKiwi: 'autorizado',
-      autorizadoKiwiDetalle: 'Insumo biológico/orgánico con registro SAG vigente apto en Kiwi.',
+      autorizadoKiwi: false,
+      estadoAutorizacionKiwi: 'revisar_etiqueta',
+      autorizadoKiwiDetalle:
+        'Producto registrado en SAG Chile sin confirmación automática para cultivo Kiwi; verifica que la etiqueta vigente liste "Kiwi" y revisa LMR antes de aplicar.',
     };
   }
 
@@ -438,19 +478,12 @@ function enrichSagProducto(p: SagProductoOficial): SagProductoOficial {
     typeof p.carenciaDias === 'number' && typeof p.reingresoHoras === 'number'
       ? { carenciaDias: p.carenciaDias, reingresoHoras: p.reingresoHoras }
       : inferCarenciaReingresoChile(p.sustanciasActivas, p.esOrganico);
-  const kiwiInfo =
-    typeof p.autorizadoKiwi === 'boolean' && p.estadoAutorizacionKiwi
-      ? {
-          autorizadoKiwi: p.autorizadoKiwi,
-          estadoAutorizacionKiwi: p.estadoAutorizacionKiwi,
-          autorizadoKiwiDetalle: p.autorizadoKiwiDetalle,
-        }
-      : inferAutorizacionKiwiChile(
-          p.sustanciasActivas,
-          p.nombreComercial,
-          p.esOrganico,
-          p.categoriaSugerida
-        );
+  const kiwiInfo = inferAutorizacionKiwiChile(
+    p.sustanciasActivas,
+    p.nombreComercial,
+    p.esOrganico,
+    p.categoriaSugerida
+  );
 
   return {
     ...p,

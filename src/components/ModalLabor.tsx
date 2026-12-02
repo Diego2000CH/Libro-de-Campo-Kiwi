@@ -799,7 +799,12 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
                     <input
                       type="text"
                       value={nombreInsumoManual}
-                      onChange={(e) => setNombreInsumoManual(e.target.value)}
+                      onChange={(e) => {
+                        setNombreInsumoManual(e.target.value);
+                        setAutorizadoKiwi(undefined);
+                        setEstadoAutorizacionKiwi(undefined);
+                        setAutorizadoKiwiDetalle('');
+                      }}
                       onFocus={() => {
                         if (sagSuggestions.length > 0) setShowSagDropdown(true);
                       }}
@@ -874,6 +879,11 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
                     const val = e.target.value;
                     setIngredienteManualOverride(val.trim() !== '');
                     setIngredienteActivo(val);
+                    if (!selectedInsumo) {
+                      setAutorizadoKiwi(undefined);
+                      setEstadoAutorizacionKiwi(undefined);
+                      setAutorizadoKiwiDetalle('');
+                    }
                   }}
                   placeholder="Ej. Óxido Cuproso 75% / Ciprodinil + Fludioxonil"
                   className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg text-xs font-medium dark:text-stone-100"
