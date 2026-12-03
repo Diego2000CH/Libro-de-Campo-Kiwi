@@ -2004,8 +2004,8 @@ export const ControlHeladasView: React.FC<ControlHeladasViewProps> = ({
                       <div className="text-[10px] font-bold uppercase text-stone-400">
                         Cuarteles Protegidos
                       </div>
-                      <div className="font-bold text-stone-900 dark:text-stone-100 truncate mt-0.5" title={reg.parcelasNombres.join(', ')}>
-                        {reg.parcelasNombres.join(', ')}
+                      <div className="font-bold text-stone-900 dark:text-stone-100 truncate mt-0.5" title={(reg.parcelasNombres || []).join(', ')}>
+                        {(reg.parcelasNombres || []).join(', ') || 'Todo el predio'}
                       </div>
                       <div className="text-[10px] text-stone-500 dark:text-stone-400 font-mono truncate">
                         {reg.superficieProtegidaHa} ha · {reg.estadoFenologico}

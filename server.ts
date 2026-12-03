@@ -493,8 +493,13 @@ async function startServer() {
       });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Error consultando ingrediente activo';
-      if (message === 'GEMINI_API_KEY_NOT_CONFIGURED') {
-        return res.status(503).json({ ok: false, error: message });
+      if (
+        message === 'GEMINI_API_KEY_NOT_CONFIGURED' ||
+        message.includes('503') ||
+        message.includes('UNAVAILABLE') ||
+        message.includes('429')
+      ) {
+        return res.json({ ok: false, fallback: true, error: message });
       }
       res.status(500).json({ ok: false, error: message });
     }

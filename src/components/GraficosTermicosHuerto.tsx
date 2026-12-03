@@ -54,7 +54,11 @@ export const GraficosTermicosHuerto: React.FC<GraficosTermicosHuertoProps> = ({
     const filtered = registros
       .filter((r) => filtroPeriodo === 'todos' || r.periodicidad === filtroPeriodo)
       .slice()
-      .sort((a, b) => a.fechaInicio.localeCompare(b.fechaInicio) || a.fechaFin.localeCompare(b.fechaFin));
+      .sort(
+        (a, b) =>
+          (a.fechaInicio || '').localeCompare(b.fechaInicio || '') ||
+          (a.fechaFin || a.fechaInicio || '').localeCompare(b.fechaFin || b.fechaInicio || '')
+      );
 
     let acumHF = 0;
     let acumGD = 0;

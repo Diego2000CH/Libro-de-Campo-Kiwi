@@ -1,4 +1,4 @@
-import { AppStateData } from '../types/campo';
+import { AppStateData, RegistroTermicoHuerto } from '../types/campo';
 
 // Credenciales oficiales provistas por el usuario
 export const DEFAULT_BIN_ID = '6ad7b16dffd5d160537cefc6';
@@ -6,6 +6,160 @@ export const DEFAULT_MASTER_KEY = '$2a$10$g/sLJaV5/DFNZaxvcx30vOOjHCH2Zt/2zWfsJ3
 
 const LOCAL_STORAGE_KEY = 'fundo_la_cabana_app_data_v2';
 const SYNC_CONFIG_KEY = 'fundo_la_cabana_cloud_config';
+const JSONBIN_SAFE_MAX_BYTES = 96_000;
+const AUTO_TERMICA_PREFIX = 'auto-om-';
+
+function encodeFuenteCode(fuente?: RegistroTermicoHuerto['fuenteDato']): string {
+  if (fuente === 'Estación Predial') return 'E';
+  if (fuente === 'Manual') return 'M';
+  return 'O';
+}
+
+function decodeFuenteCode(code?: string): RegistroTermicoHuerto['fuenteDato'] {
+  if (code === 'E') return 'Estación Predial';
+  if (code === 'M') return 'Manual';
+  return 'Open-Meteo';
+}
+
+function encodeAutoRow(r: RegistroTermicoHuerto): string {
+  const tMin = typeof r.tempMinC === 'number' && Number.isFinite(r.tempMinC) ? r.tempMinC : '';
+  const tMax = typeof r.tempMaxC === 'number' && Number.isFinite(r.tempMaxC) ? r.tempMaxC : '';
+  const hf = Number.isFinite(r.horasFrioPeriodo) ? r.horasFrioPeriodo : 0;
+  const gd = Number.isFinite(r.gradosDiaPeriodo) ? r.gradosDiaPeriodo : 0;
+  const tBase = typeof r.tempBaseGddC === 'number' && Number.isFinite(r.tempBaseGddC) ? r.tempBaseGddC : 10;
+  return `${r.fechaInicio}|${tMin}|${tMax}|${hf}|${gd}|${tBase}|${encodeFuenteCode(r.fuenteDato)}`;
+}
+
+function decodeAutoRows(compact: string): RegistroTermicoHuerto[] {
+  if (!compact || typeof compact !== 'string') return [];
+  const rows: RegistroTermicoHuerto[] = [];
+  for (const raw of compact.split(';')) {
+    if (!raw) continue;
+    const parts = raw.split('|');
+    const fechaInicio = (parts[0] || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaInicio)) continue;
+    const tMin = parts[1] !== '' && parts[1] !== undefined ? Number(parts[1]) : undefined;
+    const tMax = parts[2] !== '' && parts[2] !== undefined ? Number(parts[2]) : undefined;
+    const hf = Number(parts[3]) || 0;
+    const gd = Number(parts[4]) || 0;
+    const tBase = parts[5] !== '' && parts[5] !== undefined ? Number(parts[5]) : 10;
+    const fuente = decodeFuenteCode(parts[6]);
+
+    rows.push({
+      id: `${AUTO_TERMICA_PREFIX}${fechaInicio}`,
+      periodicidad: 'diario',
+      fechaInicio,
+      fechaFin: fechaInicio,
+      ...(typeof tMin === 'number' && Number.isFinite(tMin) ? { tempMinC: tMin } : {}),
+      ...(typeof tMax === 'number' && Number.isFinite(tMax) ? { tempMaxC: tMax } : {}),
+      tempBaseGddC: Number.isFinite(tBase) ? tBase : 10,
+      diasPeriodo: 1,
+      horasFrioPeriodo: hf,
+      gradosDiaPeriodo: gd,
+      fuenteDato: fuente,
+    });
+  }
+  return rows;
+}
+
+function getUtf8ByteLength(text: string): number {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(text).length;
+  }
+  return text.length;
+}
+
+export function compactStateForJsonBin(data: AppStateData): Record<string, unknown> {
+  const regs = Array.isArray(data.registrosTermicos) ? data.registrosTermicos : [];
+  const manualRegs: RegistroTermicoHuerto[] = [];
+  const autoRegs: RegistroTermicoHuerto[] = [];
+
+  for (const r of regs) {
+    if (r && typeof r.id === 'string' && r.id.startsWith(AUTO_TERMICA_PREFIX)) {
+      autoRegs.push(r);
+    } else if (r) {
+      manualRegs.push(r);
+    }
+  }
+
+  autoRegs.sort((a, b) => (b.fechaInicio || '').localeCompare(a.fechaInicio || ''));
+
+  const buildCandidate = (autoSubset: RegistroTermicoHuerto[], stripPushSubs: boolean): Record<string, unknown> => {
+    const compactStr = autoSubset.map(encodeAutoRow).join(';');
+    const nextHorasFrio = data.horasFrio
+      ? {
+          ...data.horasFrio,
+          ...(compactStr ? { __autoTermicaCompact: compactStr } : {}),
+        }
+      : data.horasFrio;
+
+    const nextAlertaUv =
+      stripPushSubs && data.alertaUvConfig
+        ? { ...data.alertaUvConfig, pushSubscriptions: undefined }
+        : data.alertaUvConfig;
+
+    return {
+      ...data,
+      horasFrio: nextHorasFrio,
+      registrosTermicos: manualRegs,
+      ...(nextAlertaUv ? { alertaUvConfig: nextAlertaUv } : {}),
+      ultimaActualizacion: new Date().toISOString(),
+    };
+  };
+
+  let candidate = buildCandidate(autoRegs, false);
+  if (getUtf8ByteLength(JSON.stringify(candidate)) <= JSONBIN_SAFE_MAX_BYTES) {
+    return candidate;
+  }
+
+  candidate = buildCandidate(autoRegs, true);
+  if (getUtf8ByteLength(JSON.stringify(candidate)) <= JSONBIN_SAFE_MAX_BYTES) {
+    return candidate;
+  }
+
+  // Si aún supera 96KB por historial muy grande, conservar los últimos N días en JSONBin
+  // (Open-Meteo Archive regenera automáticamente los días previos al abrir la app)
+  for (const keepCount of [90, 45, 14, 0]) {
+    candidate = buildCandidate(autoRegs.slice(0, keepCount), true);
+    if (getUtf8ByteLength(JSON.stringify(candidate)) <= JSONBIN_SAFE_MAX_BYTES) {
+      return candidate;
+    }
+  }
+
+  return candidate;
+}
+
+export function expandStateFromJsonBin(raw: AppStateData): AppStateData {
+  if (!raw || typeof raw !== 'object') return raw;
+  const hfAny = raw.horasFrio as (AppStateData['horasFrio'] & { __autoTermicaCompact?: string }) | undefined;
+  if (!hfAny || typeof hfAny.__autoTermicaCompact !== 'string') {
+    return raw;
+  }
+
+  const compactStr = hfAny.__autoTermicaCompact;
+  const { __autoTermicaCompact: _removed, ...cleanHorasFrio } = hfAny;
+  const decodedAuto = decodeAutoRows(compactStr);
+  const existingRegs = Array.isArray(raw.registrosTermicos) ? raw.registrosTermicos : [];
+  const existingIds = new Set(existingRegs.map((r) => r.id));
+
+  const mergedRegs = [...existingRegs];
+  for (const r of decodedAuto) {
+    if (!existingIds.has(r.id)) {
+      mergedRegs.push(r);
+    }
+  }
+  mergedRegs.sort(
+    (a, b) =>
+      (b.fechaInicio || '').localeCompare(a.fechaInicio || '') ||
+      (b.fechaFin || b.fechaInicio || '').localeCompare(a.fechaFin || a.fechaInicio || '')
+  );
+
+  return {
+    ...raw,
+    horasFrio: cleanHorasFrio,
+    registrosTermicos: mergedRegs,
+  };
+}
 
 export interface CloudConfig {
   binId: string;
@@ -49,7 +203,7 @@ export function saveCloudConfig(config: Partial<CloudConfig>): CloudConfig {
   try {
     localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(updated));
   } catch (e) {
-    console.error('Error guardando configuración de nube:', e);
+    console.warn('Error guardando configuración de nube:', e);
   }
   return updated;
 }
@@ -93,9 +247,10 @@ export async function loadDataFromCloud(): Promise<{ data: AppStateData | null; 
 
     const json = await res.json();
     // JSONBin devuelve `{ record: { ... }, metadata: { ... } }`
-    const record = json.record ? json.record : json;
+    const rawRecord = json.record ? json.record : json;
 
-    if (record && record.explotacion) {
+    if (rawRecord && rawRecord.explotacion) {
+      const record = expandStateFromJsonBin(rawRecord as AppStateData);
       saveCloudConfig({
         lastSyncTime: new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
         lastSyncStatus: 'success',
@@ -103,7 +258,7 @@ export async function loadDataFromCloud(): Promise<{ data: AppStateData | null; 
       });
       // Guardar también copia local como respaldo
       saveDataToLocalStorage(record);
-      return { data: record as AppStateData, source: 'cloud' };
+      return { data: record, source: 'cloud' };
     } else {
       // El bin existe pero está vacío o con formato previo
       const local = loadDataFromLocalStorage();
@@ -144,10 +299,7 @@ export async function saveDataToCloud(data: AppStateData): Promise<{ success: bo
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 10000);
 
-    const payload = {
-      ...data,
-      ultimaActualizacion: new Date().toISOString()
-    };
+    const payload = compactStateForJsonBin(data);
 
     const res = await fetch(`https://api.jsonbin.io/v3/b/${binId}`, {
       method: 'PUT',
@@ -161,7 +313,14 @@ export async function saveDataToCloud(data: AppStateData): Promise<{ success: bo
     clearTimeout(timeoutId);
 
     if (!res.ok) {
-      throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+      let detail = res.statusText;
+      try {
+        const errText = await res.text();
+        if (errText) detail = errText;
+      } catch {
+        // Ignorar si no se puede leer el cuerpo
+      }
+      throw new Error(`HTTP ${res.status}: ${detail}`);
     }
 
     saveCloudConfig({
@@ -173,7 +332,7 @@ export async function saveDataToCloud(data: AppStateData): Promise<{ success: bo
     return { success: true };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Error al sincronizar con la nube';
-    console.error('Error guardando en JSONBin:', err);
+    console.warn('No se pudo sincronizar respaldo JSONBin (respaldo local activo):', message);
     saveCloudConfig({
       lastSyncStatus: 'error',
       lastErrorMsg: message
@@ -186,10 +345,10 @@ export function loadDataFromLocalStorage(): AppStateData | null {
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
     if (raw) {
-      return JSON.parse(raw);
+      return expandStateFromJsonBin(JSON.parse(raw) as AppStateData);
     }
   } catch (e) {
-    console.error('Error leyendo localStorage:', e);
+    console.warn('Error leyendo localStorage:', e);
   }
   return null;
 }
@@ -198,6 +357,6 @@ export function saveDataToLocalStorage(data: AppStateData): void {
   try {
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(data));
   } catch (e) {
-    console.error('Error guardando en localStorage:', e);
+    console.warn('Error guardando en localStorage:', e);
   }
 }

@@ -268,10 +268,22 @@ export default function App() {
   );
   const [lastSyncTime, setLastSyncTime] = useState<string | null>(null);
   const [isLoadedInitially, setIsLoadedInitially] = useState(false);
+  const isLoadedInitiallyRef = useRef<boolean>(false);
+  isLoadedInitiallyRef.current = isLoadedInitially;
   const lastSyncedPayloadRef = useRef<string>('');
+  const lastSyncedComparableRef = useRef<string>('');
   const skipNextRemoteSaveRef = useRef<boolean>(false);
   const firebaseSessionActiveRef = useRef<boolean>(false);
   const remoteHydratedRef = useRef<boolean>(false);
+
+  const toComparableStateJson = (data: Partial<AppStateData>): string => {
+    try {
+      const { ultimaActualizacion: _ignored, ...rest } = data as Record<string, unknown>;
+      return JSON.stringify(rest);
+    } catch {
+      return '';
+    }
+  };
   const recordsSnapshotRef = useRef({ inventario, labores, ordenesTrabajo });
   recordsSnapshotRef.current = { inventario, labores, ordenesTrabajo };
   const autoEnrichedFingerprintRef = useRef<string>('');
@@ -644,7 +656,10 @@ export default function App() {
           remoteHydratedRef.current = true;
           const serialized = JSON.stringify(cleanRemoteState);
           lastSyncedPayloadRef.current = serialized;
-          skipNextRemoteSaveRef.current = true;
+          lastSyncedComparableRef.current = toComparableStateJson(cleanRemoteState);
+          if (isLoadedInitiallyRef.current) {
+            skipNextRemoteSaveRef.current = true;
+          }
           applyHydratedState(cleanRemoteState);
           saveDataToLocalStorage(cleanRemoteState);
           setSyncState('synced');
@@ -660,6 +675,7 @@ export default function App() {
           const seedState = buildFullStateData();
           remoteHydratedRef.current = true;
           lastSyncedPayloadRef.current = JSON.stringify(seedState);
+          lastSyncedComparableRef.current = toComparableStateJson(seedState);
           await Promise.allSettled([
             saveOrchardToFirestore(user.uid, seedState),
             fetch('/api/orchard/state', {
@@ -679,12 +695,19 @@ export default function App() {
           (incomingState) => {
             if (!isMounted) return;
             const incomingSerialized = JSON.stringify(incomingState);
-            if (incomingSerialized === lastSyncedPayloadRef.current) {
+            const incomingComparable = toComparableStateJson(incomingState);
+            if (
+              incomingSerialized === lastSyncedPayloadRef.current ||
+              (incomingComparable !== '' && incomingComparable === lastSyncedComparableRef.current)
+            ) {
               return;
             }
             remoteHydratedRef.current = true;
             lastSyncedPayloadRef.current = incomingSerialized;
-            skipNextRemoteSaveRef.current = true;
+            lastSyncedComparableRef.current = incomingComparable;
+            if (isLoadedInitiallyRef.current) {
+              skipNextRemoteSaveRef.current = true;
+            }
             applyHydratedState(incomingState);
             saveDataToLocalStorage(incomingState);
             setSyncState('synced');
@@ -756,7 +779,10 @@ export default function App() {
 
           const d = cloudCleanNeeded ? stripDemoRecords(result.data) : result.data;
           lastSyncedPayloadRef.current = JSON.stringify(d);
-          skipNextRemoteSaveRef.current = true;
+          lastSyncedComparableRef.current = toComparableStateJson(d);
+          if (isLoadedInitiallyRef.current) {
+            skipNextRemoteSaveRef.current = true;
+          }
           applyHydratedState(d);
 
           if (cloudCleanNeeded) {
@@ -790,6 +816,7 @@ export default function App() {
   const persistAllTargets = async (fullData: AppStateData): Promise<'synced' | 'offline' | 'error'> => {
     const serialized = JSON.stringify(fullData);
     lastSyncedPayloadRef.current = serialized;
+    lastSyncedComparableRef.current = toComparableStateJson(fullData);
     saveDataToLocalStorage(fullData);
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -895,6 +922,7 @@ export default function App() {
     if (!isLoadedInitially) return;
     if (isFirstSyncRef.current) {
       isFirstSyncRef.current = false;
+      skipNextRemoteSaveRef.current = false;
       return;
     }
     if (skipNextRemoteSaveRef.current) {

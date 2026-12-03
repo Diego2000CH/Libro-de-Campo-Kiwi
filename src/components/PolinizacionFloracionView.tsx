@@ -1995,7 +1995,7 @@ export const PolinizacionFloracionView: React.FC<PolinizacionFloracionViewProps>
 
                   <div className="text-xs">
                     <span className="font-bold text-stone-700 dark:text-stone-300">Cuarteles tratados: </span>
-                    <span className="text-stone-600 dark:text-stone-400">{a.parcelasNombres.join(', ')}</span>
+                    <span className="text-stone-600 dark:text-stone-400">{(a.parcelasNombres || []).join(', ') || '—'}</span>
                   </div>
 
                   <div className="grid grid-cols-3 gap-2 text-xs">

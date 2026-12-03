@@ -687,7 +687,7 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
         if (fenEstadoFiltro !== 'todos' && est !== fenEstadoFiltro) return false;
         return true;
       })
-      .sort((a, b) => a.fecha.localeCompare(b.fecha));
+      .sort((a, b) => (a.fecha || '').localeCompare(b.fecha || ''));
   }, [fenologia, fenParcelaFiltro, fenEstadoFiltro]);
 
   // Polinización handlers
@@ -740,7 +740,11 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
     return registrosTermicos
       .filter((r) => filtroTablaTermica === 'todos' || r.periodicidad === filtroTablaTermica)
       .slice()
-      .sort((a, b) => b.fechaInicio.localeCompare(a.fechaInicio) || b.fechaFin.localeCompare(a.fechaFin));
+      .sort(
+        (a, b) =>
+          (b.fechaInicio || '').localeCompare(a.fechaInicio || '') ||
+          (b.fechaFin || b.fechaInicio || '').localeCompare(a.fechaFin || a.fechaInicio || '')
+      );
   }, [registrosTermicos, filtroTablaTermica]);
 
   const formatFechaBonita = (iso?: string) => {

@@ -559,7 +559,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="text-[11px] text-stone-600 dark:text-stone-400 truncate">
                 Programada: <strong className="font-mono">{proximaOrdenPendiente.fechaProgramada}</strong> ·{' '}
                 {proximaOrdenPendiente.nombreInsumo} · {proximaOrdenPendiente.superficieTotalHa} ha (
-                {proximaOrdenPendiente.parcelasNombres.join(', ')})
+                {(proximaOrdenPendiente.parcelasNombres || []).join(', ') || 'Predio General'})
               </div>
             </div>
             <button

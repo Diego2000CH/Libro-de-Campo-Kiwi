@@ -278,7 +278,7 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
     return eventualidades
       .filter((ev) => (filtroAnio === 'todos' ? true : String(ev.anio) === filtroAnio))
       .filter((ev) => (filtroTipoEv === 'todos' ? true : ev.tipo === filtroTipoEv))
-      .sort((a, b) => b.fecha.localeCompare(a.fecha));
+      .sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
   }, [eventualidades, filtroAnio, filtroTipoEv]);
 
   const statsEventualidades = useMemo(() => {
