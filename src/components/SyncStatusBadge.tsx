@@ -1,17 +1,43 @@
 import React, { useState } from 'react';
-import { Cloud, CloudCheck, CloudOff, RefreshCw, AlertCircle, CheckCircle2, ShieldCheck, KeyRound, Database } from 'lucide-react';
-import { CloudConfig, getCloudConfig, saveCloudConfig } from '../services/cloudSync';
+import {
+  Cloud,
+  CloudCheck,
+  CloudOff,
+  RefreshCw,
+  AlertCircle,
+  CheckCircle2,
+  ShieldCheck,
+  KeyRound,
+  Database,
+  HardDrive,
+} from 'lucide-react';
+import {
+  CloudConfig,
+  getCloudConfig,
+  saveCloudConfig,
+  type StorageCompressionStats,
+} from '../services/cloudSync';
 
 interface SyncStatusBadgeProps {
   syncState: 'idle' | 'loading' | 'saving' | 'synced' | 'error' | 'offline';
   lastSyncTime: string | null;
   onForceSync: () => Promise<void>;
+  getStorageStats?: () => StorageCompressionStats;
+  isGoogleCloudConnected?: boolean;
+}
+
+function formatKb(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  return kb >= 1024 ? `${(kb / 1024).toFixed(2)} MB` : `${kb.toFixed(1)} KB`;
 }
 
 export const SyncStatusBadge: React.FC<SyncStatusBadgeProps> = ({
   syncState,
   lastSyncTime,
-  onForceSync
+  onForceSync,
+  getStorageStats,
+  isGoogleCloudConnected = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [config, setConfig] = useState<CloudConfig>(getCloudConfig);
@@ -19,19 +45,23 @@ export const SyncStatusBadge: React.FC<SyncStatusBadgeProps> = ({
   const [editMasterKey, setEditMasterKey] = useState(config.masterKey);
   const [isSavingConfig, setIsSavingConfig] = useState(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
+  const [storageStats, setStorageStats] = useState<StorageCompressionStats | null>(null);
 
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSavingConfig(true);
     const updated = saveCloudConfig({
       binId: editBinId.trim(),
-      masterKey: editMasterKey.trim()
+      masterKey: editMasterKey.trim(),
     });
     setConfig(updated);
     setSaveSuccessMsg('¡Credenciales de Nube guardadas!');
     setTimeout(() => setSaveSuccessMsg(null), 3000);
     setIsSavingConfig(false);
     await onForceSync();
+    if (getStorageStats) {
+      setStorageStats(getStorageStats());
+    }
   };
 
   const getBadgeContent = () => {
@@ -94,17 +124,20 @@ export const SyncStatusBadge: React.FC<SyncStatusBadgeProps> = ({
         type="button"
         onClick={() => {
           setConfig(getCloudConfig());
+          if (getStorageStats) {
+            setStorageStats(getStorageStats());
+          }
           setIsOpen(true);
         }}
         className="cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500 rounded-full"
-        title="Ver estado de sincronización en la Nube"
+        title="Ver estado de sincronización y memoria disponible"
       >
         {getBadgeContent()}
       </button>
 
       {isOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-stone-900/60 dark:bg-black/70 backdrop-blur-xs">
-          <div className="bg-white dark:bg-stone-900 rounded-2xl shadow-2xl max-w-md w-full border border-stone-200 dark:border-stone-800 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+          <div className="bg-white dark:bg-stone-900 rounded-2xl shadow-2xl max-w-md w-full border border-stone-200 dark:border-stone-800 overflow-hidden max-h-[92vh] flex flex-col animate-in fade-in zoom-in-95 duration-150">
             {/* Header modal */}
             <div className="bg-gradient-to-r from-emerald-950 to-stone-900 text-white p-5 flex items-center justify-between">
               <div className="flex items-center gap-3">
@@ -112,8 +145,8 @@ export const SyncStatusBadge: React.FC<SyncStatusBadgeProps> = ({
                   <Database className="w-5 h-5 text-emerald-300" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-base">Sincronización en la Nube 24/7</h3>
-                  <p className="text-xs text-emerald-200">Base de Datos Centralizada Fundo La Cabaña</p>
+                  <h3 className="font-bold text-base">Sincronización & Memoria Gratuita</h3>
+                  <p className="text-xs text-emerald-200">Compresión Gzip + IndexedDB + Nube</p>
                 </div>
               </div>
               <button
@@ -125,16 +158,71 @@ export const SyncStatusBadge: React.FC<SyncStatusBadgeProps> = ({
             </div>
 
             {/* Contenido */}
-            <div className="p-5 space-y-4 text-xs">
+            <div className="p-5 space-y-4 text-xs overflow-y-auto">
               <div className="bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3.5 text-emerald-950 dark:text-emerald-100 flex items-start gap-2.5">
                 <ShieldCheck className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
                 <div className="space-y-1">
-                  <p className="font-bold text-emerald-900 dark:text-emerald-200">Sincronización Multidispositivo Activa</p>
+                  <p className="font-bold text-emerald-900 dark:text-emerald-200">Compresión Activa Sin Costo</p>
                   <p className="text-emerald-800 dark:text-emerald-300 text-[11px] leading-relaxed">
-                    Tus registros se guardan instantáneamente en tu dispositivo y se replican en la nube (Firebase / Cloud SQL y respaldo JSONBin).
+                    Tus datos se comprimen con Gzip antes de subir a JSONBin (hasta ~5 veces más capacidad gratuita) y en tu dispositivo se guardan en IndexedDB (cientos de MB libres).
                   </p>
                 </div>
               </div>
+
+              {storageStats && (
+                <div className="bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700 rounded-xl p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-stone-800 dark:text-stone-200 flex items-center gap-1.5">
+                      <HardDrive className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                      Uso de Memoria Actual
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-200 font-bold text-[10px]">
+                      -{storageStats.compressionRatioPct}% comprimido
+                    </span>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-stone-600 dark:text-stone-400">
+                        Nube JSONBin (Gzip vs 100 KB gratis):
+                      </span>
+                      <span className="font-mono font-bold text-stone-800 dark:text-stone-100 tabular-nums">
+                        {formatKb(storageStats.gzipJsonBinBytes)} / 100 KB ({storageStats.jsonBinUsagePct}%)
+                      </span>
+                    </div>
+                    <div className="w-full h-2 bg-stone-200 dark:bg-stone-700 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          storageStats.jsonBinUsagePct > 85
+                            ? 'bg-rose-600'
+                            : storageStats.jsonBinUsagePct > 60
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-600'
+                        }`}
+                        style={{ width: `${Math.max(4, storageStats.jsonBinUsagePct)}%` }}
+                      />
+                    </div>
+                    <div className="text-[10px] text-stone-500 dark:text-stone-400 font-mono tabular-nums">
+                      Tamaño real sin comprimir: {formatKb(storageStats.rawJsonBytes)} → Comprimido: {formatKb(storageStats.gzipJsonBinBytes)}
+                    </div>
+                  </div>
+
+                  <div className="pt-1.5 border-t border-stone-200 dark:border-stone-700 space-y-1 text-[11px]">
+                    <div className="flex justify-between">
+                      <span className="text-stone-500 dark:text-stone-400">Respaldo dispositivo (IndexedDB):</span>
+                      <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                        {storageStats.indexedDbSupported ? 'Activo (+500 MB gratis)' : 'LocalStorage (5 MB)'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-500 dark:text-stone-400">Cloud SQL PostgreSQL + Firestore:</span>
+                      <span className={`font-bold ${isGoogleCloudConnected ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
+                        {isGoogleCloudConnected ? 'Conectado (Alta capacidad)' : 'Inicia sesión con Google para activar GB gratis'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className="space-y-2 bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700 rounded-xl p-3.5">
                 <div className="flex justify-between items-center py-1 border-b border-stone-200 dark:border-stone-700">
@@ -162,7 +250,7 @@ export const SyncStatusBadge: React.FC<SyncStatusBadgeProps> = ({
                 </div>
                 <div className="flex justify-between items-center py-1">
                   <span className="text-stone-500 dark:text-stone-400 font-medium">Servidores Nube:</span>
-                  <span className="font-mono text-stone-700 dark:text-stone-200">Firestore / SQL + JSONBin</span>
+                  <span className="font-mono text-stone-700 dark:text-stone-200">Firestore / SQL + JSONBin Gzip</span>
                 </div>
                 {config.lastErrorMsg && syncState === 'error' && (
                   <div className="mt-1 p-2 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-[11px] text-rose-800 dark:text-rose-200">
@@ -213,6 +301,7 @@ export const SyncStatusBadge: React.FC<SyncStatusBadgeProps> = ({
                     type="button"
                     onClick={async () => {
                       await onForceSync();
+                      if (getStorageStats) setStorageStats(getStorageStats());
                       setSaveSuccessMsg('Sincronización forzada completada.');
                       setTimeout(() => setSaveSuccessMsg(null), 2500);
                     }}

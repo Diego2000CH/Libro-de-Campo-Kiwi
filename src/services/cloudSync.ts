@@ -1,4 +1,10 @@
+import { gzipSync, gunzipSync, strFromU8, strToU8 } from 'fflate';
 import { AppStateData, RegistroTermicoHuerto } from '../types/campo';
+import {
+  isIndexedDbAvailable,
+  loadStateFromIndexedDb,
+  saveStateToIndexedDb,
+} from '../utils/indexedDbStorage';
 
 // Credenciales oficiales provistas por el usuario
 export const DEFAULT_BIN_ID = '6ad7b16dffd5d160537cefc6';
@@ -8,6 +14,53 @@ const LOCAL_STORAGE_KEY = 'fundo_la_cabana_app_data_v2';
 const SYNC_CONFIG_KEY = 'fundo_la_cabana_cloud_config';
 const JSONBIN_SAFE_MAX_BYTES = 96_000;
 const AUTO_TERMICA_PREFIX = 'auto-om-';
+const GZIP_ENVELOPE_FORMAT = 'flc_gz_v1';
+
+interface JsonBinGzipEnvelope {
+  __format: typeof GZIP_ENVELOPE_FORMAT;
+  explotacion: {
+    id: string;
+    nombreFundo: string;
+  };
+  ultimaActualizacion?: string;
+  rawBytes?: number;
+  gzB64: string;
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined' && typeof btoa === 'undefined') {
+    return Buffer.from(bytes).toString('base64');
+  }
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8(b64: string): Uint8Array {
+  if (typeof Buffer !== 'undefined' && typeof atob === 'undefined') {
+    return new Uint8Array(Buffer.from(b64, 'base64'));
+  }
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export function compressJsonToGzipB64(jsonStr: string): string {
+  const compressed = gzipSync(strToU8(jsonStr), { level: 9 });
+  return uint8ToBase64(compressed);
+}
+
+export function decompressJsonFromGzipB64(gzB64: string): string {
+  const bytes = base64ToUint8(gzB64);
+  return strFromU8(gunzipSync(bytes));
+}
 
 function encodeFuenteCode(fuente?: RegistroTermicoHuerto['fuenteDato']): string {
   if (fuente === 'Estación Predial') return 'E';
@@ -62,14 +115,38 @@ function decodeAutoRows(compact: string): RegistroTermicoHuerto[] {
   return rows;
 }
 
-function getUtf8ByteLength(text: string): number {
+export function getUtf8ByteLength(text: string): number {
   if (typeof TextEncoder !== 'undefined') {
     return new TextEncoder().encode(text).length;
   }
   return text.length;
 }
 
-export function compactStateForJsonBin(data: AppStateData): Record<string, unknown> {
+function stripLargePhotoDataUrls(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(stripLargePhotoDataUrls);
+  }
+  if (value !== null && typeof value === 'object') {
+    const copy: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (
+        (k === 'fotoEvidenciaDataUrl' || k === 'evidenciaFotoDataUrl') &&
+        typeof v === 'string' &&
+        v.length > 2000
+      ) {
+        continue;
+      }
+      copy[k] = stripLargePhotoDataUrls(v);
+    }
+    return copy;
+  }
+  return value;
+}
+
+export function compactStateForJsonBin(
+  data: AppStateData,
+  options?: { keepAutoCount?: number; stripPushSubs?: boolean; stripPhotos?: boolean }
+): Record<string, unknown> {
   const regs = Array.isArray(data.registrosTermicos) ? data.registrosTermicos : [];
   const manualRegs: RegistroTermicoHuerto[] = [];
   const autoRegs: RegistroTermicoHuerto[] = [];
@@ -84,49 +161,96 @@ export function compactStateForJsonBin(data: AppStateData): Record<string, unkno
 
   autoRegs.sort((a, b) => (b.fechaInicio || '').localeCompare(a.fechaInicio || ''));
 
-  const buildCandidate = (autoSubset: RegistroTermicoHuerto[], stripPushSubs: boolean): Record<string, unknown> => {
-    const compactStr = autoSubset.map(encodeAutoRow).join(';');
-    const nextHorasFrio = data.horasFrio
-      ? {
-          ...data.horasFrio,
-          ...(compactStr ? { __autoTermicaCompact: compactStr } : {}),
-        }
-      : data.horasFrio;
+  const subset =
+    typeof options?.keepAutoCount === 'number'
+      ? autoRegs.slice(0, options.keepAutoCount)
+      : autoRegs;
+  const compactStr = subset.map(encodeAutoRow).join(';');
 
-    const nextAlertaUv =
-      stripPushSubs && data.alertaUvConfig
-        ? { ...data.alertaUvConfig, pushSubscriptions: undefined }
-        : data.alertaUvConfig;
+  const nextHorasFrio = data.horasFrio
+    ? {
+        ...data.horasFrio,
+        ...(compactStr ? { __autoTermicaCompact: compactStr } : {}),
+      }
+    : data.horasFrio;
 
+  const nextAlertaUv =
+    options?.stripPushSubs && data.alertaUvConfig
+      ? { ...data.alertaUvConfig, pushSubscriptions: undefined }
+      : data.alertaUvConfig;
+
+  const basePayload: Record<string, unknown> = {
+    ...data,
+    horasFrio: nextHorasFrio,
+    registrosTermicos: manualRegs,
+    ...(nextAlertaUv ? { alertaUvConfig: nextAlertaUv } : {}),
+    ultimaActualizacion: data.ultimaActualizacion || new Date().toISOString(),
+  };
+
+  return options?.stripPhotos
+    ? (stripLargePhotoDataUrls(basePayload) as Record<string, unknown>)
+    : basePayload;
+}
+
+export function packJsonBinEnvelope(data: AppStateData): Record<string, unknown> {
+  const makeEnvelope = (candidate: Record<string, unknown>): JsonBinGzipEnvelope => {
+    const json = JSON.stringify(candidate);
+    const rawBytes = getUtf8ByteLength(json);
+    const gzB64 = compressJsonToGzipB64(json);
     return {
-      ...data,
-      horasFrio: nextHorasFrio,
-      registrosTermicos: manualRegs,
-      ...(nextAlertaUv ? { alertaUvConfig: nextAlertaUv } : {}),
-      ultimaActualizacion: new Date().toISOString(),
+      __format: GZIP_ENVELOPE_FORMAT,
+      explotacion: {
+        id: data.explotacion?.id || 'exp-huerto-real',
+        nombreFundo: data.explotacion?.nombreFundo || 'Mi Huerto de Kiwis',
+      },
+      ultimaActualizacion:
+        typeof candidate.ultimaActualizacion === 'string'
+          ? candidate.ultimaActualizacion
+          : new Date().toISOString(),
+      rawBytes,
+      gzB64,
     };
   };
 
-  let candidate = buildCandidate(autoRegs, false);
-  if (getUtf8ByteLength(JSON.stringify(candidate)) <= JSONBIN_SAFE_MAX_BYTES) {
-    return candidate;
+  // Nivel 1: 100% de los datos sin pérdida comprimidos con Gzip (nivel 9)
+  const fullCompact = compactStateForJsonBin(data);
+  let envelope = makeEnvelope(fullCompact);
+  if (getUtf8ByteLength(JSON.stringify(envelope)) <= JSONBIN_SAFE_MAX_BYTES) {
+    return envelope as unknown as Record<string, unknown>;
   }
 
-  candidate = buildCandidate(autoRegs, true);
-  if (getUtf8ByteLength(JSON.stringify(candidate)) <= JSONBIN_SAFE_MAX_BYTES) {
-    return candidate;
-  }
-
-  // Si aún supera 96KB por historial muy grande, conservar los últimos N días en JSONBin
-  // (Open-Meteo Archive regenera automáticamente los días previos al abrir la app)
-  for (const keepCount of [90, 45, 14, 0]) {
-    candidate = buildCandidate(autoRegs.slice(0, keepCount), true);
-    if (getUtf8ByteLength(JSON.stringify(candidate)) <= JSONBIN_SAFE_MAX_BYTES) {
-      return candidate;
+  // Nivel 2: Conservar todo salvo recortar caché Open-Meteo antigua si supera 96KB incluso comprimido
+  for (const keepCount of [180, 90, 30, 0]) {
+    envelope = makeEnvelope(
+      compactStateForJsonBin(data, { keepAutoCount: keepCount, stripPushSubs: true })
+    );
+    if (getUtf8ByteLength(JSON.stringify(envelope)) <= JSONBIN_SAFE_MAX_BYTES) {
+      return envelope as unknown as Record<string, unknown>;
     }
   }
 
-  return candidate;
+  // Nivel 3: Último recurso solo para el espejo JSONBin (IndexedDB/Cloud SQL/Firestore conservan fotos)
+  envelope = makeEnvelope(
+    compactStateForJsonBin(data, { keepAutoCount: 0, stripPushSubs: true, stripPhotos: true })
+  );
+  return envelope as unknown as Record<string, unknown>;
+}
+
+export function unpackJsonBinRecord(rawRecord: unknown): AppStateData | null {
+  if (!rawRecord || typeof rawRecord !== 'object') return null;
+  const obj = rawRecord as Record<string, unknown>;
+
+  if (obj.__format === GZIP_ENVELOPE_FORMAT && typeof obj.gzB64 === 'string') {
+    const jsonStr = decompressJsonFromGzipB64(obj.gzB64);
+    const parsed = JSON.parse(jsonStr) as AppStateData;
+    return expandStateFromJsonBin(parsed);
+  }
+
+  if (obj.explotacion) {
+    return expandStateFromJsonBin(obj as unknown as AppStateData);
+  }
+
+  return null;
 }
 
 export function expandStateFromJsonBin(raw: AppStateData): AppStateData {
@@ -158,6 +282,46 @@ export function expandStateFromJsonBin(raw: AppStateData): AppStateData {
     ...raw,
     horasFrio: cleanHorasFrio,
     registrosTermicos: mergedRegs,
+  };
+}
+
+export interface StorageCompressionStats {
+  rawJsonBytes: number;
+  compactJsonBytes: number;
+  gzipJsonBinBytes: number;
+  compressionRatioPct: number;
+  jsonBinLimitBytes: number;
+  jsonBinUsagePct: number;
+  firestoreLimitBytes: number;
+  firestoreUsagePct: number;
+  indexedDbSupported: boolean;
+}
+
+export function measureStorageStats(data: AppStateData): StorageCompressionStats {
+  const rawJsonBytes = getUtf8ByteLength(JSON.stringify(data));
+  const compactJsonBytes = getUtf8ByteLength(JSON.stringify(compactStateForJsonBin(data)));
+  const envelope = packJsonBinEnvelope(data);
+  const gzipJsonBinBytes = getUtf8ByteLength(JSON.stringify(envelope));
+  const compressionRatioPct =
+    rawJsonBytes > 0
+      ? Math.max(0, Math.round(((rawJsonBytes - gzipJsonBinBytes) / rawJsonBytes) * 100))
+      : 0;
+
+  const jsonBinLimitBytes = 102_400; // 100 KB
+  const firestoreLimitBytes = 1_048_576; // 1 MB
+  const effectiveFirestoreBytes =
+    rawJsonBytes > 850_000 ? compactJsonBytes : rawJsonBytes;
+
+  return {
+    rawJsonBytes,
+    compactJsonBytes,
+    gzipJsonBinBytes,
+    compressionRatioPct,
+    jsonBinLimitBytes,
+    jsonBinUsagePct: Math.min(100, Math.round((gzipJsonBinBytes / jsonBinLimitBytes) * 100)),
+    firestoreLimitBytes,
+    firestoreUsagePct: Math.min(100, Math.round((effectiveFirestoreBytes / firestoreLimitBytes) * 100)),
+    indexedDbSupported: isIndexedDbAvailable(),
   };
 }
 
@@ -209,7 +373,7 @@ export function saveCloudConfig(config: Partial<CloudConfig>): CloudConfig {
 }
 
 /**
- * Carga los datos desde la Nube (JSONBin.io)
+ * Carga los datos desde la Nube (JSONBin.io con descompresión Gzip automática)
  */
 export async function loadDataFromCloud(): Promise<{ data: AppStateData | null; source: 'cloud' | 'local'; offline?: boolean; error?: string }> {
   const config = getCloudConfig();
@@ -217,17 +381,16 @@ export async function loadDataFromCloud(): Promise<{ data: AppStateData | null; 
   const masterKey = config.masterKey.trim();
 
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    const local = loadDataFromLocalStorage();
+    const local = await loadDataFromDeviceStorage();
     return { data: local, source: 'local', offline: true, error: 'Sin conexión a internet (usando respaldo local)' };
   }
 
   if (!binId) {
-    const local = loadDataFromLocalStorage();
+    const local = await loadDataFromDeviceStorage();
     return { data: local, source: 'local', error: 'No hay Bin ID configurado' };
   }
 
   try {
-    // Timeout de 9 segundos para terrenos con conectividad móvil lenta
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 9000);
 
@@ -246,22 +409,19 @@ export async function loadDataFromCloud(): Promise<{ data: AppStateData | null; 
     }
 
     const json = await res.json();
-    // JSONBin devuelve `{ record: { ... }, metadata: { ... } }`
     const rawRecord = json.record ? json.record : json;
+    const record = unpackJsonBinRecord(rawRecord);
 
-    if (rawRecord && rawRecord.explotacion) {
-      const record = expandStateFromJsonBin(rawRecord as AppStateData);
+    if (record && record.explotacion) {
       saveCloudConfig({
         lastSyncTime: new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
         lastSyncStatus: 'success',
         lastErrorMsg: undefined
       });
-      // Guardar también copia local como respaldo
       saveDataToLocalStorage(record);
       return { data: record, source: 'cloud' };
     } else {
-      // El bin existe pero está vacío o con formato previo
-      const local = loadDataFromLocalStorage();
+      const local = await loadDataFromDeviceStorage();
       return { data: local, source: 'local', error: 'El bin en la nube no contiene datos estructurados del fundo' };
     }
   } catch (err: unknown) {
@@ -271,16 +431,15 @@ export async function loadDataFromCloud(): Promise<{ data: AppStateData | null; 
       lastSyncStatus: 'error',
       lastErrorMsg: message
     });
-    const local = loadDataFromLocalStorage();
+    const local = await loadDataFromDeviceStorage();
     return { data: local, source: 'local', error: message };
   }
 }
 
 /**
- * Guarda los datos en la Nube (JSONBin.io) y en LocalStorage
+ * Guarda los datos en la Nube (JSONBin.io comprimido Gzip) y en IndexedDB + LocalStorage
  */
 export async function saveDataToCloud(data: AppStateData): Promise<{ success: boolean; offline?: boolean; error?: string }> {
-  // Primero guardamos siempre en localStorage de forma instantánea
   saveDataToLocalStorage(data);
 
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -299,7 +458,7 @@ export async function saveDataToCloud(data: AppStateData): Promise<{ success: bo
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 10000);
 
-    const payload = compactStateForJsonBin(data);
+    const payload = packJsonBinEnvelope(data);
 
     const res = await fetch(`https://api.jsonbin.io/v3/b/${binId}`, {
       method: 'PUT',
@@ -318,7 +477,7 @@ export async function saveDataToCloud(data: AppStateData): Promise<{ success: bo
         const errText = await res.text();
         if (errText) detail = errText;
       } catch {
-        // Ignorar si no se puede leer el cuerpo
+        // Ignorar
       }
       throw new Error(`HTTP ${res.status}: ${detail}`);
     }
@@ -345,7 +504,7 @@ export function loadDataFromLocalStorage(): AppStateData | null {
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
     if (raw) {
-      return expandStateFromJsonBin(JSON.parse(raw) as AppStateData);
+      return unpackJsonBinRecord(JSON.parse(raw));
     }
   } catch (e) {
     console.warn('Error leyendo localStorage:', e);
@@ -353,10 +512,34 @@ export function loadDataFromLocalStorage(): AppStateData | null {
   return null;
 }
 
+export async function loadDataFromDeviceStorage(): Promise<AppStateData | null> {
+  const lsData = loadDataFromLocalStorage();
+  const idbRaw = await loadStateFromIndexedDb();
+  const idbData = idbRaw ? expandStateFromJsonBin(idbRaw) : null;
+
+  if (lsData && !idbData) return lsData;
+  if (idbData && !lsData) return idbData;
+  if (!lsData && !idbData) return null;
+
+  const tsLs = Date.parse(lsData?.ultimaActualizacion || '') || 0;
+  const tsIdb = Date.parse(idbData?.ultimaActualizacion || '') || 0;
+  return tsIdb >= tsLs ? idbData : lsData;
+}
+
 export function saveDataToLocalStorage(data: AppStateData): void {
+  // Siempre persistir en IndexedDB (cientos de MB libres en iPhone/Desktop)
+  void saveStateToIndexedDb(data);
+
+  // Espejo rápido en localStorage; si supera el límite (~5MB), guardar versión compacta
   try {
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(data));
-  } catch (e) {
-    console.warn('Error guardando en localStorage:', e);
+    const json = JSON.stringify(data);
+    localStorage.setItem(LOCAL_STORAGE_KEY, json);
+  } catch {
+    try {
+      const compactEnvelope = packJsonBinEnvelope(data);
+      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(compactEnvelope));
+    } catch (e) {
+      console.warn('localStorage lleno; los datos siguen guardados en IndexedDB y en la nube:', e);
+    }
   }
 }

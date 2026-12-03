@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { isInsumoStockBajoActivo } from '../utils/alertasHuerto';
 import { NumericInput } from './NumericInput';
+import { roundAgroDecimal } from '../utils/numberPrecision';
 
 interface MaterialesRiegoViewProps {
   inventario: InsumoInventario[];
@@ -299,7 +300,7 @@ export const MaterialesRiegoView: React.FC<MaterialesRiegoViewProps> = ({
     const item = inventario.find((i) => i.id === id);
     const monto = Number(cantidadReponer);
     if (!item || !Number.isFinite(monto) || monto <= 0) return;
-    const nuevoStock = Number((item.stockActual + monto).toFixed(2));
+    const nuevoStock = roundAgroDecimal(item.stockActual + monto, 4);
     onUpdateInsumo({
       ...item,
       stockActual: nuevoStock,
@@ -660,11 +661,11 @@ export const MaterialesRiegoView: React.FC<MaterialesRiegoViewProps> = ({
             <div>
               <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Cantidad a Ingresar en Stock:</label>
               <NumericInput
-                step="0.5"
+                step="any"
                 value={cantidadReponer}
                 onValueChange={setCantidadReponer}
-                className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-base text-blue-950 dark:text-blue-100"
-                min="0.1"
+                className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-base text-blue-950 dark:text-blue-100 tabular-nums"
+                min="0.0001"
                 required
               />
             </div>
@@ -859,18 +860,18 @@ export const MaterialesRiegoView: React.FC<MaterialesRiegoViewProps> = ({
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Stock Inicial:</label>
                   <NumericInput
-                    step="0.1"
+                    step="any"
                     min="0"
                     value={formMaterial.stockActual}
                     onValueChange={(val) => setFormMaterial({ ...formMaterial, stockActual: val })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold dark:text-stone-100"
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold dark:text-stone-100 tabular-nums"
                     required
                   />
                 </div>
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Stock Mínimo:</label>
                   <NumericInput
-                    step="0.1"
+                    step="any"
                     min="0"
                     value={formMaterial.stockMinimo}
                     onValueChange={(val) => setFormMaterial({ ...formMaterial, stockMinimo: val })}
@@ -1104,18 +1105,18 @@ export const MaterialesRiegoView: React.FC<MaterialesRiegoViewProps> = ({
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Stock Actual:</label>
                   <NumericInput
-                    step="0.1"
+                    step="any"
                     min="0"
                     value={formMaterial.stockActual}
                     onValueChange={(val) => setFormMaterial({ ...formMaterial, stockActual: val })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-blue-950 dark:text-blue-100"
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-blue-950 dark:text-blue-100 tabular-nums"
                     required
                   />
                 </div>
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Stock Mínimo:</label>
                   <NumericInput
-                    step="0.1"
+                    step="any"
                     min="0"
                     value={formMaterial.stockMinimo}
                     onValueChange={(val) => setFormMaterial({ ...formMaterial, stockMinimo: val })}

@@ -1,15 +1,8 @@
 import { User } from 'firebase/auth';
-import {
-  doc,
-  getDoc,
-  getDocFromServer,
-  onSnapshot,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-} from 'firebase/firestore';
+import { doc, getDoc, getDocFromServer, onSnapshot, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { AppStateData } from '../types/campo';
 import { auth, db } from './firebase';
+import { compactStateForJsonBin, expandStateFromJsonBin, getUtf8ByteLength } from '../services/cloudSync';
 
 export enum OperationType {
   CREATE = 'create',
@@ -146,7 +139,7 @@ export async function loadOrchardFromFirestore(uid: string): Promise<AppStateDat
     if (!snap.exists()) return null;
     const data = snap.data();
     if (data && data.stateData && typeof data.stateData === 'object') {
-      return data.stateData as AppStateData;
+      return expandStateFromJsonBin(data.stateData as AppStateData);
     }
     return null;
   } catch (error) {
@@ -178,7 +171,16 @@ export async function saveOrchardToFirestore(
       ? state.explotacion.longitud
       : -72.461085;
 
-  const cleanStateData = stripUndefined({ ...state }) as unknown as Record<string, unknown>;
+  let preparedState: Record<string, unknown> = stripUndefined({ ...state }) as unknown as Record<string, unknown>;
+  if (getUtf8ByteLength(JSON.stringify(preparedState)) > 800_000) {
+    preparedState = stripUndefined(compactStateForJsonBin(state));
+  }
+  if (getUtf8ByteLength(JSON.stringify(preparedState)) > 960_000) {
+    preparedState = stripUndefined(
+      compactStateForJsonBin(state, { keepAutoCount: 60, stripPushSubs: true, stripPhotos: true })
+    );
+  }
+  const cleanStateData = preparedState;
 
   try {
     const snap = await getDoc(ref);
@@ -221,7 +223,7 @@ export function subscribeToOrchard(
       if (snapshot.exists()) {
         const data = snapshot.data();
         if (data?.stateData && typeof data.stateData === 'object') {
-          onState(data.stateData as AppStateData);
+          onState(expandStateFromJsonBin(data.stateData as AppStateData));
         }
       }
     },

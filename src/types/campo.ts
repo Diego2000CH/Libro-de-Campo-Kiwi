@@ -286,6 +286,7 @@ export interface InsumoInventario {
   especificacionTecnica?: string;
   ubicacionBodega?: string;
   observaciones?: string;
+  codigoQR?: string;
   consumoHistoricoAcumulado: number;
 }
 

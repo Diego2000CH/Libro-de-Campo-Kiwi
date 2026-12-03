@@ -40,6 +40,7 @@ import {
 } from 'lucide-react';
 import { ModuloPestanaId, UsuarioPredio } from '../types/campo';
 import { SyncStatusBadge } from './SyncStatusBadge';
+import type { StorageCompressionStats } from '../services/cloudSync';
 import { PWAInstallButton } from './PWAInstallButton';
 import { CLIENT_APP_BUILD_ID } from './PWAUpdatePrompt';
 import {
@@ -71,6 +72,8 @@ interface NavbarProps {
   syncState: 'idle' | 'loading' | 'saving' | 'synced' | 'error' | 'offline';
   lastSyncTime: string | null;
   onForceSync: () => Promise<void>;
+  getStorageStats?: () => StorageCompressionStats;
+  isGoogleCloudConnected?: boolean;
   onOpenResetModal?: () => void;
   alertasProactivasCount?: number;
   alertaHeladaActiva?: boolean;
@@ -95,6 +98,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   syncState,
   lastSyncTime,
   onForceSync,
+  getStorageStats,
+  isGoogleCloudConnected = false,
   onOpenResetModal,
   alertasProactivasCount = 0,
   alertaHeladaActiva = false,
@@ -194,6 +199,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               syncState={syncState}
               lastSyncTime={lastSyncTime}
               onForceSync={onForceSync}
+              getStorageStats={getStorageStats}
+              isGoogleCloudConnected={isGoogleCloudConnected}
             />
 
             {/* Selector de Usuario Activo & Perfil (SIN cambio rápido sin clave) */}

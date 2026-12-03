@@ -86,9 +86,12 @@ import {
 } from './utils/storage';
 import { 
   loadDataFromCloud, 
+  loadDataFromDeviceStorage,
+  measureStorageStats,
   saveDataToCloud,
   saveDataToLocalStorage
 } from './services/cloudSync';
+import { roundAgroDecimal } from './utils/numberPrecision';
 import { normalizarCondicionHorasFrio } from './utils/agroClimaCalculos';
 import {
   getChileTodayISO,
@@ -748,8 +751,14 @@ export default function App() {
     let isMounted = true;
     async function inicializarNube() {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        setSyncState('offline');
-        if (isMounted) setIsLoadedInitially(true);
+        const offlineDeviceData = await loadDataFromDeviceStorage();
+        if (isMounted && offlineDeviceData && offlineDeviceData.explotacion && !remoteHydratedRef.current) {
+          applyHydratedState(offlineDeviceData);
+        }
+        if (isMounted) {
+          setSyncState('offline');
+          setIsLoadedInitially(true);
+        }
         return;
       }
 
@@ -1459,14 +1468,14 @@ export default function App() {
         if (prod.insumoId && prod.totalProductoRequerido > 0) {
           cantidadesPorInsumo.set(
             prod.insumoId,
-            Number(((cantidadesPorInsumo.get(prod.insumoId) || 0) + prod.totalProductoRequerido).toFixed(2))
+            roundAgroDecimal((cantidadesPorInsumo.get(prod.insumoId) || 0) + prod.totalProductoRequerido, 4)
           );
         }
       }
     } else if (nuevaOrden.insumoId && nuevaOrden.totalProductoRequerido > 0) {
       cantidadesPorInsumo.set(
         nuevaOrden.insumoId,
-        Number(nuevaOrden.totalProductoRequerido.toFixed(2))
+        roundAgroDecimal(nuevaOrden.totalProductoRequerido, 4)
       );
     }
 
@@ -1475,11 +1484,11 @@ export default function App() {
         prev.map((item) => {
           const cantidad = cantidadesPorInsumo.get(item.id);
           if (cantidad && cantidad > 0) {
-            const nuevoStock = Math.max(0, Number((item.stockActual - cantidad).toFixed(2)));
+            const nuevoStock = Math.max(0, roundAgroDecimal(item.stockActual - cantidad, 4));
             return {
               ...item,
               stockActual: nuevoStock,
-              consumoHistoricoAcumulado: Number(((item.consumoHistoricoAcumulado || 0) + cantidad).toFixed(2))
+              consumoHistoricoAcumulado: roundAgroDecimal((item.consumoHistoricoAcumulado || 0) + cantidad, 4)
             };
           }
           return item;
@@ -1507,14 +1516,14 @@ export default function App() {
           if (prod.insumoId && prod.totalProductoRequerido > 0) {
             cantidadesAReponer.set(
               prod.insumoId,
-              Number(((cantidadesAReponer.get(prod.insumoId) || 0) + prod.totalProductoRequerido).toFixed(2))
+              roundAgroDecimal((cantidadesAReponer.get(prod.insumoId) || 0) + prod.totalProductoRequerido, 4)
             );
           }
         }
       } else if (target.insumoId && target.totalProductoRequerido > 0) {
         cantidadesAReponer.set(
           target.insumoId,
-          Number(target.totalProductoRequerido.toFixed(2))
+          roundAgroDecimal(target.totalProductoRequerido, 4)
         );
       }
 
@@ -1523,7 +1532,7 @@ export default function App() {
           prev.map((item) => {
             const restoreAmount = cantidadesAReponer.get(item.id);
             if (restoreAmount && restoreAmount > 0) {
-              const nuevoStock = Number((item.stockActual + restoreAmount).toFixed(2));
+              const nuevoStock = roundAgroDecimal(item.stockActual + restoreAmount, 4);
               return {
                 ...item,
                 stockActual: nuevoStock,
@@ -1533,7 +1542,7 @@ export default function App() {
                     : item.alertaStockOculta,
                 consumoHistoricoAcumulado: Math.max(
                   0,
-                  Number(((item.consumoHistoricoAcumulado || 0) - restoreAmount).toFixed(2))
+                  roundAgroDecimal((item.consumoHistoricoAcumulado || 0) - restoreAmount, 4)
                 )
               };
             }
@@ -1603,8 +1612,8 @@ export default function App() {
           if (item.id === laborToSave.insumoId) {
             return {
               ...item,
-              stockActual: Math.max(0, Number((item.stockActual - cantidad).toFixed(2))),
-              consumoHistoricoAcumulado: Number(((item.consumoHistoricoAcumulado || 0) + cantidad).toFixed(2))
+              stockActual: Math.max(0, roundAgroDecimal(item.stockActual - cantidad, 4)),
+              consumoHistoricoAcumulado: roundAgroDecimal((item.consumoHistoricoAcumulado || 0) + cantidad, 4)
             };
           }
           return item;
@@ -1640,8 +1649,8 @@ export default function App() {
             if (item.id === labor.insumoId) {
               return {
                 ...item,
-                stockActual: Number((item.stockActual + restoreAmount).toFixed(2)),
-                consumoHistoricoAcumulado: Math.max(0, Number((item.consumoHistoricoAcumulado - restoreAmount).toFixed(2)))
+                stockActual: roundAgroDecimal(item.stockActual + restoreAmount, 4),
+                consumoHistoricoAcumulado: Math.max(0, roundAgroDecimal((item.consumoHistoricoAcumulado || 0) - restoreAmount, 4))
               };
             }
             return item;
@@ -2342,6 +2351,8 @@ export default function App() {
         syncState={syncState}
         lastSyncTime={lastSyncTime}
         onForceSync={handleForceSync}
+        getStorageStats={() => measureStorageStats(buildFullStateData())}
+        isGoogleCloudConnected={Boolean(auth.currentUser || firebaseUser)}
         onOpenResetModal={guardAdmin(() => setIsResetConfirmOpen(true))}
         alertasProactivasCount={alertasProactivas.length}
         alertaHeladaActiva={Boolean(

@@ -22,6 +22,7 @@ import {
 import { compressImageToDataUrl } from '../utils/imageCompress';
 import { evaluarVentanaPulverizacion } from '../utils/pulverizacionHelper';
 import { NumericInput } from './NumericInput';
+import { roundAgroDecimal } from '../utils/numberPrecision';
 import { useAutoIngredienteActivo } from '../hooks/useAutoIngredienteActivo';
 import {
   evaluateAutorizacionKiwiPorTexto,
@@ -390,7 +391,7 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
   const selectedInsumo = inventario.find((i) => i.id === insumoId) || null;
 
   const superficieBase = selectedParcela ? selectedParcela.superficieHa : (Number(superficieManualHa) || 1);
-  const totalInsumoCalculado = Number((superficieBase * (Number(dosisPorHa) || 0)).toFixed(2));
+  const totalInsumoCalculado = roundAgroDecimal(superficieBase * (Number(dosisPorHa) || 0), 4);
   const unidadMostrada =
     selectedInsumo?.unidad || unidadManual || (tipoLabor === 'fertilizacion' ? 'Kg' : 'Litros');
   const carenciaMostrada = selectedInsumo
@@ -428,13 +429,13 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
   const convertHaToPlanta = (haVal: number, plantas: number, unitPlanta: string) => {
     if (plantas <= 0) return 0;
     const isSubUnit = unitPlanta === 'g/planta' || unitPlanta === 'ml/planta' || unitPlanta === 'cc/planta';
-    return Number((isSubUnit ? (haVal * 1000) / plantas : haVal / plantas).toFixed(isSubUnit ? 1 : 3));
+    return roundAgroDecimal(isSubUnit ? (haVal * 1000) / plantas : haVal / plantas, 4);
   };
 
   const convertPlantaToHa = (plantaVal: number, plantas: number, unitPlanta: string) => {
     if (plantas <= 0) return 0;
     const isSubUnit = unitPlanta === 'g/planta' || unitPlanta === 'ml/planta' || unitPlanta === 'cc/planta';
-    return Number((isSubUnit ? (plantaVal * plantas) / 1000 : plantaVal * plantas).toFixed(2));
+    return roundAgroDecimal(isSubUnit ? (plantaVal * plantas) / 1000 : plantaVal * plantas, 4);
   };
 
   const handleParcelaChange = (newParcelaId: string) => {
@@ -708,8 +709,8 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
               <div className="flex items-center gap-2 shrink-0">
                 <span className="font-bold">Sup. (ha):</span>
                 <NumericInput
-                  step="0.1"
-                  min="0.1"
+                  step="any"
+                  min="0.01"
                   value={superficieManualHa}
                   emptyFallback={0}
                   onChangeNumber={(val) => handleSuperficieManualChange(val)}
@@ -943,7 +944,7 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Dosis por Ha:</label>
                   <NumericInput
-                    step="0.01"
+                    step="any"
                     min="0"
                     value={dosisPorHa}
                     onChangeNumber={(val) => setDosisPorHa(val)}
@@ -1192,7 +1193,7 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
                     Dosis / Hectárea ({unidadMostrada}/ha):
                   </label>
                   <NumericInput
-                    step="0.1"
+                    step="any"
                     min="0"
                     value={dosisPorHa}
                     onChangeNumber={(val) => {
@@ -1210,7 +1211,7 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Dosis por Planta:</label>
                   <NumericInput
-                    step="0.1"
+                    step="any"
                     min="0"
                     value={dosisPorPlanta}
                     onChangeNumber={(val) => {

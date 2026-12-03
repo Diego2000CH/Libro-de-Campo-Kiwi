@@ -21,6 +21,7 @@ import {
 } from '../utils/pulverizacionHelper';
 import { evaluateAutorizacionKiwiPorTexto } from '../utils/agroquimicosCatalogo';
 import { NumericInput } from './NumericInput';
+import { roundAgroDecimal } from '../utils/numberPrecision';
 import {
   FileCheck2,
   Plus,
@@ -406,7 +407,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       .map((item) => {
         const ins = productosFitoDisponibles.find((i) => i.id === item.insumoId);
         if (!ins) return null;
-        const totalReq = Number((superficieTotalCalculada * item.dosisPorHa).toFixed(2));
+        const totalReq = roundAgroDecimal(superficieTotalCalculada * item.dosisPorHa, 4);
         const ingFinal =
           ins.composicionFertilizante || ins.ingredienteActivo || ins.especificacionTecnica || '';
         const kiwiEval =
@@ -562,7 +563,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
           ingredienteActivoOComposicion: 'Material sin registro previo en bodega',
           numeroRegistroSAG: 'N/A',
           dosisPorHa: qty,
-          totalProductoRequerido: Number(qty.toFixed(2)),
+          totalProductoRequerido: roundAgroDecimal(qty, 4),
           unidad: row.unidadManual,
           carenciaDias: 0,
           tiempoReingresoHoras: 0,
@@ -583,7 +584,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
           ingredienteActivoOComposicion: ins.especificacionTecnica || ins.fabricante || '',
           numeroRegistroSAG: 'BODEGA-RIEGO',
           dosisPorHa: qty,
-          totalProductoRequerido: Number(qty.toFixed(2)),
+          totalProductoRequerido: roundAgroDecimal(qty, 4),
           unidad: ins.unidad,
           carenciaDias: 0,
           tiempoReingresoHoras: 0,
@@ -1712,7 +1713,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                         : materialesCatalogoFiltrados;
                     const qty = Number(row.cantidad) || 0;
                     const stockRestante = selectedInsumo
-                      ? Number((selectedInsumo.stockActual - qty).toFixed(2))
+                      ? roundAgroDecimal(selectedInsumo.stockActual - qty, 4)
                       : 0;
                     const superaStock = Boolean(!row.esManual && selectedInsumo && qty > selectedInsumo.stockActual);
 
@@ -1750,8 +1751,8 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                                       Cantidad:
                                     </label>
                                     <NumericInput
-                                      step="0.5"
-                                      min="0.01"
+                                      step="any"
+                                      min="0.0001"
                                       value={row.cantidad}
                                       onChangeNumber={(val) =>
                                         handleUpdateMaterialEntregaRow(index, { cantidad: val })
@@ -1808,8 +1809,8 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                                     Cantidad ({selectedInsumo?.unidad || 'unidades'}):
                                   </label>
                                   <NumericInput
-                                    step="0.5"
-                                    min="0.01"
+                                    step="any"
+                                    min="0.0001"
                                     value={row.cantidad}
                                     onChangeNumber={(val) =>
                                       handleUpdateMaterialEntregaRow(index, { cantidad: val })
@@ -2196,8 +2197,8 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                     <div>
                       <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Superficie a Tratar (ha):</label>
                       <NumericInput
-                        step="0.05"
-                        min="0.05"
+                        step="any"
+                        min="0.001"
                         value={superficieNoKiwiHa}
                         emptyFallback={0}
                         onChangeNumber={(val) => setSuperficieNoKiwiHa(val)}
@@ -2235,7 +2236,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                   {productosMezcla.map((item, index) => {
                     const insumoSeleccionado =
                       productosFitoDisponibles.find((i) => i.id === item.insumoId) || productosFitoDisponibles[0];
-                    const totalReq = Number((superficieTotalCalculada * item.dosisPorHa).toFixed(2));
+                    const totalReq = roundAgroDecimal(superficieTotalCalculada * item.dosisPorHa, 4);
                     const stockSuficiente = insumoSeleccionado ? insumoSeleccionado.stockActual >= totalReq : false;
 
                     return (
@@ -2288,8 +2289,8 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                                 Dosis / Ha ({insumoSeleccionado?.unidad || 'kg'}/ha):
                               </label>
                               <NumericInput
-                                step="0.05"
-                                min="0.01"
+                                step="any"
+                                min="0.0001"
                                 value={item.dosisPorHa}
                                 onChangeNumber={(val) => handleUpdateProductoMezcla(index, 'dosisPorHa', val)}
                                 className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-xs dark:text-stone-100"

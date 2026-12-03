@@ -38,10 +38,14 @@ import {
   BellOff,
   RotateCcw,
   Wand2,
-  RefreshCw
+  RefreshCw,
+  QrCode
 } from 'lucide-react';
 import { isInsumoStockBajoActivo } from '../utils/alertasHuerto';
 import { NumericInput } from './NumericInput';
+import { QrScannerModal } from './QrScannerModal';
+import type { ParsedAgroQrData } from '../utils/qrAgroParser';
+import { roundAgroDecimal } from '../utils/numberPrecision';
 import { useAutoIngredienteActivo } from '../hooks/useAutoIngredienteActivo';
 import type { EstadoAutorizacionKiwi } from '../types/campo';
 import {
@@ -119,6 +123,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
   const [insumoToDelete, setInsumoToDelete] = useState<InsumoInventario | null>(null);
   const [reponiendoId, setReponiendoId] = useState<string | null>(null);
   const [cantidadReponer, setCantidadReponer] = useState<number | ''>(10);
+  const [isQrModalOpen, setIsQrModalOpen] = useState(false);
 
   const [usarDiaExacto, setUsarDiaExacto] = useState<boolean>(false);
   const [ingredienteManualOverride, setIngredienteManualOverride] = useState<boolean>(false);
@@ -162,6 +167,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     dosisRecomendadaHa: string;
     ubicacionBodega: string;
     observaciones: string;
+    codigoQR: string;
   }>({
     nombreComercial: '',
     categoriaFito: 'fungicida',
@@ -188,7 +194,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     tiempoReingresoHoras: 12,
     dosisRecomendadaHa: '1.0 kg/ha',
     ubicacionBodega: 'Bodega Químicos SAG - Estante A',
-    observaciones: ''
+    observaciones: '',
+    codigoQR: ''
   });
 
   // Filtrar solo los productos de Bodega Fitosanitarios
@@ -526,9 +533,117 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       tiempoReingresoHoras: isSinCarenciaDefault ? 4 : 12,
       dosisRecomendadaHa: '1.0 kg/ha',
       ubicacionBodega: 'Bodega Químicos SAG - Estante A',
-      observaciones: ''
+      observaciones: '',
+      codigoQR: ''
     });
     setIsNewModalOpen(true);
+  };
+
+  const handleCreateNewFromQr = (scanned: ParsedAgroQrData) => {
+    const defaultCat = (selectedCategoria !== 'todos' ? selectedCategoria : 'fungicida') as CategoriaFitosanitario;
+    const isNutricionExenta = defaultCat === 'fertilizante' || defaultCat === 'enmienda';
+    const isSinCarenciaDefault = isNutricionExenta || defaultCat === 'coadyuvante' || defaultCat === 'bioestimulante';
+    const hasExactDay = isFullDayDate(scanned.fechaElaboracion) || isFullDayDate(scanned.fechaVencimiento);
+    setUsarDiaExacto(hasExactDay);
+    setIngredienteManualOverride(Boolean(scanned.ingredienteActivo));
+    setCarenciaManualOverride(false);
+    setCarenciaAutoDetected(false);
+    setKiwiManualOverride(false);
+    resetAutoIngrediente();
+
+    const kiwiEval = evaluateAutorizacionKiwiPorTexto(
+      scanned.nombreComercial || '',
+      scanned.ingredienteActivo || '',
+      defaultCat
+    );
+
+    setFormFito({
+      nombreComercial: scanned.nombreComercial || '',
+      categoriaFito: defaultCat,
+      ingredienteActivo: scanned.ingredienteActivo || '',
+      estadoFertilizante: 'granulado',
+      solubilidadFertilizante: 'soluble',
+      composicionFertilizante: '',
+      fechaElaboracion: scanned.fechaElaboracion
+        ? hasExactDay
+          ? toDayValue(scanned.fechaElaboracion)
+          : toMonthValue(scanned.fechaElaboracion)
+        : getCurrentYearMonth(),
+      sinVencimiento: false,
+      fechaVencimiento: scanned.fechaVencimiento
+        ? hasExactDay
+          ? toDayValue(scanned.fechaVencimiento)
+          : toMonthValue(scanned.fechaVencimiento)
+        : '',
+      destinosUso: ['kiwi'],
+      autorizadoKiwi: scanned.nombreComercial ? kiwiEval.autorizadoKiwi : isNutricionExenta,
+      estadoAutorizacionKiwi: scanned.nombreComercial
+        ? kiwiEval.estadoAutorizacionKiwi
+        : isNutricionExenta
+        ? 'exento'
+        : 'revisar_etiqueta',
+      autorizadoKiwiDetalle: scanned.nombreComercial
+        ? kiwiEval.autorizadoKiwiDetalle
+        : 'Se evaluará automáticamente al ingresar o consultar el registro SAG.',
+      fabricante: scanned.fabricante || '',
+      numeroRegistroSAG: scanned.numeroRegistroSAG || 'SAG ',
+      stockActual: 1,
+      stockMinimo: 1,
+      unidad: 'Kg',
+      costoUnitarioCLP: 0,
+      lote: scanned.lote || `LT-${new Date().getFullYear()}`,
+      tieneCarencia: !isSinCarenciaDefault,
+      periodoCarenciaDias: isSinCarenciaDefault ? 0 : 7,
+      tiempoReingresoHoras: isSinCarenciaDefault ? 4 : 12,
+      dosisRecomendadaHa: scanned.dosisRecomendadaHa || '1.0 kg/ha',
+      ubicacionBodega: 'Bodega Químicos SAG - Estante A',
+      observaciones: scanned.url ? `QR: ${scanned.url}` : '',
+      codigoQR: scanned.codigoQR || ''
+    });
+    setIsNewModalOpen(true);
+
+    // Si el QR traía solo un N° SAG o nombre parcial, consultar registro oficial SAG en línea
+    const sagQuery = scanned.numeroRegistroSAG?.replace(/^SAG\s*/i, '').trim() || scanned.nombreComercial?.trim() || '';
+    if (sagQuery.length >= 2) {
+      void searchSagOfficialProducts(sagQuery, 5).then((res) => {
+        if (res.items.length > 0 && !scanned.nombreComercial) {
+          handleSelectSagSuggestion(res.items[0], true);
+        }
+      });
+    }
+  };
+
+  const handleQuickReplenishFromQr = (
+    insumo: InsumoInventario,
+    amount: number,
+    scanned: ParsedAgroQrData
+  ) => {
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    const nuevoStock = roundAgroDecimal(insumo.stockActual + amount, 4);
+    onUpdateInsumo({
+      ...insumo,
+      stockActual: nuevoStock,
+      codigoQR: scanned.codigoQR || insumo.codigoQR,
+      lote: scanned.lote || insumo.lote,
+      fechaVencimiento:
+        !insumo.fechaVencimiento && scanned.fechaVencimiento
+          ? scanned.fechaVencimiento
+          : insumo.fechaVencimiento,
+      alertaStockOculta: nuevoStock > (insumo.stockMinimo || 0) ? false : insumo.alertaStockOculta,
+    });
+    setRetroUpdateMessage(
+      `✓ Stock actualizado por QR: +${amount} ${insumo.unidad} en ${insumo.nombreComercial} (Nuevo stock: ${nuevoStock} ${insumo.unidad}).`
+    );
+  };
+
+  const handleEditExistingFromQr = (insumo: InsumoInventario, scanned: ParsedAgroQrData) => {
+    handleOpenEdit(insumo);
+    setFormFito((prev) => ({
+      ...prev,
+      codigoQR: scanned.codigoQR || prev.codigoQR,
+      lote: scanned.lote || prev.lote,
+      fechaVencimiento: prev.fechaVencimiento || scanned.fechaVencimiento || '',
+    }));
   };
 
   // Apertura modal editar
@@ -578,7 +693,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       tiempoReingresoHoras: item.tiempoReingresoHoras || 0,
       dosisRecomendadaHa: item.dosisRecomendadaHa || '',
       ubicacionBodega: item.ubicacionBodega || 'Bodega Químicos SAG',
-      observaciones: item.observaciones || ''
+      observaciones: item.observaciones || '',
+      codigoQR: item.codigoQR || ''
     });
     setIsEditModalOpen(true);
   };
@@ -646,8 +762,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       autorizadoKiwiDetalle: kiwiResolved.autorizadoKiwiDetalle,
       fabricante: formFito.fabricante || 'Fabricante Agroquímico',
       numeroRegistroSAG: formFito.numeroRegistroSAG || 'SAG',
-      stockActual: Number(formFito.stockActual) || 0,
-      stockMinimo: Number(formFito.stockMinimo) || 0,
+      stockActual: roundAgroDecimal(Number(formFito.stockActual) || 0, 4),
+      stockMinimo: roundAgroDecimal(Number(formFito.stockMinimo) || 0, 4),
       unidad: formFito.unidad,
       costoUnitarioCLP: 0,
       lote: formFito.lote || `LT-${Date.now().toString().slice(-4)}`,
@@ -657,6 +773,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       dosisRecomendadaHa: formFito.dosisRecomendadaHa || '',
       ubicacionBodega: formFito.ubicacionBodega || 'Bodega Químicos SAG',
       observaciones: formFito.observaciones || '',
+      codigoQR: formFito.codigoQR.trim() || undefined,
       consumoHistoricoAcumulado: 0
     };
 
@@ -716,8 +833,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       autorizadoKiwiDetalle: kiwiResolved.autorizadoKiwiDetalle,
       fabricante: formFito.fabricante,
       numeroRegistroSAG: formFito.numeroRegistroSAG,
-      stockActual: Number(formFito.stockActual) || 0,
-      stockMinimo: Number(formFito.stockMinimo) || 0,
+      stockActual: roundAgroDecimal(Number(formFito.stockActual) || 0, 4),
+      stockMinimo: roundAgroDecimal(Number(formFito.stockMinimo) || 0, 4),
       unidad: formFito.unidad,
       costoUnitarioCLP: 0,
       lote: formFito.lote,
@@ -726,7 +843,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       tiempoReingresoHoras: Number(formFito.tiempoReingresoHoras) || 0,
       dosisRecomendadaHa: formFito.dosisRecomendadaHa,
       ubicacionBodega: formFito.ubicacionBodega,
-      observaciones: formFito.observaciones
+      observaciones: formFito.observaciones,
+      codigoQR: formFito.codigoQR.trim() || undefined
     };
 
     onUpdateInsumo(actualizado);
@@ -738,7 +856,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     const item = inventario.find((i) => i.id === insumoId);
     const monto = Number(cantidadReponer);
     if (!item || !Number.isFinite(monto) || monto <= 0) return;
-    const nuevoStock = Number((item.stockActual + monto).toFixed(2));
+    const nuevoStock = roundAgroDecimal(item.stockActual + monto, 4);
     onUpdateInsumo({
       ...item,
       stockActual: nuevoStock,
@@ -833,13 +951,24 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
           </button>
 
           {canEdit && (
-            <button
-              onClick={handleOpenNew}
-              className="px-3.5 py-2 bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Ingresar Producto Fitosanitario</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setIsQrModalOpen(true)}
+                className="px-3.5 py-2 bg-stone-900 dark:bg-stone-800 hover:bg-stone-800 dark:hover:bg-stone-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 border border-stone-700"
+                title="Escanear código QR del envase para ingresar o sumar stock"
+              >
+                <QrCode className="w-4 h-4 text-emerald-400" />
+                <span>Escanear QR</span>
+              </button>
+              <button
+                onClick={handleOpenNew}
+                className="px-3.5 py-2 bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Ingresar Producto Fitosanitario</span>
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -1278,13 +1407,16 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
           <div className="bg-white dark:bg-stone-900 rounded-2xl shadow-xl w-full max-w-sm border border-stone-200 dark:border-stone-800 p-5 space-y-4 text-xs">
             <h3 className="font-bold text-sm text-stone-900 dark:text-stone-100">Ingreso de Guía / Factura a Bodega Químicos</h3>
             <div>
-              <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Cantidad a Ingresar en Stock:</label>
+              <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                Cantidad a Ingresar en Stock (admite 2, 3 o más decimales):
+              </label>
               <NumericInput
-                step="0.5"
+                step="any"
                 value={cantidadReponer}
                 onValueChange={setCantidadReponer}
-                className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-base text-emerald-900 dark:text-emerald-200"
-                min="0.1"
+                placeholder="ej. 2,985"
+                className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-base text-emerald-900 dark:text-emerald-200 tabular-nums"
+                min="0.0001"
                 required
               />
             </div>
@@ -1710,22 +1842,24 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Stock Inicial:</label>
                   <NumericInput
-                    step="0.1"
+                    step="any"
                     min="0"
                     value={formFito.stockActual}
                     onValueChange={(val) => setFormFito({ ...formFito, stockActual: val })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold dark:text-stone-100"
+                    placeholder="ej. 2,985"
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold dark:text-stone-100 tabular-nums"
                     required
                   />
                 </div>
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Stock Mínimo:</label>
                   <NumericInput
-                    step="0.1"
+                    step="any"
                     min="0"
                     value={formFito.stockMinimo}
                     onValueChange={(val) => setFormFito({ ...formFito, stockMinimo: val })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
+                    placeholder="ej. 1,25"
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100 tabular-nums"
                     required
                   />
                 </div>
@@ -2231,22 +2365,24 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Stock Actual:</label>
                   <NumericInput
-                    step="0.1"
+                    step="any"
                     min="0"
                     value={formFito.stockActual}
                     onValueChange={(val) => setFormFito({ ...formFito, stockActual: val })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-emerald-950 dark:text-emerald-100"
+                    placeholder="ej. 2,985"
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-emerald-950 dark:text-emerald-100 tabular-nums"
                     required
                   />
                 </div>
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Stock Mínimo:</label>
                   <NumericInput
-                    step="0.1"
+                    step="any"
                     min="0"
                     value={formFito.stockMinimo}
                     onValueChange={(val) => setFormFito({ ...formFito, stockMinimo: val })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
+                    placeholder="ej. 1,25"
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100 tabular-nums"
                     required
                   />
                 </div>
@@ -2418,6 +2554,16 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* MODAL: Escáner QR de Productos Fitosanitarios */}
+      <QrScannerModal
+        isOpen={isQrModalOpen}
+        onClose={() => setIsQrModalOpen(false)}
+        inventario={fitosanitarios}
+        onQuickReplenish={handleQuickReplenishFromQr}
+        onCreateNewFromQr={handleCreateNewFromQr}
+        onEditExistingFromQr={handleEditExistingFromQr}
+      />
     </div>
   );
 };
