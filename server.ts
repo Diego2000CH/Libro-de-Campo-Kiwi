@@ -11,6 +11,14 @@ import {
   saveOrchardSnapshotByUid,
 } from './src/db/orchardRepo.ts';
 import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  isBootstrappedAdminEmail,
+  normalizeEmail,
+  SHARED_ORCHARD_SQL_UID,
+} from './src/lib/sharedAccess.ts';
+import { getNivelAcceso } from './src/utils/permissions.ts';
+import type { UsuarioPredio } from './src/types/campo.ts';
+import {
   dispatchUvPushToSubscriptions,
   getMemorySubscriptionsForUid,
   getPublicVapidKey,
@@ -126,20 +134,92 @@ async function startServer() {
     res.json({ apiKey, configured: Boolean(apiKey) });
   });
 
-  // Cloud SQL: Cargar estado del huerto autenticado con Firebase Auth
+  async function authorizeSharedOrchardCaller(decodedUser: AuthRequest['user']) {
+    const emailNorm = normalizeEmail(decodedUser?.email);
+    if (!decodedUser?.email_verified || !emailNorm) {
+      return {
+        authorized: false as const,
+        status: 403,
+        unauthorized: true,
+        error: 'Se requiere una cuenta Google con correo verificado para acceder al huerto compartido.',
+      };
+    }
+
+    let snapshot = await getOrchardSnapshotByUid(
+      SHARED_ORCHARD_SQL_UID,
+      BOOTSTRAPPED_ADMIN_EMAIL,
+      'Fundo La Cabaña (Compartido)'
+    );
+
+    if (isBootstrappedAdminEmail(emailNorm)) {
+      if (!snapshot?.stateJson && decodedUser.uid) {
+        const legacyPersonal = await getOrchardSnapshotByUid(
+          decodedUser.uid,
+          emailNorm,
+          typeof decodedUser.name === 'string' ? decodedUser.name : undefined
+        );
+        if (legacyPersonal?.stateJson) {
+          snapshot = legacyPersonal;
+        }
+      }
+      return {
+        authorized: true as const,
+        canWrite: true,
+        canManageUsers: true,
+        role: 'administrador',
+        email: emailNorm,
+        snapshot,
+      };
+    }
+
+    const stateJson = (snapshot?.stateJson || {}) as Record<string, unknown>;
+    const usuarios = Array.isArray(stateJson.usuarios)
+      ? (stateJson.usuarios as UsuarioPredio[])
+      : [];
+    const matched = usuarios.find((u) => normalizeEmail(u.email) === emailNorm);
+    if (!matched) {
+      return {
+        authorized: false as const,
+        status: 403,
+        unauthorized: true,
+        error: `El correo ${emailNorm} no está autorizado en este fundo. Solicita acceso al Administrador.`,
+      };
+    }
+
+    const nivel = getNivelAcceso(matched);
+    return {
+      authorized: true as const,
+      canWrite: nivel !== 'solo_lectura',
+      canManageUsers: nivel === 'admin',
+      role: nivel,
+      email: emailNorm,
+      snapshot,
+    };
+  }
+
+  // Cloud SQL: Cargar estado compartido del huerto para integrantes Google autorizados
   app.get('/api/orchard/state', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const uid = req.user!.uid;
-      const email = req.user!.email || 'usuario@huerto.cl';
-      const displayName = typeof req.user!.name === 'string' ? req.user!.name : undefined;
+      const authCheck = await authorizeSharedOrchardCaller(req.user);
+      if (!authCheck.authorized) {
+        return res.status(authCheck.status).json({
+          error: authCheck.error,
+          unauthorized: authCheck.unauthorized,
+        });
+      }
 
-      const snapshot = await getOrchardSnapshotByUid(uid, email, displayName);
-      const summary = await getSqlSummaryByUid(uid);
+      const summary = await getSqlSummaryByUid(SHARED_ORCHARD_SQL_UID);
 
       res.json({
-        snapshot: snapshot ? snapshot.stateJson : null,
-        updatedAt: snapshot ? snapshot.updatedAt : null,
+        snapshot: authCheck.snapshot ? authCheck.snapshot.stateJson : null,
+        updatedAt: authCheck.snapshot ? authCheck.snapshot.updatedAt : null,
         summary,
+        access: {
+          authorized: true,
+          role: authCheck.role,
+          canWrite: authCheck.canWrite,
+          email: authCheck.email,
+        },
       });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Failed to fetch orchard state';
@@ -148,25 +228,43 @@ async function startServer() {
     }
   });
 
-  // Cloud SQL: Guardar estado del huerto y sincronizar tablas relacionales
+  // Cloud SQL: Guardar estado compartido del huerto y sincronizar tablas relacionales
   app.put('/api/orchard/state', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const uid = req.user!.uid;
-      const email = req.user!.email || 'usuario@huerto.cl';
-      const displayName = typeof req.user!.name === 'string' ? req.user!.name : undefined;
-      const stateData = req.body?.stateData;
+      const authCheck = await authorizeSharedOrchardCaller(req.user);
+      if (!authCheck.authorized) {
+        return res.status(authCheck.status).json({
+          error: authCheck.error,
+          unauthorized: authCheck.unauthorized,
+        });
+      }
+      if (!authCheck.canWrite) {
+        return res.status(403).json({
+          error: 'Tu perfil es de Solo Lectura y no puede guardar cambios en la base compartida.',
+        });
+      }
 
-      if (!stateData || typeof stateData !== 'object') {
+      const stateData = req.body?.stateData;
+      if (!stateData || typeof stateData !== 'object' || Array.isArray(stateData)) {
         return res.status(400).json({ error: 'Invalid stateData payload' });
       }
 
+      const incomingPayload = { ...(stateData as Record<string, unknown>) };
+      // Defensa en servidor: solo administradores pueden modificar la lista de usuarios/permisos
+      if (!authCheck.canManageUsers && authCheck.snapshot?.stateJson) {
+        const existingState = authCheck.snapshot.stateJson as Record<string, unknown>;
+        if (Array.isArray(existingState.usuarios)) {
+          incomingPayload.usuarios = existingState.usuarios;
+        }
+      }
+
       const saved = await saveOrchardSnapshotByUid(
-        uid,
-        email,
-        displayName,
-        stateData as Record<string, unknown>
+        SHARED_ORCHARD_SQL_UID,
+        BOOTSTRAPPED_ADMIN_EMAIL,
+        'Fundo La Cabaña (Compartido)',
+        incomingPayload
       );
-      const summary = await getSqlSummaryByUid(uid);
+      const summary = await getSqlSummaryByUid(SHARED_ORCHARD_SQL_UID);
 
       res.json({
         ok: true,
@@ -221,9 +319,13 @@ async function startServer() {
         umbralMinimoUv: Number(umbralMinimoUv) || 0,
       });
 
-      // Persistir también dentro del snapshot en Cloud SQL si existe
+      // Persistir también dentro del snapshot compartido en Cloud SQL si existe
       try {
-        const snapshot = await getOrchardSnapshotByUid(uid, email, displayName);
+        const snapshot = await getOrchardSnapshotByUid(
+          SHARED_ORCHARD_SQL_UID,
+          BOOTSTRAPPED_ADMIN_EMAIL,
+          'Fundo La Cabaña (Compartido)'
+        );
         if (snapshot?.stateJson) {
           const stateJson = snapshot.stateJson as Record<string, any>;
           const prevCfg = stateJson.alertaUvConfig || {};
@@ -235,16 +337,21 @@ async function startServer() {
             subscription,
           ].slice(-10);
 
-          await saveOrchardSnapshotByUid(uid, email, displayName, {
-            ...stateJson,
-            alertaUvConfig: {
-              ...prevCfg,
-              habilitada: prevCfg.habilitada !== false,
-              horaEnvio: typeof horaEnvio === 'string' ? horaEnvio : prevCfg.horaEnvio || '08:00',
-              pushCelularHabilitado: true,
-              pushSubscriptions: nextSubs,
-            },
-          });
+          await saveOrchardSnapshotByUid(
+            SHARED_ORCHARD_SQL_UID,
+            BOOTSTRAPPED_ADMIN_EMAIL,
+            'Fundo La Cabaña (Compartido)',
+            {
+              ...stateJson,
+              alertaUvConfig: {
+                ...prevCfg,
+                habilitada: prevCfg.habilitada !== false,
+                horaEnvio: typeof horaEnvio === 'string' ? horaEnvio : prevCfg.horaEnvio || '08:00',
+                pushCelularHabilitado: true,
+                pushSubscriptions: nextSubs,
+              },
+            }
+          );
         }
       } catch (sqlErr) {
         console.warn('Persistencia SQL de suscripción Push diferida:', sqlErr);

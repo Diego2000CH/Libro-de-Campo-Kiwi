@@ -31,6 +31,53 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function hasVerifiedEmail() {
+      return isVerifiedUser()
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 3
+        && request.auth.token.email.size() <= 200;
+    }
+
+    function isBootstrappedAdmin() {
+      return hasVerifiedEmail()
+        && request.auth.token.email.lower() == 'diegopereiraramirez@gmail.com';
+    }
+
+    function emailMemberId() {
+      return hashing.sha256(request.auth.token.email.lower().toUtf8()).toHexString().lower();
+    }
+
+    function memberDoc(orchardId) {
+      return get(/databases/$(database)/documents/shared_orchards/$(orchardId)/members/$(emailMemberId()));
+    }
+
+    function memberExists(orchardId) {
+      return hasVerifiedEmail()
+        && exists(/databases/$(database)/documents/shared_orchards/$(orchardId)/members/$(emailMemberId()));
+    }
+
+    function isSharedMember(orchardId) {
+      return memberExists(orchardId)
+        && memberDoc(orchardId).data.activo == true;
+    }
+
+    function isSharedAdmin(orchardId) {
+      return memberExists(orchardId)
+        && memberDoc(orchardId).data.activo == true
+        && memberDoc(orchardId).data.role == 'administrador';
+    }
+
+    function canEditSharedOrchard(orchardId) {
+      return memberExists(orchardId)
+        && memberDoc(orchardId).data.activo == true
+        && memberDoc(orchardId).data.role in ['administrador', 'editor_campo', 'editor_selectivo'];
+    }
+
+    function isAdminForOrchard(orchardId) {
+      return isBootstrappedAdmin() || isSharedAdmin(orchardId);
+    }
+
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'email', 'role', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
@@ -40,7 +87,7 @@ service cloud.firestore {
         && data.email is string
         && data.email.size() >= 3
         && data.email.size() <= 200
-        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120))
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120))
         && data.role is string
         && data.role in ['administrador', 'usuario']
         && data.createdAt is timestamp
@@ -60,6 +107,53 @@ service cloud.firestore {
         && (!('longitud' in data) || (data.longitud is number && data.longitud >= -180 && data.longitud <= 180))
         && data.stateData is map
         && data.stateData.keys().size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedOrchard(data, orchardId) {
+      return data.keys().hasAll(['orchardId', 'ownerId', 'ownerEmail', 'nombreFundo', 'stateData', 'updatedByUid', 'updatedByEmail', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['orchardId', 'ownerId', 'ownerEmail', 'nombreFundo', 'latitud', 'longitud', 'stateData', 'updatedByUid', 'updatedByEmail', 'createdAt', 'updatedAt'])
+        && data.orchardId is string
+        && isValidId(data.orchardId)
+        && data.orchardId == orchardId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerEmail is string
+        && data.ownerEmail.size() >= 3
+        && data.ownerEmail.size() <= 200
+        && data.nombreFundo is string
+        && data.nombreFundo.size() >= 1
+        && data.nombreFundo.size() <= 120
+        && (!('latitud' in data) || (data.latitud is number && data.latitud >= -90 && data.latitud <= 90))
+        && (!('longitud' in data) || (data.longitud is number && data.longitud >= -180 && data.longitud <= 180))
+        && data.stateData is map
+        && data.stateData.keys().size() <= 40
+        && data.updatedByUid is string
+        && isValidId(data.updatedByUid)
+        && data.updatedByUid == request.auth.uid
+        && data.updatedByEmail is string
+        && data.updatedByEmail.size() >= 3
+        && data.updatedByEmail.size() <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedMember(data) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'activo', 'addedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'role', 'activo', 'addedByUid', 'createdAt', 'updatedAt'])
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 200
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.role is string
+        && data.role in ['administrador', 'editor_campo', 'editor_selectivo', 'solo_lectura']
+        && data.activo is bool
+        && data.addedByUid is string
+        && isValidId(data.addedByUid)
+        && data.addedByUid == request.auth.uid
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -104,6 +198,72 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['nombreFundo', 'latitud', 'longitud', 'stateData', 'updatedAt']);
       allow delete: if isValidId(userId) && isVerifiedUser() && isOwner(userId);
+    }
+
+    match /shared_orchards/{orchardId} {
+      allow get: if isValidId(orchardId)
+        && isVerifiedUser()
+        && (isBootstrappedAdmin() || isSharedMember(orchardId));
+      allow list: if false;
+      allow create: if isValidId(orchardId)
+        && isVerifiedUser()
+        && isBootstrappedAdmin()
+        && isValidSharedOrchard(incoming(), orchardId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(orchardId)
+        && isVerifiedUser()
+        && isValidSharedOrchard(incoming(), orchardId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().ownerEmail == existing().ownerEmail
+        && incoming().orchardId == existing().orchardId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isBootstrappedAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['nombreFundo', 'latitud', 'longitud', 'stateData', 'updatedByUid', 'updatedByEmail', 'updatedAt'])
+          )
+          ||
+          (
+            canEditSharedOrchard(orchardId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['nombreFundo', 'latitud', 'longitud', 'stateData', 'updatedByUid', 'updatedByEmail', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(orchardId) && isBootstrappedAdmin();
+
+      match /members/{memberId} {
+        allow get: if isValidId(orchardId)
+          && isValidId(memberId)
+          && isVerifiedUser()
+          && (
+            isAdminForOrchard(orchardId)
+            || (hasVerifiedEmail() && memberId == emailMemberId())
+          );
+        allow list: if false;
+        allow create: if isValidId(orchardId)
+          && isValidId(memberId)
+          && isVerifiedUser()
+          && isValidSharedMember(incoming())
+          && memberId == hashing.sha256(incoming().email.lower().toUtf8()).toHexString().lower()
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isAdminForOrchard(orchardId);
+        allow update: if isValidId(orchardId)
+          && isValidId(memberId)
+          && isVerifiedUser()
+          && isValidSharedMember(incoming())
+          && incoming().email == existing().email
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'activo', 'addedByUid', 'updatedAt'])
+          && isAdminForOrchard(orchardId);
+        allow delete: if isValidId(orchardId)
+          && isValidId(memberId)
+          && isVerifiedUser()
+          && isAdminForOrchard(orchardId);
+      }
     }
   }
 }

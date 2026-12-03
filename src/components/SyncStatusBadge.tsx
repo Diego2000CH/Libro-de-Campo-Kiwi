@@ -24,6 +24,8 @@ interface SyncStatusBadgeProps {
   onForceSync: () => Promise<void>;
   getStorageStats?: () => StorageCompressionStats;
   isGoogleCloudConnected?: boolean;
+  googleUserEmail?: string | null;
+  onConnectGoogle?: () => Promise<{ ok: boolean; error?: string }>;
 }
 
 function formatKb(bytes: number): string {
@@ -38,14 +40,32 @@ export const SyncStatusBadge: React.FC<SyncStatusBadgeProps> = ({
   onForceSync,
   getStorageStats,
   isGoogleCloudConnected = false,
+  googleUserEmail = null,
+  onConnectGoogle,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [config, setConfig] = useState<CloudConfig>(getCloudConfig);
   const [editBinId, setEditBinId] = useState(config.binId);
   const [editMasterKey, setEditMasterKey] = useState(config.masterKey);
   const [isSavingConfig, setIsSavingConfig] = useState(false);
+  const [isConnectingGoogle, setIsConnectingGoogle] = useState(false);
+  const [googleConnectError, setGoogleConnectError] = useState<string | null>(null);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
   const [storageStats, setStorageStats] = useState<StorageCompressionStats | null>(null);
+
+  const handleConnectGoogle = async () => {
+    if (!onConnectGoogle) return;
+    setIsConnectingGoogle(true);
+    setGoogleConnectError(null);
+    const res = await onConnectGoogle();
+    if (!res.ok && res.error) {
+      setGoogleConnectError(res.error);
+    }
+    setIsConnectingGoogle(false);
+    if (getStorageStats) {
+      setStorageStats(getStorageStats());
+    }
+  };
 
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -207,19 +227,43 @@ export const SyncStatusBadge: React.FC<SyncStatusBadgeProps> = ({
                     </div>
                   </div>
 
-                  <div className="pt-1.5 border-t border-stone-200 dark:border-stone-700 space-y-1 text-[11px]">
+                  <div className="pt-1.5 border-t border-stone-200 dark:border-stone-700 space-y-1.5 text-[11px]">
                     <div className="flex justify-between">
                       <span className="text-stone-500 dark:text-stone-400">Respaldo dispositivo (IndexedDB):</span>
                       <span className="font-bold text-emerald-700 dark:text-emerald-300">
                         {storageStats.indexedDbSupported ? 'Activo (+500 MB gratis)' : 'LocalStorage (5 MB)'}
                       </span>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-stone-500 dark:text-stone-400">Cloud SQL PostgreSQL + Firestore:</span>
-                      <span className={`font-bold ${isGoogleCloudConnected ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
-                        {isGoogleCloudConnected ? 'Conectado (Alta capacidad)' : 'Inicia sesión con Google para activar GB gratis'}
+                    <div className="flex justify-between gap-2">
+                      <span className="text-stone-500 dark:text-stone-400">Base Compartida Google (Firestore + SQL):</span>
+                      <span className={`font-bold text-right ${isGoogleCloudConnected ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
+                        {isGoogleCloudConnected
+                          ? `Activa (${googleUserEmail || 'Google'})`
+                          : 'Desconectada (usando solo JSONBin 100 KB)'}
                       </span>
                     </div>
+                    {!isGoogleCloudConnected && onConnectGoogle && (
+                      <div className="pt-1 space-y-1.5">
+                        <button
+                          type="button"
+                          onClick={handleConnectGoogle}
+                          disabled={isConnectingGoogle}
+                          className="w-full py-2 px-3 rounded-lg bg-emerald-800 hover:bg-emerald-700 text-white font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                        >
+                          <Cloud className="w-3.5 h-3.5" />
+                          <span>
+                            {isConnectingGoogle
+                              ? 'Conectando con Google...'
+                              : 'Conectar con Google para activar GB gratis compartidos'}
+                          </span>
+                        </button>
+                        {googleConnectError && (
+                          <div className="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-[10px] text-rose-800 dark:text-rose-200">
+                            {googleConnectError}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

@@ -74,6 +74,8 @@ interface NavbarProps {
   onForceSync: () => Promise<void>;
   getStorageStats?: () => StorageCompressionStats;
   isGoogleCloudConnected?: boolean;
+  googleUserEmail?: string | null;
+  onConnectGoogle?: () => Promise<{ ok: boolean; error?: string }>;
   onOpenResetModal?: () => void;
   alertasProactivasCount?: number;
   alertaHeladaActiva?: boolean;
@@ -100,6 +102,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onForceSync,
   getStorageStats,
   isGoogleCloudConnected = false,
+  googleUserEmail = null,
+  onConnectGoogle,
   onOpenResetModal,
   alertasProactivasCount = 0,
   alertaHeladaActiva = false,
@@ -201,6 +205,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               onForceSync={onForceSync}
               getStorageStats={getStorageStats}
               isGoogleCloudConnected={isGoogleCloudConnected}
+              googleUserEmail={googleUserEmail}
+              onConnectGoogle={onConnectGoogle}
             />
 
             {/* Selector de Usuario Activo & Perfil (SIN cambio rápido sin clave) */}

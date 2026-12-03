@@ -45,7 +45,7 @@
     },
     "OrchardWorkspace": {
       "title": "OrchardWorkspace",
-      "description": "Complete orchard field-notebook workspace owned by an authenticated user.",
+      "description": "Legacy single-owner orchard field-notebook workspace owned by an authenticated user.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -85,6 +85,124 @@
         }
       },
       "required": ["ownerId", "nombreFundo", "stateData", "createdAt", "updatedAt"]
+    },
+    "SharedOrchardWorkspace": {
+      "title": "SharedOrchardWorkspace",
+      "description": "Shared multi-user kiwi orchard field notebook accessible to authorized Google team members.",
+      "type": "object",
+      "properties": {
+        "orchardId": {
+          "type": "string",
+          "description": "Shared orchard workspace identifier matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator who created the shared workspace.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified administrator email address.",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "nombreFundo": {
+          "type": "string",
+          "description": "Name of the kiwi orchard.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "latitud": {
+          "type": "number",
+          "description": "Orchard latitude coordinate (-90 to 90)."
+        },
+        "longitud": {
+          "type": "number",
+          "description": "Orchard longitude coordinate (-180 to 180)."
+        },
+        "stateData": {
+          "type": "object",
+          "description": "Native Firestore Map containing shared orchard state."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the authorized member performing the write.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedByEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address of the authorized member performing the write.",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the shared workspace was initialized."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest shared synchronization."
+        }
+      },
+      "required": ["orchardId", "ownerId", "ownerEmail", "nombreFundo", "stateData", "updatedByUid", "updatedByEmail", "createdAt", "updatedAt"]
+    },
+    "SharedOrchardMember": {
+      "title": "SharedOrchardMember",
+      "description": "Authorized team member allowlist entry keyed by lowercase SHA-256 hex digest of verified email.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Lowercase email address authorized by the orchard administrator.",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the orchard team member.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "description": "Access level granted within the shared orchard.",
+          "enum": ["administrador", "editor_campo", "editor_selectivo", "solo_lectura"]
+        },
+        "activo": {
+          "type": "boolean",
+          "description": "Whether this team member is currently active."
+        },
+        "addedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator who authorized or updated the member.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the membership entry was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the membership entry was last updated."
+        }
+      },
+      "required": ["email", "displayName", "role", "activo", "addedByUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -94,7 +212,15 @@
     },
     "/orchards/{userId}": {
       "schema": { "$ref": "#/entities/OrchardWorkspace" },
-      "description": "Orchard workspace document strictly isolated per authenticated owner."
+      "description": "Legacy single-owner orchard workspace document strictly isolated per authenticated owner."
+    },
+    "/shared_orchards/{orchardId}": {
+      "schema": { "$ref": "#/entities/SharedOrchardWorkspace" },
+      "description": "Shared multi-user orchard workspace accessible only to the bootstrapped administrator and active allowlisted members."
+    },
+    "/shared_orchards/{orchardId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/SharedOrchardMember" },
+      "description": "Authorized team members allowlist controlled exclusively by orchard administrators."
     }
   }
 }

@@ -30,6 +30,7 @@ import {
   Check,
   ShieldAlert,
   Pencil,
+  Cloud,
 } from 'lucide-react';
 
 interface UsuariosViewProps {
@@ -37,6 +38,9 @@ interface UsuariosViewProps {
   currentUser: UsuarioPredio;
   activeUserId: string;
   fundoNombre?: string;
+  isGoogleCloudConnected?: boolean;
+  googleUserEmail?: string | null;
+  onConnectGoogle?: () => Promise<{ ok: boolean; error?: string }>;
   onRequestSwitchUser: (targetUser?: UsuarioPredio) => void;
   onAddUsuario: (usuario: UsuarioPredio) => void;
   onUpdateUsuario: (usuario: UsuarioPredio) => void;
@@ -192,6 +196,9 @@ export const UsuariosView: React.FC<UsuariosViewProps> = ({
   currentUser,
   activeUserId,
   fundoNombre = 'Fundo La Cabaña',
+  isGoogleCloudConnected = false,
+  googleUserEmail = null,
+  onConnectGoogle,
   onRequestSwitchUser,
   onAddUsuario,
   onUpdateUsuario,
@@ -202,6 +209,8 @@ export const UsuariosView: React.FC<UsuariosViewProps> = ({
   const [isNewUserOpen, setIsNewUserOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UsuarioPredio | null>(null);
   const [isChangeMyPasswordOpen, setIsChangeMyPasswordOpen] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [googleMsg, setGoogleMsg] = useState<string | null>(null);
 
   const [revelarTodasClaves, setRevelarTodasClaves] = useState(false);
   const [clavesVisiblesIndividual, setClavesVisiblesIndividual] = useState<Record<string, boolean>>({});
@@ -460,6 +469,54 @@ export const UsuariosView: React.FC<UsuariosViewProps> = ({
           </div>
           <p className="text-[11px] text-stone-700 dark:text-stone-300 leading-relaxed">{miNivelMeta.description}</p>
         </div>
+      </div>
+
+      {/* Acceso Compartido con Google (Firestore + Cloud SQL) */}
+      <div className="p-4 rounded-2xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/50 dark:bg-emerald-950/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        <div className="flex items-start gap-3">
+          <Cloud className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-bold text-stone-900 dark:text-stone-100">
+                Base Compartida Google (Firestore 1 GB + Cloud SQL)
+              </p>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                  isGoogleCloudConnected
+                    ? 'bg-emerald-700 text-white'
+                    : 'bg-amber-100 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700'
+                }`}
+              >
+                {isGoogleCloudConnected ? 'Conectado' : 'Pendiente de conectar'}
+              </span>
+            </div>
+            <p className="text-[11px] text-stone-600 dark:text-stone-300 leading-relaxed">
+              {isGoogleCloudConnected
+                ? `Sincronizando en vivo con la cuenta ${googleUserEmail || 'Google'}. Todo integrante que figure abajo con su correo Gmail real entra con ese mismo Gmail al huerto compartido.`
+                : 'Conecta tu cuenta Google para activar la nube compartida de alta capacidad y autorizar a tu equipo por correo Gmail.'}
+            </p>
+            {googleMsg && (
+              <p className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">{googleMsg}</p>
+            )}
+          </div>
+        </div>
+        {!isGoogleCloudConnected && onConnectGoogle && (
+          <button
+            type="button"
+            disabled={googleLoading}
+            onClick={async () => {
+              setGoogleLoading(true);
+              setGoogleMsg(null);
+              const res = await onConnectGoogle();
+              if (!res.ok && res.error) setGoogleMsg(res.error);
+              setGoogleLoading(false);
+            }}
+            className="px-3.5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-700 text-white font-bold text-xs shrink-0 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+          >
+            <Cloud className="w-3.5 h-3.5" />
+            <span>{googleLoading ? 'Conectando...' : 'Conectar con Google'}</span>
+          </button>
+        )}
       </div>
 
       {/* PANEL EXCLUSIVO ADMIN: Códigos de Acceso por Ítem / Perfil para Copiar y Pegar */}
@@ -899,15 +956,20 @@ export const UsuariosView: React.FC<UsuariosViewProps> = ({
               </div>
 
               <div>
-                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Correo Electrónico (Para Login):</label>
+                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                  Correo Google / Email (Habilita ingreso con Google al Huerto Compartido):
+                </label>
                 <input
                   type="email"
                   value={userForm.email}
                   onChange={(e) => setUserForm({ ...userForm, email: e.target.value })}
                   className="w-full p-2 bg-white dark:bg-stone-950 border border-stone-300 dark:border-stone-700 rounded-lg text-stone-900 dark:text-stone-100"
-                  placeholder="usuario@fundolacabana.cl"
+                  placeholder="integrante@gmail.com"
                   required
                 />
+                <p className="text-[10px] text-stone-500 dark:text-stone-400 mt-1">
+                  Si ingresas su correo Gmail real, podrá entrar con &quot;Continuar con Google&quot; compartiendo el mismo huerto y permisos.
+                </p>
               </div>
 
               {/* Clave Personal */}

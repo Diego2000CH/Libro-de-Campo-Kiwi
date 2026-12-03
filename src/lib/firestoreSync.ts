@@ -1,8 +1,27 @@
 import { User } from 'firebase/auth';
-import { doc, getDoc, getDocFromServer, onSnapshot, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { AppStateData } from '../types/campo';
+import {
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocFromServer,
+  onSnapshot,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+import { AppStateData, UsuarioPredio } from '../types/campo';
 import { auth, db } from './firebase';
 import { compactStateForJsonBin, expandStateFromJsonBin, getUtf8ByteLength } from '../services/cloudSync';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  emailToMemberId,
+  isValidEmailAddress,
+  mapNivelAccesoToSharedRole,
+  normalizeEmail,
+  SHARED_ORCHARD_ID,
+  SharedMemberRole,
+} from './sharedAccess';
+import { getNivelAcceso } from '../utils/permissions';
 
 export enum OperationType {
   CREATE = 'create',
@@ -98,6 +117,37 @@ function sanitizeUid(uid: string): string {
   return uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
 }
 
+function prepareStateDataForFirestore(state: AppStateData): Record<string, unknown> {
+  let prepared: Record<string, unknown> = stripUndefined({ ...state }) as unknown as Record<string, unknown>;
+  if (getUtf8ByteLength(JSON.stringify(prepared)) > 800_000) {
+    prepared = stripUndefined(compactStateForJsonBin(state));
+  }
+  if (getUtf8ByteLength(JSON.stringify(prepared)) > 960_000) {
+    prepared = stripUndefined(
+      compactStateForJsonBin(state, { keepAutoCount: 60, stripPushSubs: true, stripPhotos: true })
+    );
+  }
+  return prepared;
+}
+
+function extractExplotacionMeta(state: AppStateData) {
+  const nombreFundo =
+    (state.explotacion?.nombreFundo || 'Fundo La Cabaña').trim().slice(0, 120) || 'Fundo La Cabaña';
+  const latitud =
+    typeof state.explotacion?.latitud === 'number' &&
+    state.explotacion.latitud >= -90 &&
+    state.explotacion.latitud <= 90
+      ? state.explotacion.latitud
+      : -39.628593;
+  const longitud =
+    typeof state.explotacion?.longitud === 'number' &&
+    state.explotacion.longitud >= -180 &&
+    state.explotacion.longitud <= 180
+      ? state.explotacion.longitud
+      : -72.461085;
+  return { nombreFundo, latitud, longitud };
+}
+
 export async function syncUserProfileToFirestore(user: User): Promise<void> {
   const safeUid = sanitizeUid(user.uid);
   const path = `users/${safeUid}`;
@@ -147,50 +197,71 @@ export async function loadOrchardFromFirestore(uid: string): Promise<AppStateDat
   }
 }
 
-export async function saveOrchardToFirestore(
-  uid: string,
+export async function checkSharedMemberAccessFromFirestore(
+  email: string
+): Promise<{ activo: boolean; role: SharedMemberRole } | null> {
+  if (!isValidEmailAddress(email)) return null;
+  const memberId = await emailToMemberId(email);
+  const path = `shared_orchards/${SHARED_ORCHARD_ID}/members/${memberId}`;
+  const ref = doc(db, 'shared_orchards', SHARED_ORCHARD_ID, 'members', memberId);
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    if (data && typeof data.role === 'string') {
+      return {
+        activo: data.activo === true,
+        role: data.role as SharedMemberRole,
+      };
+    }
+    return null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function loadSharedOrchardFromFirestore(): Promise<AppStateData | null> {
+  const path = `shared_orchards/${SHARED_ORCHARD_ID}`;
+  const ref = doc(db, 'shared_orchards', SHARED_ORCHARD_ID);
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    if (data && data.stateData && typeof data.stateData === 'object') {
+      return expandStateFromJsonBin(data.stateData as AppStateData);
+    }
+    return null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveSharedOrchardToFirestore(
+  user: User,
   state: AppStateData
 ): Promise<void> {
-  const safeUid = sanitizeUid(uid);
-  const path = `orchards/${safeUid}`;
-  const ref = doc(db, 'orchards', safeUid);
-
-  const nombreFundo = (state.explotacion?.nombreFundo || 'Mi Huerto de Kiwis')
-    .trim()
-    .slice(0, 120) || 'Mi Huerto de Kiwis';
-  const latitud =
-    typeof state.explotacion?.latitud === 'number' &&
-    state.explotacion.latitud >= -90 &&
-    state.explotacion.latitud <= 90
-      ? state.explotacion.latitud
-      : -39.628593;
-  const longitud =
-    typeof state.explotacion?.longitud === 'number' &&
-    state.explotacion.longitud >= -180 &&
-    state.explotacion.longitud <= 180
-      ? state.explotacion.longitud
-      : -72.461085;
-
-  let preparedState: Record<string, unknown> = stripUndefined({ ...state }) as unknown as Record<string, unknown>;
-  if (getUtf8ByteLength(JSON.stringify(preparedState)) > 800_000) {
-    preparedState = stripUndefined(compactStateForJsonBin(state));
-  }
-  if (getUtf8ByteLength(JSON.stringify(preparedState)) > 960_000) {
-    preparedState = stripUndefined(
-      compactStateForJsonBin(state, { keepAutoCount: 60, stripPushSubs: true, stripPhotos: true })
-    );
-  }
-  const cleanStateData = preparedState;
+  const safeUid = sanitizeUid(user.uid);
+  const userEmail = normalizeEmail(user.email) || 'usuario@huerto.cl';
+  const path = `shared_orchards/${SHARED_ORCHARD_ID}`;
+  const ref = doc(db, 'shared_orchards', SHARED_ORCHARD_ID);
+  const { nombreFundo, latitud, longitud } = extractExplotacionMeta(state);
+  const cleanStateData = prepareStateDataForFirestore(state);
 
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
       await setDoc(ref, {
+        orchardId: SHARED_ORCHARD_ID,
         ownerId: safeUid,
+        ownerEmail: userEmail.slice(0, 200),
         nombreFundo,
         latitud,
         longitud,
         stateData: cleanStateData,
+        updatedByUid: safeUid,
+        updatedByEmail: userEmail.slice(0, 200),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -200,6 +271,8 @@ export async function saveOrchardToFirestore(
         latitud,
         longitud,
         stateData: cleanStateData,
+        updatedByUid: safeUid,
+        updatedByEmail: userEmail.slice(0, 200),
         updatedAt: serverTimestamp(),
       });
     }
@@ -208,14 +281,12 @@ export async function saveOrchardToFirestore(
   }
 }
 
-export function subscribeToOrchard(
-  uid: string,
+export function subscribeToSharedOrchard(
   onState: (state: AppStateData) => void,
   onError?: (err: Error) => void
 ): () => void {
-  const safeUid = sanitizeUid(uid);
-  const path = `orchards/${safeUid}`;
-  const ref = doc(db, 'orchards', safeUid);
+  const path = `shared_orchards/${SHARED_ORCHARD_ID}`;
+  const ref = doc(db, 'shared_orchards', SHARED_ORCHARD_ID);
 
   return onSnapshot(
     ref,
@@ -237,4 +308,82 @@ export function subscribeToOrchard(
       }
     }
   );
+}
+
+export async function syncSharedMembersToFirestore(
+  adminUser: User,
+  usuarios: UsuarioPredio[],
+  revokedEmails: string[] = []
+): Promise<void> {
+  const safeUid = sanitizeUid(adminUser.uid);
+  const entriesMap = new Map<
+    string,
+    { email: string; displayName: string; role: SharedMemberRole; activo: boolean }
+  >();
+
+  // Siempre garantizar entrada activa del Administrador principal
+  entriesMap.set(BOOTSTRAPPED_ADMIN_EMAIL, {
+    email: BOOTSTRAPPED_ADMIN_EMAIL,
+    displayName: adminUser.displayName?.trim() || 'Administrador Principal',
+    role: 'administrador',
+    activo: true,
+  });
+
+  for (const u of usuarios) {
+    const norm = normalizeEmail(u.email);
+    if (!isValidEmailAddress(norm)) continue;
+    if (norm === BOOTSTRAPPED_ADMIN_EMAIL) continue;
+    entriesMap.set(norm, {
+      email: norm,
+      displayName: (u.nombre || norm.split('@')[0] || 'Usuario').trim().slice(0, 120) || 'Usuario',
+      role: mapNivelAccesoToSharedRole(getNivelAcceso(u)),
+      activo: true,
+    });
+  }
+
+  for (const entry of entriesMap.values()) {
+    const memberId = await emailToMemberId(entry.email);
+    const path = `shared_orchards/${SHARED_ORCHARD_ID}/members/${memberId}`;
+    const ref = doc(db, 'shared_orchards', SHARED_ORCHARD_ID, 'members', memberId);
+    try {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        await setDoc(ref, {
+          email: entry.email,
+          displayName: entry.displayName,
+          role: entry.role,
+          activo: entry.activo,
+          addedByUid: safeUid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(ref, {
+          displayName: entry.displayName,
+          role: entry.role,
+          activo: entry.activo,
+          addedByUid: safeUid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
+  // Revocación síncrona inmediata para correos eliminados o modificados
+  for (const rawRevoked of revokedEmails) {
+    const norm = normalizeEmail(rawRevoked);
+    if (!isValidEmailAddress(norm) || norm === BOOTSTRAPPED_ADMIN_EMAIL || entriesMap.has(norm)) {
+      continue;
+    }
+    const memberId = await emailToMemberId(norm);
+    const path = `shared_orchards/${SHARED_ORCHARD_ID}/members/${memberId}`;
+    const ref = doc(db, 'shared_orchards', SHARED_ORCHARD_ID, 'members', memberId);
+    try {
+      await deleteDoc(ref);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
 }

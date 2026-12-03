@@ -145,14 +145,24 @@ import {
   ModuloPestanaId,
   AppStateData
 } from './types/campo';
-import { onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
-import { auth } from './lib/firebase';
+import { onAuthStateChanged, signInWithPopup, signOut, User as FirebaseUser } from 'firebase/auth';
+import { auth, googleAuthProvider } from './lib/firebase';
 import {
+  checkSharedMemberAccessFromFirestore,
   loadOrchardFromFirestore,
-  saveOrchardToFirestore,
-  subscribeToOrchard,
+  loadSharedOrchardFromFirestore,
+  saveSharedOrchardToFirestore,
+  subscribeToSharedOrchard,
+  syncSharedMembersToFirestore,
   syncUserProfileToFirestore,
 } from './lib/firestoreSync';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  isBootstrappedAdminEmail,
+  isValidEmailAddress,
+  normalizeEmail,
+  resolveGoogleUserPredio,
+} from './lib/sharedAccess';
 import {
   canEditAppData,
   canEditTab,
@@ -256,6 +266,13 @@ export default function App() {
 
   // Estado de Autenticación Firebase & Cuota de Google Maps
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [googleAuthLoading, setGoogleAuthLoading] = useState(false);
+  const [unauthorizedGoogleEmail, setUnauthorizedGoogleEmail] = useState<string | null>(null);
+  const currentUserRef = useRef<UsuarioPredio | null>(currentUser);
+  currentUserRef.current = currentUser;
+  const usuariosRef = useRef<UsuarioPredio[]>(usuarios);
+  usuariosRef.current = usuarios;
+  const prevSyncedMemberEmailsRef = useRef<Set<string>>(new Set());
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const [mapsApiKey, setMapsApiKey] = useState<string>(
     () => import.meta.env.VITE_GOOGLE_MAPS_API_KEY || ''
@@ -416,29 +433,31 @@ export default function App() {
     if (Array.isArray(d.resumenesTemporada)) setResumenesTemporada(d.resumenesTemporada);
   };
 
-  const mapFirebaseUserToPredio = (user: FirebaseUser): UsuarioPredio => {
-    const emailLower = (user.email || '').toLowerCase();
-    const existing = usuarios.find(
-      (u) => u.email.toLowerCase() === emailLower && emailLower !== ''
-    );
-    if (existing) {
-      return {
-        ...existing,
-        nombre: user.displayName || existing.nombre,
-      };
+  const translateFirebaseAuthError = (err: unknown): string => {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return 'Se cerró la ventana de Google antes de completar el ingreso.';
     }
-    return {
-      id: `fb-${user.uid.slice(0, 12)}`,
-      nombre: user.displayName || user.email?.split('@')[0] || 'Usuario Google',
-      rut: 'Google Auth',
-      email: user.email || '',
-      password: '',
-      rol: 'administrador',
-      nivelAcceso: 'admin',
-      carnetSAGVigente: true,
-      telefono: '',
-      cargo: 'Administrador de Huerto',
-    };
+    if (code === 'auth/popup-blocked') {
+      return 'Tu navegador bloqueó la ventana emergente de Google. Permite ventanas emergentes e intenta nuevamente.';
+    }
+    if (code === 'auth/network-request-failed') {
+      return 'Sin conexión a internet para verificar tu cuenta Google.';
+    }
+    return err instanceof Error ? err.message : 'No se pudo iniciar sesión con Google.';
+  };
+
+  const handleGoogleLogin = async (): Promise<{ ok: boolean; error?: string }> => {
+    setGoogleAuthLoading(true);
+    setUnauthorizedGoogleEmail(null);
+    try {
+      await signInWithPopup(auth, googleAuthProvider);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: translateFirebaseAuthError(err) };
+    } finally {
+      setGoogleAuthLoading(false);
+    }
   };
 
   // Defensa de Cuota Google Maps + Resolución resiliente de API Key del cliente
@@ -567,7 +586,7 @@ export default function App() {
     return tsB > tsA ? b : a;
   };
 
-  // Autenticación Firebase + Sincronización con Firestore y Cloud SQL
+  // Autenticación Firebase + Sincronización Compartida con Firestore y Cloud SQL
   useEffect(() => {
     let isMounted = true;
     let unsubscribeFirestore: (() => void) | null = null;
@@ -583,21 +602,32 @@ export default function App() {
       setFirebaseUser(user);
 
       if (!user) {
+        setUnauthorizedGoogleEmail(null);
         return;
       }
 
-      const mappedUser = mapFirebaseUserToPredio(user);
-      setCurrentUser(mappedUser);
-      setActiveUserId(mappedUser.id);
-      setUsuarios((prev) => {
-        if (prev.some((u) => u.id === mappedUser.id)) return prev;
-        return [mappedUser, ...prev];
-      });
-      try {
-        sessionStorage.setItem('fundo_session_user', JSON.stringify(mappedUser));
-      } catch (e) {}
+      const userEmailNorm = normalizeEmail(user.email);
+      if (!user.emailVerified || !userEmailNorm) {
+        setUnauthorizedGoogleEmail(userEmailNorm || 'correo-no-verificado');
+        setCurrentUser(null);
+        setIsLoadedInitially(true);
+        return;
+      }
+
+      const isBootAdmin = isBootstrappedAdminEmail(userEmailNorm);
 
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        const offlineResolution = resolveGoogleUserPredio({
+          uid: user.uid,
+          email: userEmailNorm,
+          displayName: user.displayName,
+          usuarios: usuariosRef.current,
+        });
+        if (offlineResolution.authorized) {
+          setUnauthorizedGoogleEmail(null);
+          setCurrentUser(offlineResolution.user);
+          setActiveUserId(offlineResolution.user.id);
+        }
         setSyncState('offline');
         setIsLoadedInitially(true);
         return;
@@ -610,28 +640,102 @@ export default function App() {
         });
         const token = await user.getIdToken();
 
-        const [firestoreState, sqlRes] = await Promise.all([
-          loadOrchardFromFirestore(user.uid).catch((err) => {
-            console.warn('No se pudo leer Firestore:', err);
-            return null;
-          }),
+        const [memberAccess, sqlRes] = await Promise.all([
+          isBootAdmin
+            ? Promise.resolve({ activo: true, role: 'administrador' as const })
+            : checkSharedMemberAccessFromFirestore(userEmailNorm).catch(() => null),
           fetch('/api/orchard/state', {
             headers: { Authorization: `Bearer ${token}` },
           })
-            .then((r) => (r.ok ? r.json() : null))
-            .catch((err) => {
-              console.warn('No se pudo leer Cloud SQL:', err);
-              return null;
-            }),
+            .then(async (r) => {
+              const body = await r.json().catch(() => null);
+              return { status: r.status, ok: r.ok, body };
+            })
+            .catch(() => null),
+        ]);
+
+        if (!isMounted) return;
+
+        const cloudSqlAuthorized = Boolean(sqlRes?.ok && sqlRes?.body?.access?.authorized);
+        const firestoreMemberAllowed = Boolean(memberAccess && memberAccess.activo);
+        const localMemberMatch = usuariosRef.current.some(
+          (u) => normalizeEmail(u.email) === userEmailNorm
+        );
+
+        if (!isBootAdmin && !firestoreMemberAllowed && !cloudSqlAuthorized && !localMemberMatch) {
+          setUnauthorizedGoogleEmail(userEmailNorm);
+          setCurrentUser(null);
+          try {
+            sessionStorage.removeItem('fundo_session_user');
+          } catch (e) {}
+          setSyncState('idle');
+          setIsLoadedInitially(true);
+          return;
+        }
+
+        const [sharedFirestoreState, legacyFirestoreState, jsonBinRes] = await Promise.all([
+          loadSharedOrchardFromFirestore().catch((err) => {
+            console.warn('No se pudo leer huerto compartido Firestore:', err);
+            return null;
+          }),
+          isBootAdmin
+            ? loadOrchardFromFirestore(user.uid).catch(() => null)
+            : Promise.resolve(null),
+          isBootAdmin
+            ? loadDataFromCloud().catch(() => ({ data: null, offline: false }))
+            : Promise.resolve({ data: null, offline: false }),
         ]);
 
         if (!isMounted) return;
 
         const sqlState =
-          sqlRes?.snapshot && typeof sqlRes.snapshot === 'object'
-            ? (sqlRes.snapshot as AppStateData)
+          sqlRes?.ok && sqlRes?.body?.snapshot && typeof sqlRes.body.snapshot === 'object'
+            ? (sqlRes.body.snapshot as AppStateData)
             : null;
-        const remoteState = pickNewestState(firestoreState, sqlState);
+        const jsonBinState =
+          jsonBinRes?.data && typeof jsonBinRes.data === 'object'
+            ? (jsonBinRes.data as AppStateData)
+            : null;
+
+        let remoteState = pickNewestState(sharedFirestoreState, sqlState);
+        if (!remoteState && isBootAdmin) {
+          remoteState = pickNewestState(legacyFirestoreState, jsonBinState);
+        }
+
+        const effectiveUsuarios =
+          remoteState?.usuarios && remoteState.usuarios.length > 0
+            ? remoteState.usuarios
+            : usuariosRef.current;
+
+        const accessResolution = resolveGoogleUserPredio({
+          uid: user.uid,
+          email: userEmailNorm,
+          displayName: user.displayName,
+          usuarios: effectiveUsuarios,
+          firestoreMemberRole: memberAccess?.activo ? memberAccess.role : null,
+        });
+
+        if (!accessResolution.authorized) {
+          setUnauthorizedGoogleEmail(userEmailNorm);
+          setCurrentUser(null);
+          setSyncState('idle');
+          setIsLoadedInitially(true);
+          return;
+        }
+
+        setUnauthorizedGoogleEmail(null);
+        setCurrentUser(accessResolution.user);
+        setActiveUserId(accessResolution.user.id);
+        setUsuarios((prev) => {
+          const base = effectiveUsuarios.length > 0 ? effectiveUsuarios : prev;
+          if (base.some((u) => normalizeEmail(u.email) === userEmailNorm)) return base;
+          return [accessResolution.user, ...base];
+        });
+        try {
+          sessionStorage.setItem('fundo_session_user', JSON.stringify(accessResolution.user));
+        } catch (e) {}
+
+        const userCanWriteShared = canEditAppData(accessResolution.user);
 
         if (remoteState && remoteState.explotacion) {
           let cloudCleanNeeded = false;
@@ -640,20 +744,32 @@ export default function App() {
           } catch (e) {}
 
           const cleanRemoteState = cloudCleanNeeded ? stripDemoRecords(remoteState) : remoteState;
-          if (cloudCleanNeeded) {
+          if (cloudCleanNeeded && userCanWriteShared) {
             cleanDemoSectoresRiego();
             try {
               localStorage.setItem('huerto_real_cloud_cleaned_v2', 'true');
             } catch (e) {}
-            void saveOrchardToFirestore(user.uid, cleanRemoteState).catch(() => {});
-            void fetch('/api/orchard/state', {
-              method: 'PUT',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${token}`,
-              },
-              body: JSON.stringify({ stateData: cleanRemoteState }),
-            }).catch(() => {});
+          }
+
+          if (isAdminUser(accessResolution.user)) {
+            await syncSharedMembersToFirestore(
+              user,
+              cleanRemoteState.usuarios || usuariosRef.current
+            ).catch((err) => console.warn('Sincronización inicial de miembros diferida:', err));
+          }
+
+          if ((!sharedFirestoreState && isBootAdmin) || (cloudCleanNeeded && userCanWriteShared)) {
+            await Promise.allSettled([
+              saveSharedOrchardToFirestore(user, cleanRemoteState),
+              fetch('/api/orchard/state', {
+                method: 'PUT',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({ stateData: cleanRemoteState }),
+              }),
+            ]);
           }
 
           remoteHydratedRef.current = true;
@@ -673,14 +789,17 @@ export default function App() {
               second: '2-digit',
             })
           );
-        } else {
-          // Sembrar Firestore y Cloud SQL con el estado actual del huerto si es el primer acceso
+        } else if (isBootAdmin) {
+          // Primer acceso del Admin: inicializar la base compartida con el estado actual
           const seedState = buildFullStateData();
+          await syncSharedMembersToFirestore(user, seedState.usuarios || usuariosRef.current).catch(
+            (err) => console.warn('Error inicializando lista de miembros:', err)
+          );
           remoteHydratedRef.current = true;
           lastSyncedPayloadRef.current = JSON.stringify(seedState);
           lastSyncedComparableRef.current = toComparableStateJson(seedState);
           await Promise.allSettled([
-            saveOrchardToFirestore(user.uid, seedState),
+            saveSharedOrchardToFirestore(user, seedState),
             fetch('/api/orchard/state', {
               method: 'PUT',
               headers: {
@@ -693,8 +812,7 @@ export default function App() {
           setSyncState('synced');
         }
 
-        unsubscribeFirestore = subscribeToOrchard(
-          user.uid,
+        unsubscribeFirestore = subscribeToSharedOrchard(
           (incomingState) => {
             if (!isMounted) return;
             const incomingSerialized = JSON.stringify(incomingState);
@@ -745,6 +863,32 @@ export default function App() {
       if (unsubscribeFirestore) unsubscribeFirestore();
     };
   }, []);
+
+  // Sincronización automática de la lista blanca de correos Google cuando el Admin edita Equipo & Claves
+  useEffect(() => {
+    const currentFbUser = auth.currentUser || firebaseUser;
+    if (!currentFbUser || !isLoadedInitially || !isAdminUser(currentUser)) return;
+
+    const nextEmailSet = new Set<string>([BOOTSTRAPPED_ADMIN_EMAIL]);
+    for (const u of usuarios) {
+      const norm = normalizeEmail(u.email);
+      if (isValidEmailAddress(norm)) {
+        nextEmailSet.add(norm);
+      }
+    }
+
+    const revoked: string[] = [];
+    for (const prevEmail of prevSyncedMemberEmailsRef.current) {
+      if (!nextEmailSet.has(prevEmail)) {
+        revoked.push(prevEmail);
+      }
+    }
+    prevSyncedMemberEmailsRef.current = nextEmailSet;
+
+    void syncSharedMembersToFirestore(currentFbUser, usuarios, revoked).catch((err) => {
+      console.warn('No se pudo actualizar lista de miembros Google:', err);
+    });
+  }, [usuarios, firebaseUser, currentUser, isLoadedInitially]);
 
   // 1. CARGA INICIAL DESDE LA NUBE (JSONBin.io cuando no hay sesión Firebase hidratada)
   useEffect(() => {
@@ -828,29 +972,25 @@ export default function App() {
     lastSyncedComparableRef.current = toComparableStateJson(fullData);
     saveDataToLocalStorage(fullData);
 
+    // Usuarios en modo Solo Lectura no sobrescriben la nube compartida
+    if (currentUserRef.current && !canEditAppData(currentUserRef.current)) {
+      return 'synced';
+    }
+
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       setPendingOfflineSync(true);
       return 'offline';
     }
 
-    const tasks: Promise<boolean>[] = [
-      saveDataToCloud(fullData)
-        .then((r) => r.success)
-        .catch(() => false),
-    ];
-
     const currentFbUser = auth.currentUser || firebaseUser;
     if (currentFbUser) {
-      tasks.push(
-        saveOrchardToFirestore(currentFbUser.uid, fullData)
+      const sharedTasks: Promise<boolean>[] = [
+        saveSharedOrchardToFirestore(currentFbUser, fullData)
           .then(() => true)
           .catch((err) => {
-            console.warn('Error guardando en Firestore:', err);
+            console.warn('Error guardando en Firestore compartido:', err);
             return false;
-          })
-      );
-
-      tasks.push(
+          }),
         currentFbUser
           .getIdToken()
           .then((token) =>
@@ -865,14 +1005,22 @@ export default function App() {
           )
           .then((r) => r.ok)
           .catch((err) => {
-            console.warn('Error guardando en Cloud SQL:', err);
+            console.warn('Error guardando en Cloud SQL compartido:', err);
             return false;
-          })
-      );
+          }),
+      ];
+
+      // Espejo opcional comprimido a JSONBin para compatibilidad con acceso local offline
+      void saveDataToCloud(fullData).catch(() => false);
+
+      const results = await Promise.all(sharedTasks);
+      return results.some(Boolean) ? 'synced' : 'error';
     }
 
-    const results = await Promise.all(tasks);
-    return results.some(Boolean) ? 'synced' : 'error';
+    const jsonBinOk = await saveDataToCloud(fullData)
+      .then((r) => r.success)
+      .catch(() => false);
+    return jsonBinOk ? 'synced' : 'error';
   };
 
   // Auto-sincronización periódica con estación meteorológica local (si está habilitada)
@@ -2322,6 +2470,10 @@ export default function App() {
         <LoginView
           usuarios={usuarios}
           onLoginSuccess={handleLoginSuccess}
+          onGoogleLogin={handleGoogleLogin}
+          onGoogleLogout={handleLogout}
+          unauthorizedGoogleEmail={unauthorizedGoogleEmail}
+          googleLoading={googleAuthLoading}
           fundoNombre={explotacion.nombreFundo}
           theme={theme}
           onToggleTheme={toggleTheme}
@@ -2353,6 +2505,8 @@ export default function App() {
         onForceSync={handleForceSync}
         getStorageStats={() => measureStorageStats(buildFullStateData())}
         isGoogleCloudConnected={Boolean(auth.currentUser || firebaseUser)}
+        googleUserEmail={(auth.currentUser || firebaseUser)?.email || null}
+        onConnectGoogle={handleGoogleLogin}
         onOpenResetModal={guardAdmin(() => setIsResetConfirmOpen(true))}
         alertasProactivasCount={alertasProactivas.length}
         alertaHeladaActiva={Boolean(
@@ -2976,6 +3130,9 @@ export default function App() {
             currentUser={activeUser}
             activeUserId={activeUser?.id || activeUserId}
             fundoNombre={explotacion.nombreFundo}
+            isGoogleCloudConnected={Boolean(auth.currentUser || firebaseUser)}
+            googleUserEmail={(auth.currentUser || firebaseUser)?.email || null}
+            onConnectGoogle={handleGoogleLogin}
             onRequestSwitchUser={openSwitchUserModal}
             onAddUsuario={guardAdmin((u) => setUsuarios((prev) => [...prev, u]))}
             onUpdateUsuario={handleUpdateUsuarioSafe}
