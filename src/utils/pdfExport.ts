@@ -21,6 +21,7 @@ import {
   isProductoSinVencimiento,
 } from './productDates';
 import { evaluateAutorizacionKiwiPorTexto } from './agroquimicosCatalogo';
+import { calcularETc, resolveClimaKc } from './evapotranspiracion';
 
 export type PdfSectionKey =
   | 'cuarteles'
@@ -1269,6 +1270,8 @@ function renderClimaFrioSection(doc: jsPDF, startY: number, data: Partial<AppSta
   ];
 
   if (clima) {
+    const { kc } = resolveClimaKc(clima);
+    const etcVal = calcularETc(clima.evapotranspiracionEtoMmDia, kc);
     summaryBody.push([
       'Condición Climática Predial',
       `${num(clima.temperaturaActual, 1)}°C (Mín ${num(clima.tempMinima, 1)}° / Máx ${num(
@@ -1278,9 +1281,9 @@ function renderClimaFrioSection(doc: jsPDF, startY: number, data: Partial<AppSta
       `HR ${num(clima.humedadRelativa, 0)}% · Viento ${num(clima.velocidadVientoKmH, 1)} km/h (${
         clima.direccionViento
       })`,
-      `ETo: ${num(clima.evapotranspiracionEtoMmDia, 2)} mm/día · Riesgo PSA: ${
-        clima.riesgoPsa
-      } · Botrytis: ${clima.riesgoBotrytis}`,
+      `ETc: ${etcVal.toFixed(2)} mm/día (ETo ${num(clima.evapotranspiracionEtoMmDia, 2)} × Kc ${kc.toFixed(
+        2
+      )}) · Riesgo PSA: ${clima.riesgoPsa} · Botrytis: ${clima.riesgoBotrytis}`,
     ]);
   }
 

@@ -16,6 +16,7 @@ import { ClimaView } from './components/ClimaView';
 import { ControlHeladasView } from './components/ControlHeladasView';
 import { MonitoreoView } from './components/MonitoreoView';
 import { CalculadoraView } from './components/CalculadoraView';
+import { resolveClimaKc } from './utils/evapotranspiracion';
 import { InformeOficialView } from './components/InformeOficialView';
 import { UsuariosView } from './components/UsuariosView';
 import { LoginView } from './components/LoginView';
@@ -2946,6 +2947,7 @@ export default function App() {
         {activeTab === 'calculadora' && (
           <CalculadoraView
             etoClimaActual={clima?.evapotranspiracionEtoMmDia}
+            kcClimaActual={resolveClimaKc(clima).kc}
             horasFrio={normalizarCondicionHorasFrio(horasFrio, registrosTermicos)}
             tempMinActual={clima?.tempMinima}
             tempMaxActual={clima?.tempMaxima}

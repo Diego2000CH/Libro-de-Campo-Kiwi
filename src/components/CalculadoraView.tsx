@@ -26,9 +26,14 @@ import {
   estimarEtapaKiwiPorFrioYGradosDia,
   normalizarCondicionHorasFrio,
 } from '../utils/agroClimaCalculos';
+import {
+  ESTACIONES_KC_KIWI,
+  getDefaultSeasonalKc,
+} from '../utils/evapotranspiracion';
 
 interface CalculadoraViewProps {
   etoClimaActual?: number;
+  kcClimaActual?: number;
   horasFrio?: CondicionHorasFrio;
   tempMinActual?: number;
   tempMaxActual?: number;
@@ -36,10 +41,12 @@ interface CalculadoraViewProps {
 
 export const CalculadoraView: React.FC<CalculadoraViewProps> = ({
   etoClimaActual = 4.5,
+  kcClimaActual,
   horasFrio,
   tempMinActual = 7.8,
   tempMaxActual = 26.2,
 }) => {
+  const defaultKc = kcClimaActual ?? getDefaultSeasonalKc().kc;
   const [activeTab, setActiveTab] = useState<
     'pulverizacion' | 'riego' | 'fertirriego' | 'cosecha_raleo' | 'horas_frio' | 'polinizacion'
   >('pulverizacion');
@@ -76,10 +83,10 @@ export const CalculadoraView: React.FC<CalculadoraViewProps> = ({
   const boquillaSugerida = getColorBoquilla(caudalPorBoquillaLMin);
 
   // ==========================================
-  // PESTAÑA 2: RIEGO & BALANCE HÍDRICO (ETo & Kc)
+  // PESTAÑA 2: RIEGO & BALANCE HÍDRICO (ETc = ETo × Kc)
   // ==========================================
   const [etoMmDia, setEtoMmDia] = useState(etoClimaActual);
-  const [kcKiwi, setKcKiwi] = useState(1.05); // Kc Kiwi Hayward
+  const [kcKiwi, setKcKiwi] = useState(defaultKc); // Kc estacional / configurado (ej. ~1.20 verano)
   const [eficienciaRiego, setEficienciaRiego] = useState(0.90); // Goteo 90%
   const [superficieRiegoHa, setSuperficieRiegoHa] = useState(5.0);
   const [caudalPozoLs, setCaudalPozoLs] = useState(20.0);
@@ -216,7 +223,7 @@ export const CalculadoraView: React.FC<CalculadoraViewProps> = ({
             }`}
           >
             <Droplet className="w-3.5 h-3.5" />
-            <span>Riego & Demanda ETo</span>
+            <span>Riego & Demanda ETc</span>
           </button>
 
           <button
@@ -484,12 +491,15 @@ export const CalculadoraView: React.FC<CalculadoraViewProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setEtoMmDia(etoClimaActual)}
+                onClick={() => {
+                  setEtoMmDia(etoClimaActual);
+                  setKcKiwi(defaultKc);
+                }}
                 className="px-2.5 py-1 bg-cyan-50 dark:bg-cyan-950/40 hover:bg-cyan-100 dark:hover:bg-cyan-900/50 text-cyan-800 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800/80 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer"
-                title="Tomar lectura de ETo en vivo de la estación meteorológica"
+                title="Tomar ETo y Kc actuales de la estación"
               >
                 <RefreshCw className="w-3 h-3 text-cyan-700 dark:text-cyan-400" />
-                <span>Usar ETo Estación ({etoClimaActual} mm)</span>
+                <span>Usar ETo ({etoClimaActual}) & Kc ({defaultKc.toFixed(2)})</span>
               </button>
             </div>
 
@@ -506,19 +516,37 @@ export const CalculadoraView: React.FC<CalculadoraViewProps> = ({
               </div>
 
               <div>
-                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Etapa Fenológica (Kc Kiwi Hayward):</label>
-                <select
-                  value={kcKiwi}
-                  onChange={(e) => setKcKiwi(parseFloat(e.target.value))}
-                  className="w-full p-2 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
-                >
-                  <option value={0.35}>Brotación y hojas tiernas (Kc 0.35)</option>
-                  <option value={0.60}>Botón floral y prefloración (Kc 0.60)</option>
-                  <option value={0.85}>Floración y caída de pétalos (Kc 0.85)</option>
-                  <option value={1.05}>Crecimiento activo del fruto (Kc 1.05 - Verano)</option>
-                  <option value={1.15}>Llenado de fruto y acumulación azúcares (Kc 1.15)</option>
-                  <option value={0.50}>Post-cosecha y senescencia (Kc 0.50)</option>
-                </select>
+                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                  Estación & Coeficiente de Cultivo (Kc):
+                </label>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={
+                      ESTACIONES_KC_KIWI.find((p) => Math.abs(p.kc - kcKiwi) < 0.005)?.id || 'custom'
+                    }
+                    onChange={(e) => {
+                      const preset = ESTACIONES_KC_KIWI.find((p) => p.id === e.target.value);
+                      if (preset) setKcKiwi(preset.kc);
+                    }}
+                    className="flex-1 min-w-0 p-2 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
+                  >
+                    {ESTACIONES_KC_KIWI.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.etiqueta} (Kc {p.kc.toFixed(2)})
+                      </option>
+                    ))}
+                    <option value="custom">Kc Personalizado</option>
+                  </select>
+                  <input
+                    type="number"
+                    step="0.05"
+                    min="0.1"
+                    max="2.5"
+                    value={kcKiwi}
+                    onChange={(e) => setKcKiwi(parseFloat(e.target.value) || 0)}
+                    className="w-20 p-2 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-center dark:text-stone-100"
+                  />
+                </div>
               </div>
 
               <div>

@@ -653,6 +653,8 @@ export interface ClimaCondiciones {
   riesgoPsa: 'Bajo' | 'Medio' | 'Alto' | 'Crítico';
   riesgoBotrytis: 'Bajo' | 'Medio' | 'Alto';
   evapotranspiracionEtoMmDia: number;
+  kcCultivo?: number;
+  kcEstacionLabel?: string;
   estadoCielo: 'Soleado' | 'Parcialmente Nublado' | 'Nublado' | 'Lluvia Moderada';
   indiceUvActual?: number;
   indiceUvMaximo?: number;

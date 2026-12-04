@@ -9,6 +9,7 @@ import {
 } from '../types/campo';
 import { getStoredSectoresRiego, saveStoredSectoresRiego } from '../utils/storage';
 import { exportRiegoPDF } from '../utils/pdfExport';
+import { calcularETc, resolveClimaKc } from '../utils/evapotranspiracion';
 import {
   Droplet,
   Plus,
@@ -155,10 +156,10 @@ export const RiegoView: React.FC<RiegoViewProps> = ({
     return (valid.reduce((a, b) => a + b, 0) / valid.length).toFixed(2);
   })();
 
-  // Demanda hídrica diaria de referencia
+  // Demanda hídrica diaria de referencia (ETc = ETo × Kc estacional o configurado)
   const etoActual = clima?.evapotranspiracionEtoMmDia ?? 0;
-  const kcEstimado = 1.05; // Kc Kiwi Hayward pleno crecimiento
-  const demandaEtc = Number((etoActual * kcEstimado).toFixed(1));
+  const { kc: kcEstimado, label: kcEstacionLabel } = resolveClimaKc(clima);
+  const demandaEtc = Number(calcularETc(etoActual, kcEstimado).toFixed(1));
 
   const [formTurno, setFormTurno] = useState<Partial<TurnoRiego>>({
     fecha: new Date().toISOString().split('T')[0],
@@ -714,11 +715,14 @@ export const RiegoView: React.FC<RiegoViewProps> = ({
             <span className="text-[10px] font-bold uppercase tracking-wider">Demanda Huerto (ETc)</span>
             <Activity className="w-4 h-4 text-emerald-600" />
           </div>
-          <div className="text-2xl font-black text-stone-900 dark:text-stone-100 font-mono tabular-nums">
+          <div className="text-2xl font-black text-emerald-800 dark:text-emerald-300 font-mono tabular-nums">
             {demandaEtc} mm/día
           </div>
           <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium font-mono tabular-nums">
-            ETo ({etoActual}) × Kc ({kcEstimado})
+            ETo ({etoActual}) × Kc ({kcEstimado.toFixed(2)}) · ≈ {Math.round(demandaEtc * 10)} m³/ha
+          </p>
+          <p className="text-[10px] text-stone-400 truncate" title={kcEstacionLabel}>
+            {kcEstacionLabel}
           </p>
         </div>
       </div>

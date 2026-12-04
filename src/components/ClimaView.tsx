@@ -46,6 +46,11 @@ import {
 import { getBrowserNotificationPermission } from '../utils/notificacionesHelada';
 import { compressImageToDataUrl } from '../utils/imageCompress';
 import { evaluarVentanaPulverizacion } from '../utils/pulverizacionHelper';
+import {
+  ESTACIONES_KC_KIWI,
+  calcularETc,
+  resolveClimaKc,
+} from '../utils/evapotranspiracion';
 
 interface ClimaViewProps {
   clima: ClimaCondiciones;
@@ -155,6 +160,8 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
 }) => {
   const [localClima, setLocalClima] = useState<ClimaCondiciones>(climaProp);
   const clima = canEdit ? climaProp : localClima;
+  const { kc: kcActual, label: kcLabel, presetId: kcPresetId } = resolveClimaKc(clima);
+  const etcActual = calcularETc(clima.evapotranspiracionEtoMmDia, kcActual);
   const [uvForecastLive, setUvForecastLive] = useState<PronosticoUvGeorreferenciado | null>(null);
   const [uvPushFeedback, setUvPushFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [isPushBusy, setIsPushBusy] = useState(false);
@@ -349,6 +356,8 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
         riesgoPsa: riesgoPsa,
         riesgoBotrytis: riesgoBotrytis,
         evapotranspiracionEtoMmDia: eto,
+        kcCultivo: clima.kcCultivo,
+        kcEstacionLabel: clima.kcEstacionLabel,
         estadoCielo: estadoCielo,
         indiceUvActual: uvParsed.uvActual,
         indiceUvMaximo: uvParsed.uvMaximoDia,
@@ -469,8 +478,28 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
 
   // Manejo de guardado manual de emergencia
   const handleOpenEdit = () => {
-    setFormData({ ...clima });
+    const resolvedKc = resolveClimaKc(clima);
+    setFormData({
+      ...clima,
+      kcCultivo: clima.kcCultivo ?? resolvedKc.kc,
+      kcEstacionLabel: clima.kcEstacionLabel ?? resolvedKc.label,
+    });
     setIsEditOpen(true);
+  };
+
+  const handleUpdateKcDirecto = (nextKc: number, nextLabel?: string) => {
+    const safeKc = Number.isFinite(nextKc) && nextKc > 0 ? Number(Math.min(2.5, nextKc).toFixed(2)) : 1.2;
+    const matched = ESTACIONES_KC_KIWI.find((p) => Math.abs(p.kc - safeKc) < 0.005);
+    const updated: ClimaCondiciones = {
+      ...clima,
+      kcCultivo: safeKc,
+      kcEstacionLabel: nextLabel || matched?.etiqueta || `Kc Personalizado (${safeKc.toFixed(2)})`,
+    };
+    if (canEdit) {
+      onUpdateClima(updated);
+    } else {
+      setLocalClima(updated);
+    }
   };
 
   const handleSaveManual = (e: React.FormEvent) => {
@@ -596,7 +625,7 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
               Estación Agro-Climática Kiwis
             </h1>
             <p className="text-xs text-stone-500 dark:text-stone-400">
-              Datos meteorológicos en tiempo real, modelo predictivo de Psa, Botrytis y evapotranspiración de riego (ETo).
+              Datos meteorológicos en tiempo real, modelo predictivo de Psa, Botrytis y evapotranspiración del cultivo (ETc = ETo × Kc).
             </p>
           </div>
 
@@ -885,21 +914,64 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
           </div>
         </div>
 
-        {/* Evapotranspiración ETo */}
+        {/* Evapotranspiración del Cultivo ETc (ETo × Kc) */}
         <div className="p-5 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs space-y-2">
           <div className="flex items-center justify-between text-stone-500 dark:text-stone-400">
-            <span className="text-[10px] font-bold uppercase tracking-wider">Demanda ETo (FAO-56)</span>
+            <span className="text-[10px] font-bold uppercase tracking-wider">Demanda Cultivo (ETc)</span>
             <Sun className="w-4 h-4 text-amber-600" />
           </div>
-          <div className="text-3xl font-black text-stone-900 dark:text-stone-100 flex items-baseline gap-1">
-            {clima.evapotranspiracionEtoMmDia}
+          <div className="text-3xl font-black text-emerald-800 dark:text-emerald-300 flex items-baseline gap-1 font-mono tabular-nums">
+            {etcActual.toFixed(1)}
             <span className="text-sm font-semibold text-stone-500 dark:text-stone-400">mm/día</span>
           </div>
-          <div className="text-[11px] text-stone-700 dark:text-stone-300 bg-stone-50 dark:bg-stone-800/70 px-2 py-1 rounded">
-            ≈ {Math.round(clima.evapotranspiracionEtoMmDia * 10)} m³ de agua/ha/día
+          <div className="text-[11px] text-stone-700 dark:text-stone-300 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-900/60 px-2 py-1 rounded font-medium">
+            ≈ {Math.round(etcActual * 10)} m³ de agua/ha/día
           </div>
-          <div className="text-[10px] text-stone-400">
-            Cálculo Penman-Monteith para riego
+          <div className="text-[10px] text-stone-500 dark:text-stone-400 flex items-center justify-between gap-1 font-mono">
+            <span>ETo: <strong>{clima.evapotranspiracionEtoMmDia}</strong> mm</span>
+            <span>×</span>
+            <span>Kc: <strong>{kcActual.toFixed(2)}</strong></span>
+          </div>
+          <div className="pt-1 border-t border-stone-100 dark:border-stone-800 space-y-1">
+            {canEdit ? (
+              <div className="flex items-center gap-1.5">
+                <select
+                  aria-label="Estación Kc Kiwi"
+                  value={kcPresetId}
+                  onChange={(e) => {
+                    const preset = ESTACIONES_KC_KIWI.find((p) => p.id === e.target.value);
+                    if (preset) handleUpdateKcDirecto(preset.kc, preset.etiqueta);
+                  }}
+                  className="flex-1 min-w-0 px-1.5 py-1 bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded text-[10px] font-semibold text-stone-700 dark:text-stone-200 truncate"
+                >
+                  {ESTACIONES_KC_KIWI.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.estacion} ({p.kc.toFixed(2)})
+                    </option>
+                  ))}
+                  {kcPresetId === 'custom' && (
+                    <option value="custom">Personalizado ({kcActual.toFixed(2)})</option>
+                  )}
+                </select>
+                <input
+                  type="number"
+                  aria-label="Valor numérico Kc"
+                  step="0.05"
+                  min="0.1"
+                  max="2.5"
+                  value={kcActual}
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value);
+                    if (!Number.isNaN(val) && val > 0) handleUpdateKcDirecto(val);
+                  }}
+                  className="w-14 px-1.5 py-1 bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded text-[10px] font-mono font-bold text-stone-900 dark:text-stone-100 text-center"
+                />
+              </div>
+            ) : (
+              <div className="text-[10px] text-stone-400 truncate" title={kcLabel}>
+                {kcLabel}
+              </div>
+            )}
           </div>
         </div>
 
@@ -1413,8 +1485,14 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
                       </strong>
                     </div>
                     <div className="flex justify-between items-center text-[10px]">
-                      <span>ETo:</span>
-                      <strong className="text-amber-700 dark:text-amber-400 font-bold">{dia.eto} mm</strong>
+                      <span>ETc (Kc {kcActual.toFixed(2)}):</span>
+                      <strong className="text-emerald-700 dark:text-emerald-400 font-bold">
+                        {(dia.eto * kcActual).toFixed(1)} mm
+                      </strong>
+                    </div>
+                    <div className="flex justify-between items-center text-[10px]">
+                      <span>ETo ref.:</span>
+                      <span className="text-amber-700 dark:text-amber-400 font-semibold">{dia.eto} mm</span>
                     </div>
                     {typeof dia.uvMax === 'number' && (
                       <div className="flex justify-between items-center text-[10px]">
@@ -2204,6 +2282,68 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
                     required
                   />
+                </div>
+              </div>
+
+              <div className="p-2.5 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/80 rounded-xl space-y-2">
+                <div className="grid grid-cols-3 gap-2 items-end">
+                  <div className="col-span-2">
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                      Estación / Coeficiente Cultivo (Kc):
+                    </label>
+                    <select
+                      value={
+                        ESTACIONES_KC_KIWI.find(
+                          (p) => Math.abs(p.kc - (formData.kcCultivo ?? kcActual)) < 0.005
+                        )?.id || 'custom'
+                      }
+                      onChange={(e) => {
+                        const preset = ESTACIONES_KC_KIWI.find((p) => p.id === e.target.value);
+                        if (preset) {
+                          setFormData({
+                            ...formData,
+                            kcCultivo: preset.kc,
+                            kcEstacionLabel: preset.etiqueta,
+                          });
+                        }
+                      }}
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg text-xs font-semibold dark:text-stone-100"
+                    >
+                      {ESTACIONES_KC_KIWI.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.etiqueta} (Kc {p.kc.toFixed(2)} · {p.meses})
+                        </option>
+                      ))}
+                      <option value="custom">Personalizado</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Kc:</label>
+                    <input
+                      type="number"
+                      step="0.05"
+                      min="0.1"
+                      max="2.5"
+                      value={formData.kcCultivo ?? kcActual}
+                      onChange={(e) => {
+                        const nextVal = parseFloat(e.target.value) || 0;
+                        const matched = ESTACIONES_KC_KIWI.find((p) => Math.abs(p.kc - nextVal) < 0.005);
+                        setFormData({
+                          ...formData,
+                          kcCultivo: nextVal,
+                          kcEstacionLabel: matched?.etiqueta || `Kc Personalizado (${nextVal.toFixed(2)})`,
+                        });
+                      }}
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold dark:text-stone-100"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-emerald-900 dark:text-emerald-200 font-semibold pt-1 border-t border-emerald-200/70 dark:border-emerald-800/60">
+                  <span>ETc resultante (ETo × Kc):</span>
+                  <span className="font-mono font-black">
+                    {calcularETc(formData.evapotranspiracionEtoMmDia, formData.kcCultivo ?? kcActual).toFixed(2)} mm/día (≈{' '}
+                    {Math.round(calcularETc(formData.evapotranspiracionEtoMmDia, formData.kcCultivo ?? kcActual) * 10)} m³/ha/día)
+                  </span>
                 </div>
               </div>
 
