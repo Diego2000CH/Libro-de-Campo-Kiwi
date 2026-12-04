@@ -146,7 +146,7 @@ import {
   AppStateData
 } from './types/campo';
 import { onAuthStateChanged, signInWithPopup, signOut, User as FirebaseUser } from 'firebase/auth';
-import { auth, googleAuthProvider } from './lib/firebase';
+import { activeFirebaseProjectId, auth, googleAuthProvider } from './lib/firebase';
 import {
   checkSharedMemberAccessFromFirestore,
   loadOrchardFromFirestore,
@@ -438,8 +438,8 @@ export default function App() {
     if (code === 'auth/unauthorized-domain') {
       const host = typeof window !== 'undefined' ? window.location.hostname : '';
       return host
-        ? `El dominio "${host}" aún no está autorizado en Firebase Auth. Agrégalo en Firebase Console → Authentication → Settings → Authorized domains (o confirma la actualización de Firebase aquí).`
-        : 'Este dominio aún no está autorizado en Firebase Authentication (Authorized domains).';
+        ? `El dominio "${host}" aún no está autorizado en el proyecto Firebase activo ("${activeFirebaseProjectId}"). Verifica las variables VITE_FIREBASE_* en Render o agrégalo en Firebase Console → Authentication → Settings → Authorized domains.`
+        : `Este dominio aún no está autorizado en el proyecto Firebase activo ("${activeFirebaseProjectId}").`;
     }
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
       return 'Se cerró la ventana de Google antes de completar el ingreso.';

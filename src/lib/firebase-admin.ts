@@ -8,7 +8,9 @@ function resolveProjectId(): string | undefined {
     process.env.VITE_FIREBASE_PROJECT_ID ||
     process.env.GOOGLE_CLOUD_PROJECT ||
     ''
-  ).trim();
+  )
+    .trim()
+    .replace(/^["']|["']$/g, '');
   if (fromEnv) return fromEnv;
 
   try {

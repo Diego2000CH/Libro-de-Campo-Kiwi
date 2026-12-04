@@ -9,16 +9,34 @@ import {
 import appletFirebaseConfig from '../../firebase-applet-config.json';
 
 function cleanEnv(value: string | undefined): string {
-  return (value || '').trim();
+  return (value || '').trim().replace(/^["']|["']$/g, '');
 }
 
-const envProjectId = cleanEnv(import.meta.env.VITE_FIREBASE_PROJECT_ID);
-const envApiKey = cleanEnv(import.meta.env.VITE_FIREBASE_API_KEY);
-const envAuthDomain = cleanEnv(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN);
-const envStorageBucket = cleanEnv(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET);
-const envMessagingSenderId = cleanEnv(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID);
-const envAppId = cleanEnv(import.meta.env.VITE_FIREBASE_APP_ID);
-const envDatabaseId = cleanEnv(import.meta.env.VITE_FIREBASE_DATABASE_ID);
+interface RuntimeFirebaseConfig {
+  projectId?: string;
+  apiKey?: string;
+  authDomain?: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  appId?: string;
+  firestoreDatabaseId?: string;
+}
+
+const runtimeCfg: RuntimeFirebaseConfig | null =
+  typeof window !== 'undefined'
+    ? ((window as unknown as { __FIREBASE_RUNTIME_CONFIG__?: RuntimeFirebaseConfig | null })
+        .__FIREBASE_RUNTIME_CONFIG__ ?? null)
+    : null;
+
+const envProjectId = cleanEnv(runtimeCfg?.projectId || import.meta.env.VITE_FIREBASE_PROJECT_ID);
+const envApiKey = cleanEnv(runtimeCfg?.apiKey || import.meta.env.VITE_FIREBASE_API_KEY);
+const envAuthDomain = cleanEnv(runtimeCfg?.authDomain || import.meta.env.VITE_FIREBASE_AUTH_DOMAIN);
+const envStorageBucket = cleanEnv(runtimeCfg?.storageBucket || import.meta.env.VITE_FIREBASE_STORAGE_BUCKET);
+const envMessagingSenderId = cleanEnv(
+  runtimeCfg?.messagingSenderId || import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID
+);
+const envAppId = cleanEnv(runtimeCfg?.appId || import.meta.env.VITE_FIREBASE_APP_ID);
+const envDatabaseId = cleanEnv(runtimeCfg?.firestoreDatabaseId || import.meta.env.VITE_FIREBASE_DATABASE_ID);
 
 const useCustomEnvConfig = Boolean(envProjectId && envApiKey);
 
