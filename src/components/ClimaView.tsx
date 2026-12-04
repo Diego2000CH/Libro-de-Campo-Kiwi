@@ -49,6 +49,8 @@ import { evaluarVentanaPulverizacion } from '../utils/pulverizacionHelper';
 import {
   ESTACIONES_KC_KIWI,
   calcularETc,
+  findPresetForKc,
+  getDefaultSeasonalKc,
   resolveClimaKc,
 } from '../utils/evapotranspiracion';
 
@@ -489,7 +491,7 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
 
   const handleUpdateKcDirecto = (nextKc: number, nextLabel?: string) => {
     const safeKc = Number.isFinite(nextKc) && nextKc > 0 ? Number(Math.min(2.5, nextKc).toFixed(2)) : 1.2;
-    const matched = ESTACIONES_KC_KIWI.find((p) => Math.abs(p.kc - safeKc) < 0.005);
+    const matched = findPresetForKc(safeKc, nextLabel);
     const updated: ClimaCondiciones = {
       ...clima,
       kcCultivo: safeKc,
@@ -1484,12 +1486,20 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
                         {dia.probabilidadLluvia}%
                       </strong>
                     </div>
-                    <div className="flex justify-between items-center text-[10px]">
-                      <span>ETc (Kc {kcActual.toFixed(2)}):</span>
-                      <strong className="text-emerald-700 dark:text-emerald-400 font-bold">
-                        {(dia.eto * kcActual).toFixed(1)} mm
-                      </strong>
-                    </div>
+                    {(() => {
+                      const dayKc =
+                        typeof clima.kcCultivo === 'number' && clima.kcCultivo > 0
+                          ? kcActual
+                          : getDefaultSeasonalKc(fechaObj).kc;
+                      return (
+                        <div className="flex justify-between items-center text-[10px]">
+                          <span>ETc (Kc {dayKc.toFixed(2)}):</span>
+                          <strong className="text-emerald-700 dark:text-emerald-400 font-bold">
+                            {(dia.eto * dayKc).toFixed(1)} mm
+                          </strong>
+                        </div>
+                      );
+                    })()}
                     <div className="flex justify-between items-center text-[10px]">
                       <span>ETo ref.:</span>
                       <span className="text-amber-700 dark:text-amber-400 font-semibold">{dia.eto} mm</span>
@@ -2293,8 +2303,9 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
                     </label>
                     <select
                       value={
-                        ESTACIONES_KC_KIWI.find(
-                          (p) => Math.abs(p.kc - (formData.kcCultivo ?? kcActual)) < 0.005
+                        findPresetForKc(
+                          formData.kcCultivo ?? kcActual,
+                          formData.kcEstacionLabel
                         )?.id || 'custom'
                       }
                       onChange={(e) => {
@@ -2311,7 +2322,7 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
                     >
                       {ESTACIONES_KC_KIWI.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.etiqueta} (Kc {p.kc.toFixed(2)} · {p.meses})
+                          {p.etiqueta} (Kc {p.kc.toFixed(2)})
                         </option>
                       ))}
                       <option value="custom">Personalizado</option>

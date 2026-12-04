@@ -28,6 +28,7 @@ import {
 } from '../utils/agroClimaCalculos';
 import {
   ESTACIONES_KC_KIWI,
+  findPresetForKc,
   getDefaultSeasonalKc,
 } from '../utils/evapotranspiracion';
 
@@ -86,7 +87,10 @@ export const CalculadoraView: React.FC<CalculadoraViewProps> = ({
   // PESTAÑA 2: RIEGO & BALANCE HÍDRICO (ETc = ETo × Kc)
   // ==========================================
   const [etoMmDia, setEtoMmDia] = useState(etoClimaActual);
-  const [kcKiwi, setKcKiwi] = useState(defaultKc); // Kc estacional / configurado (ej. ~1.20 verano)
+  const [kcKiwi, setKcKiwi] = useState(defaultKc); // Kc mensual/estacional (ej. Dic 1.2, Ene-Feb 1.4)
+  const [kcPresetId, setKcPresetId] = useState<string>(
+    () => findPresetForKc(defaultKc)?.id || 'custom'
+  );
   const [eficienciaRiego, setEficienciaRiego] = useState(0.90); // Goteo 90%
   const [superficieRiegoHa, setSuperficieRiegoHa] = useState(5.0);
   const [caudalPozoLs, setCaudalPozoLs] = useState(20.0);
@@ -494,6 +498,7 @@ export const CalculadoraView: React.FC<CalculadoraViewProps> = ({
                 onClick={() => {
                   setEtoMmDia(etoClimaActual);
                   setKcKiwi(defaultKc);
+                  setKcPresetId(findPresetForKc(defaultKc)?.id || 'custom');
                 }}
                 className="px-2.5 py-1 bg-cyan-50 dark:bg-cyan-950/40 hover:bg-cyan-100 dark:hover:bg-cyan-900/50 text-cyan-800 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800/80 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer"
                 title="Tomar ETo y Kc actuales de la estación"
@@ -517,16 +522,19 @@ export const CalculadoraView: React.FC<CalculadoraViewProps> = ({
 
               <div>
                 <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
-                  Estación & Coeficiente de Cultivo (Kc):
+                  Mes / Estación & Coeficiente de Cultivo (Kc):
                 </label>
                 <div className="flex items-center gap-2">
                   <select
-                    value={
-                      ESTACIONES_KC_KIWI.find((p) => Math.abs(p.kc - kcKiwi) < 0.005)?.id || 'custom'
-                    }
+                    value={kcPresetId}
                     onChange={(e) => {
                       const preset = ESTACIONES_KC_KIWI.find((p) => p.id === e.target.value);
-                      if (preset) setKcKiwi(preset.kc);
+                      if (preset) {
+                        setKcPresetId(preset.id);
+                        setKcKiwi(preset.kc);
+                      } else {
+                        setKcPresetId('custom');
+                      }
                     }}
                     className="flex-1 min-w-0 p-2 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
                   >
@@ -543,7 +551,12 @@ export const CalculadoraView: React.FC<CalculadoraViewProps> = ({
                     min="0.1"
                     max="2.5"
                     value={kcKiwi}
-                    onChange={(e) => setKcKiwi(parseFloat(e.target.value) || 0)}
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value) || 0;
+                      setKcKiwi(val);
+                      const matched = ESTACIONES_KC_KIWI.find((p) => Math.abs(p.kc - val) < 0.005);
+                      setKcPresetId(matched ? matched.id : 'custom');
+                    }}
                     className="w-20 p-2 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-center dark:text-stone-100"
                   />
                 </div>
