@@ -8,10 +8,12 @@ import {
   DestinoProducto,
   ProductoItemOrden,
   ExplotacionAgricola,
+  TareaAgronomica,
 } from '../types/campo';
 import {
   exportOrdenesTrabajoPDF,
   exportOrdenesMaterialesRiegoPDF,
+  exportOrdenIndividualPDF,
   esItemMaterialRiego,
   esItemFitosanitario,
 } from '../utils/pdfExport';
@@ -20,6 +22,16 @@ import {
   evaluarVentanaPulverizacion,
 } from '../utils/pulverizacionHelper';
 import { evaluateAutorizacionKiwiPorTexto } from '../utils/agroquimicosCatalogo';
+import {
+  FORMULACIONES_TANQUE,
+  calcularCargasNebulizador,
+  calcularDosisPorCargaEstanque,
+  getInstruccionDefaultPorFormulacion,
+  getOrdenProductosMezcla,
+  inferTipoFormulacion,
+  ordenarProductosParaNebulizador,
+} from '../utils/mezclaNebulizador';
+import { PlanAnualAsesorPanel } from './PlanAnualAsesorPanel';
 import { NumericInput } from './NumericInput';
 import { roundAgroDecimal } from '../utils/numberPrecision';
 import {
@@ -42,6 +54,12 @@ import {
   Search,
   UserCheck,
   ArrowRight,
+  Printer,
+  ArrowUp,
+  ArrowDown,
+  Sparkles,
+  CalendarClock,
+  X,
 } from 'lucide-react';
 
 interface OrdenesTrabajoViewProps {
@@ -58,10 +76,21 @@ interface OrdenesTrabajoViewProps {
   explotacion?: ExplotacionAgricola;
   clima?: ClimaCondiciones;
   canEdit?: boolean;
+  tareasHuerto?: TareaAgronomica[];
+  onAddTarea?: (t: TareaAgronomica) => void;
+  onUpdateTarea?: (t: TareaAgronomica) => void;
+  onDeleteTarea?: (id: string) => void;
 }
 
-type SubTabOrden = 'fitosanitaria' | 'materiales_riego';
+type SubTabOrden = 'fitosanitaria' | 'materiales_riego' | 'plan_asesor';
 type DestinoOrdenEntrega = DestinoProducto | 'general';
+
+interface ProductoMezclaDraft {
+  insumoId: string;
+  dosisPorHa: number;
+  tipoFormulacion?: string;
+  instruccionTanque?: string;
+}
 
 interface MaterialEntregaDraftItem {
   esManual: boolean;
@@ -126,15 +155,20 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
   explotacion,
   clima,
   canEdit = true,
+  tareasHuerto = [],
+  onAddTarea,
+  onUpdateTarea,
+  onDeleteTarea,
 }) => {
   const [subTab, setSubTab] = useState<SubTabOrden>('fitosanitaria');
 
-  // Modales compartidos / edición / eliminación / ejecución
+  // Modales compartidos / edición / eliminación / ejecución / impresión
   const [isNewOrdenOpen, setIsNewOrdenOpen] = useState(false);
   const [isNewMaterialOrdenOpen, setIsNewMaterialOrdenOpen] = useState(false);
   const [isEditOrdenOpen, setIsEditOrdenOpen] = useState(false);
   const [editingOrden, setEditingOrden] = useState<OrdenTrabajoFitosanitaria | null>(null);
   const [ordenToDelete, setOrdenToDelete] = useState<OrdenTrabajoFitosanitaria | null>(null);
+  const [printingOrden, setPrintingOrden] = useState<OrdenTrabajoFitosanitaria | null>(null);
 
   const [executingOrden, setExecutingOrden] = useState<OrdenTrabajoFitosanitaria | null>(null);
   const [aplicadorSeleccionado, setAplicadorSeleccionado] = useState(
@@ -162,6 +196,14 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
   const pendientesMaterialCount = useMemo(
     () => ordenesMaterialesRiego.filter((o) => o.estado === 'pendiente' || o.estado === 'en_proceso').length,
     [ordenesMaterialesRiego]
+  );
+  const planesAsesorCount = useMemo(
+    () => tareasHuerto.filter((t) => t.esPlanAsesor && !t.omitido).length,
+    [tareasHuerto]
+  );
+  const planesAsesorPendientesCount = useMemo(
+    () => tareasHuerto.filter((t) => t.esPlanAsesor && !t.omitido && t.estado !== 'Completada').length,
+    [tareasHuerto]
   );
 
   // Inventarios separados por bodega
@@ -208,6 +250,9 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
   const [superficieNoKiwiHa, setSuperficieNoKiwiHa] = useState<number>(1.0);
   const [objetivoFitosanitario, setObjetivoFitosanitario] = useState<string>('');
   const [volumenCaldoLHa, setVolumenCaldoLHa] = useState<number>(1000);
+  const [capacidadEstanqueL, setCapacidadEstanqueL] = useState<number>(2000);
+  const [equipoAplicacion, setEquipoAplicacion] = useState<string>('Nebulizador / Turbo Pulverizador');
+  const [planAsesorOrigenId, setPlanAsesorOrigenId] = useState<string | null>(null);
   const [fechaProgramada, setFechaProgramada] = useState<string>(() => new Date().toISOString().split('T')[0]);
   const [fechaCosechaEstimadaRef, setFechaCosechaEstimadaRef] = useState<string>(
     explotacion?.fechaCosechaEstimada || ''
@@ -216,10 +261,17 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     usuarios.find((u) => u.rol === 'aplicador_sag')?.nombre || ''
   );
   const [observacionesTecnicas, setObservacionesTecnicas] = useState<string>('');
-  const [productosMezcla, setProductosMezcla] = useState<{ insumoId: string; dosisPorHa: number }[]>([
+  const [productosMezcla, setProductosMezcla] = useState<ProductoMezclaDraft[]>([
     {
       insumoId: productosFitoDisponibles[0]?.id || '',
       dosisPorHa: 2.5,
+      tipoFormulacion: productosFitoDisponibles[0]
+        ? inferTipoFormulacion(
+            productosFitoDisponibles[0].nombreComercial,
+            productosFitoDisponibles[0].ingredienteActivo,
+            productosFitoDisponibles[0].categoriaFito || productosFitoDisponibles[0].tipo
+          )
+        : undefined,
     },
   ]);
 
@@ -285,11 +337,19 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
 
     if (!primerDisponible) return;
 
+    const tipoForm = inferTipoFormulacion(
+      primerDisponible.nombreComercial,
+      primerDisponible.ingredienteActivo || primerDisponible.composicionFertilizante,
+      primerDisponible.categoriaFito || primerDisponible.tipo
+    );
+
     setProductosMezcla((prev) => [
       ...prev,
       {
         insumoId: primerDisponible.id,
         dosisPorHa: primerDisponible.categoriaFito === 'coadyuvante' ? 0.5 : 1.0,
+        tipoFormulacion: tipoForm,
+        instruccionTanque: getInstruccionDefaultPorFormulacion(tipoForm),
       },
     ]);
   };
@@ -299,33 +359,144 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     setProductosMezcla((prev) => prev.filter((_, idx) => idx !== index));
   };
 
-  const handleUpdateProductoMezcla = (index: number, field: 'insumoId' | 'dosisPorHa', value: string | number) => {
+  const handleUpdateProductoMezcla = (
+    index: number,
+    field: keyof ProductoMezclaDraft,
+    value: string | number
+  ) => {
     setProductosMezcla((prev) => {
       const copy = [...prev];
-      copy[index] = { ...copy[index], [field]: value };
+      const next = { ...copy[index], [field]: value };
+      if (field === 'insumoId') {
+        const ins = productosFitoDisponibles.find((p) => p.id === value);
+        if (ins) {
+          const inferred = inferTipoFormulacion(
+            ins.nombreComercial,
+            ins.ingredienteActivo || ins.composicionFertilizante,
+            ins.categoriaFito || ins.tipo
+          );
+          next.tipoFormulacion = inferred;
+          next.instruccionTanque = getInstruccionDefaultPorFormulacion(inferred);
+        }
+      } else if (field === 'tipoFormulacion' && typeof value === 'string') {
+        next.instruccionTanque = getInstruccionDefaultPorFormulacion(value);
+      }
+      copy[index] = next;
       return copy;
+    });
+  };
+
+  const handleMoveProductoMezcla = (index: number, direction: -1 | 1) => {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= productosMezcla.length) return;
+    setProductosMezcla((prev) => {
+      const copy = [...prev];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(targetIdx, 0, moved);
+      return copy;
+    });
+  };
+
+  const handleAutoOrdenarMezcla = () => {
+    setProductosMezcla((prev) => {
+      const enriched = prev.map((m) => {
+        const ins = productosFitoDisponibles.find((i) => i.id === m.insumoId);
+        return {
+          ...m,
+          nombreInsumo: ins?.nombreComercial || '',
+          ingredienteActivoOComposicion: ins?.ingredienteActivo || ins?.composicionFertilizante || '',
+          categoria: ins?.categoriaFito || ins?.tipo || '',
+        };
+      });
+      return ordenarProductosParaNebulizador(enriched).map(
+        ({ insumoId, dosisPorHa, tipoFormulacion, instruccionTanque }) => ({
+          insumoId,
+          dosisPorHa,
+          tipoFormulacion,
+          instruccionTanque,
+        })
+      );
     });
   };
 
   // Apertura modal nueva receta fitosanitaria
   const handleOpenNewOrden = () => {
     setFormError(null);
+    setPlanAsesorOrigenId(null);
     setDestinoSeleccionado('kiwi');
     setSelectedCuartelIds(parcelas[0]?.id ? [parcelas[0].id] : []);
     setNombreSectorNoKiwi('');
     setSuperficieNoKiwiHa(1.0);
     setObjetivoFitosanitario('');
     setVolumenCaldoLHa(1000);
+    setCapacidadEstanqueL(2000);
+    setEquipoAplicacion('Nebulizador / Turbo Pulverizador');
     setFechaProgramada(new Date().toISOString().split('T')[0]);
     setFechaCosechaEstimadaRef(explotacion?.fechaCosechaEstimada || '');
     setAplicadorOrdenNuevo(usuarios.find((u) => u.rol === 'aplicador_sag')?.nombre || '');
     setObservacionesTecnicas('');
+    const p0 = productosFitoDisponibles[0];
+    const form0 = p0
+      ? inferTipoFormulacion(
+          p0.nombreComercial,
+          p0.ingredienteActivo || p0.composicionFertilizante,
+          p0.categoriaFito || p0.tipo
+        )
+      : undefined;
     setProductosMezcla([
       {
-        insumoId: productosFitoDisponibles[0]?.id || '',
+        insumoId: p0?.id || '',
         dosisPorHa: 1.0,
+        tipoFormulacion: form0,
+        instruccionTanque: form0 ? getInstruccionDefaultPorFormulacion(form0) : '',
       },
     ]);
+    setIsNewOrdenOpen(true);
+  };
+
+  const handleGenerarOrdenDesdePlanAsesor = (plan: TareaAgronomica) => {
+    setFormError(null);
+    setPlanAsesorOrigenId(plan.id);
+    setDestinoSeleccionado('kiwi');
+    if (plan.parcelaId && parcelas.some((p) => p.id === plan.parcelaId)) {
+      setSelectedCuartelIds([plan.parcelaId]);
+    } else {
+      setSelectedCuartelIds(parcelas.map((p) => p.id));
+    }
+    setNombreSectorNoKiwi('');
+    setSuperficieNoKiwiHa(1.0);
+    setObjetivoFitosanitario(plan.titulo);
+    setVolumenCaldoLHa(1000);
+    setCapacidadEstanqueL(2000);
+    setEquipoAplicacion('Nebulizador / Turbo Pulverizador');
+    setFechaProgramada(plan.fechaLimite || new Date().toISOString().split('T')[0]);
+    setFechaCosechaEstimadaRef(explotacion?.fechaCosechaEstimada || '');
+    setAplicadorOrdenNuevo(usuarios.find((u) => u.rol === 'aplicador_sag')?.nombre || '');
+    const notasPlan = [
+      plan.productosSugeridos ? `Sugerencia Asesor: ${plan.productosSugeridos}` : '',
+      plan.dosisSugerencia ? `Dosis ref.: ${plan.dosisSugerencia}` : '',
+      plan.observaciones || '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    setObservacionesTecnicas(notasPlan);
+    const p0 = productosFitoDisponibles[0];
+    const form0 = p0
+      ? inferTipoFormulacion(
+          p0.nombreComercial,
+          p0.ingredienteActivo || p0.composicionFertilizante,
+          p0.categoriaFito || p0.tipo
+        )
+      : undefined;
+    setProductosMezcla([
+      {
+        insumoId: p0?.id || '',
+        dosisPorHa: 1.0,
+        tipoFormulacion: form0,
+        instruccionTanque: form0 ? getInstruccionDefaultPorFormulacion(form0) : '',
+      },
+    ]);
+    setSubTab('fitosanitaria');
     setIsNewOrdenOpen(true);
   };
 
@@ -404,7 +575,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     }
 
     const productosOrden: ProductoItemOrden[] = productosMezcla
-      .map((item) => {
+      .map((item, idx) => {
         const ins = productosFitoDisponibles.find((i) => i.id === item.insumoId);
         if (!ins) return null;
         const totalReq = roundAgroDecimal(superficieTotalCalculada * item.dosisPorHa, 4);
@@ -422,12 +593,19 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 ingFinal,
                 ins.categoriaFito || ins.categoria
               );
+        const tipoForm =
+          item.tipoFormulacion ||
+          inferTipoFormulacion(ins.nombreComercial, ingFinal, ins.categoriaFito || ins.tipo);
         return {
           insumoId: ins.id,
           nombreInsumo: ins.nombreComercial,
           categoria: ins.categoriaFito || ins.tipo,
           ingredienteActivoOComposicion: ingFinal,
           numeroRegistroSAG: ins.numeroRegistroSAG || 'SAG',
+          ordenMezcla: idx + 1,
+          tipoFormulacion: tipoForm,
+          instruccionTanque:
+            item.instruccionTanque?.trim() || getInstruccionDefaultPorFormulacion(tipoForm),
           dosisPorHa: Number(item.dosisPorHa),
           totalProductoRequerido: totalReq,
           unidad: ins.unidad || 'kg',
@@ -486,6 +664,9 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       dosisPorHa: primerProd.dosisPorHa,
       volumenCaldoLHa: Number(volumenCaldoLHa),
       totalAguaAplicadaL: totalAguaCalculadaL,
+      capacidadEstanqueL: capacidadEstanqueL > 0 ? Number(capacidadEstanqueL) : 2000,
+      equipoAplicacion: equipoAplicacion.trim() || 'Nebulizador / Turbo Pulverizador',
+      planAsesorId: planAsesorOrigenId || undefined,
       totalProductoRequerido: primerProd.totalProductoRequerido,
       unidad: primerProd.unidad,
       eppRequerido: [
@@ -517,6 +698,20 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     };
 
     onAddOrden(nuevaOrden);
+
+    if (planAsesorOrigenId && onUpdateTarea) {
+      const planOrig = tareasHuerto.find((t) => t.id === planAsesorOrigenId);
+      if (planOrig) {
+        onUpdateTarea({
+          ...planOrig,
+          estado: 'En curso',
+          ordenTrabajoGeneradaId: nuevaOrden.id,
+          ordenCodigoRef: nuevaOrden.codigoReceta,
+        });
+      }
+    }
+
+    setPlanAsesorOrigenId(null);
     setIsNewOrdenOpen(false);
   };
 
@@ -660,7 +855,15 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
 
   // Abrir Modal de Edición
   const handleOpenEdit = (orden: OrdenTrabajoFitosanitaria) => {
-    setEditingOrden(orden);
+    setEditingOrden({
+      ...orden,
+      capacidadEstanqueL: orden.capacidadEstanqueL || 2000,
+      equipoAplicacion: orden.equipoAplicacion || 'Nebulizador / Turbo Pulverizador',
+      productos:
+        orden.tipoOrden !== 'entrega_material_riego'
+          ? getOrdenProductosMezcla(orden)
+          : orden.productos,
+    });
     setIsEditOrdenOpen(true);
   };
 
@@ -669,7 +872,20 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     e.preventDefault();
     if (!editingOrden || !onUpdateOrden) return;
 
-    onUpdateOrden(editingOrden);
+    const normalizedOrden: OrdenTrabajoFitosanitaria =
+      editingOrden.tipoOrden !== 'entrega_material_riego' &&
+      editingOrden.productos &&
+      editingOrden.productos.length > 0
+        ? {
+            ...editingOrden,
+            productos: editingOrden.productos.map((p, idx) => ({
+              ...p,
+              ordenMezcla: idx + 1,
+            })),
+          }
+        : editingOrden;
+
+    onUpdateOrden(normalizedOrden);
     setIsEditOrdenOpen(false);
     setEditingOrden(null);
   };
@@ -708,10 +924,11 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
   }, [materialesRiegoDisponibles, matBuscadorProducto]);
 
   return (
-    <div className="space-y-6">
-      {/* Selector de Tipo de Órdenes (Separadas entre Recetas Fitosanitarias y Bodega de Riego / Materiales) */}
+    <>
+    <div className={printingOrden ? 'no-print space-y-6' : 'space-y-6'}>
+      {/* Selector de Tipo de Órdenes (Recetas Fitosanitarias, Entregas Bodega Riego y Plan Anual del Asesor) */}
       <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-2 shadow-2xs">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <button
             type="button"
             onClick={() => setSubTab('fitosanitaria')}
@@ -739,6 +956,37 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 }`}
               >
                 {ordenesFitosanitarias.length}
+              </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubTab('plan_asesor')}
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-between gap-2 cursor-pointer transition-all ${
+              subTab === 'plan_asesor'
+                ? 'bg-emerald-950 text-white shadow-xs'
+                : 'bg-stone-50 dark:bg-stone-800/70 text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+            }`}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <CalendarClock className={`w-4 h-4 shrink-0 ${subTab === 'plan_asesor' ? 'text-emerald-300' : 'text-emerald-700 dark:text-emerald-400'}`} />
+              <span className="truncate">Plan Anual del Asesor</span>
+            </span>
+            <span className="flex items-center gap-1.5 shrink-0">
+              {planesAsesorPendientesCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-stone-950 text-[10px] font-black">
+                  {planesAsesorPendientesCount} pend.
+                </span>
+              )}
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] font-black ${
+                  subTab === 'plan_asesor'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-stone-200 dark:bg-stone-700 text-stone-800 dark:text-stone-200'
+                }`}
+              >
+                {planesAsesorCount}
               </span>
             </span>
           </button>
@@ -849,23 +1097,15 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 const isCompletada = orden.estado === 'completada';
                 const destino = orden.destinoAplicacion || 'kiwi';
                 const cfgDestino = DESTINOS_APLICACION.find((d) => d.id === destino);
-                const listaProductos =
-                  orden.productos && orden.productos.length > 0
-                    ? orden.productos
-                    : [
-                        {
-                          insumoId: orden.insumoId,
-                          nombreInsumo: orden.nombreInsumo,
-                          categoria: 'fitosanitario',
-                          ingredienteActivoOComposicion: orden.ingredienteActivo,
-                          numeroRegistroSAG: orden.numeroRegistroSAG,
-                          dosisPorHa: orden.dosisPorHa,
-                          totalProductoRequerido: orden.totalProductoRequerido,
-                          unidad: orden.unidad,
-                          carenciaDias: orden.carenciaDias,
-                          tiempoReingresoHoras: orden.tiempoReingresoHoras,
-                        },
-                      ];
+                const listaProductos = getOrdenProductosMezcla(orden);
+                const totalAguaOrdenL =
+                  orden.totalAguaAplicadaL ??
+                  Number((orden.superficieTotalHa * (orden.volumenCaldoLHa || 1000)).toFixed(0));
+                const capEstanqueOrden =
+                  orden.capacidadEstanqueL && orden.capacidadEstanqueL > 0
+                    ? orden.capacidadEstanqueL
+                    : 2000;
+                const cargasOrden = calcularCargasNebulizador(totalAguaOrdenL, capEstanqueOrden);
 
                 return (
                   <div
@@ -940,32 +1180,47 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                           </div>
 
                           <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
-                            Emitida el {orden.fechaEmision} por <strong>{orden.ingenieroAgronomoNombre}</strong>
+                            Emitida el {orden.fechaEmision} · Programada: <strong>{orden.fechaProgramada}</strong> · por <strong>{orden.ingenieroAgronomoNombre}</strong>
                           </div>
                         </div>
                       </div>
 
                       {/* Acciones */}
-                      <div className="flex items-center gap-2 self-start sm:self-center">
+                      <div className="flex flex-wrap items-center gap-1.5 self-start sm:self-center">
+                        <button
+                          type="button"
+                          onClick={() => exportOrdenIndividualPDF(orden, explotacion)}
+                          className="px-2.5 py-1.5 bg-purple-50 dark:bg-purple-950/50 hover:bg-purple-100 dark:hover:bg-purple-900/60 text-purple-900 dark:text-purple-200 border border-purple-200 dark:border-purple-800 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                          title="Descargar orden individual con receta en orden de nebulizador (PDF)"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>PDF Orden</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setPrintingOrden(orden)}
+                          className="px-2.5 py-1.5 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                          title="Vista previa e impresión directa de la orden para nebulizador"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>Imprimir</span>
+                        </button>
+
                         {!isCompletada ? (
-                          <div className="flex items-center gap-2 flex-wrap">
-                            {orden.aplicadorNombre && (
-                              <span className="text-[11px] text-stone-600 dark:text-stone-400">
-                                Aplicador: <strong className="text-stone-900 dark:text-stone-100">{orden.aplicadorNombre}</strong>
-                              </span>
-                            )}
+                          <div className="flex items-center gap-1.5 flex-wrap">
                             {canEdit && (
                               <button
                                 onClick={() => handleOpenExecute(orden)}
-                                className="px-3.5 py-1.5 bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                                className="px-3 py-1.5 bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors flex items-center gap-1 cursor-pointer"
                               >
                                 <Check className="w-3.5 h-3.5 stroke-[3]" />
-                                Finalizar Aplicación
+                                Finalizar
                               </button>
                             )}
                           </div>
                         ) : (
-                          <div className="text-right text-[11px] text-stone-500 dark:text-stone-400">
+                          <div className="text-right text-[11px] text-stone-500 dark:text-stone-400 px-1">
                             <div>
                               Aplicador: <strong className="text-emerald-950 dark:text-emerald-100">{orden.aplicadorNombre}</strong>
                             </div>
@@ -990,7 +1245,6 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                               title="Eliminar receta"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
-                              <span>Eliminar</span>
                             </button>
                           </>
                         )}
@@ -1012,27 +1266,17 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                       </div>
 
                       <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200/80 dark:border-stone-800">
-                        <div className="text-[10px] text-stone-400 font-bold uppercase">Objetivo & Agua Aplicada</div>
+                        <div className="text-[10px] text-stone-400 font-bold uppercase">Objetivo & Cargas de Nebulizador</div>
                         <div className="font-bold text-stone-900 dark:text-stone-100 mt-0.5">{orden.objetivoFitosanitario}</div>
                         <div className="text-[11px] text-cyan-950 dark:text-cyan-100 font-bold font-mono tabular-nums mt-0.5">
-                          Total Agua:{' '}
-                          {(
-                            orden.totalAguaAplicadaL ??
-                            Number((orden.superficieTotalHa * (orden.volumenCaldoLHa || 1000)).toFixed(0))
-                          ).toLocaleString('es-CL')}{' '}
-                          L{' '}
+                          Agua: {totalAguaOrdenL.toLocaleString('es-CL')} L{' '}
                           <span className="font-normal text-stone-500 dark:text-stone-400">
                             ({orden.volumenCaldoLHa || 1000} L/ha)
                           </span>
                         </div>
-                        {orden.ingredienteActivo && (
-                          <div
-                            className="text-[11px] text-purple-900 dark:text-purple-200 font-semibold mt-0.5 truncate"
-                            title={orden.ingredienteActivo}
-                          >
-                            Ing. Activo: {orden.ingredienteActivo}
-                          </div>
-                        )}
+                        <div className="text-[11px] text-purple-900 dark:text-purple-200 font-bold mt-0.5">
+                          Estanque {capEstanqueOrden.toLocaleString('es-CL')} L · {cargasOrden.resumenTexto}
+                        </div>
                       </div>
 
                       <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200/80 dark:border-stone-800">
@@ -1046,15 +1290,15 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                       </div>
                     </div>
 
-                    {/* TABLA DE PRODUCTOS EN LA MEZCLA */}
+                    {/* TABLA DE PRODUCTOS EN ORDEN DE INCORPORACIÓN AL NEBULIZADOR */}
                     <div>
-                      <div className="flex items-center justify-between mb-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                         <span className="text-[11px] font-bold text-stone-700 dark:text-stone-300 flex items-center gap-1.5 uppercase">
-                          <FlaskConical className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
-                          Mezcla de Productos en Tanque ({listaProductos.length} insumos):
+                          <FlaskConical className="w-3.5 h-3.5 text-purple-700 dark:text-purple-400" />
+                          Receta en Orden de Mezcla para Nebulizador ({listaProductos.length} insumos):
                         </span>
-                        <span className="text-[10px] text-stone-400 font-mono">
-                          Descuento total calculado según superficie
+                        <span className="text-[10px] text-stone-500 dark:text-stone-400 font-mono">
+                          Incorporar al estanque en secuencia 1° → {listaProductos.length}° (con agua al 50% y agitador)
                         </span>
                       </div>
 
@@ -1062,86 +1306,111 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                         <table className="w-full text-left text-xs">
                           <thead className="bg-stone-50 dark:bg-stone-800/70 text-[10px] text-stone-500 dark:text-stone-400 uppercase font-bold border-b border-stone-200 dark:border-stone-800">
                             <tr>
-                              <th className="p-2.5">Producto Prescrito</th>
-                              <th className="p-2.5">Ingrediente Activo / Composición</th>
-                              <th className="p-2.5">Reg. SAG</th>
+                              <th className="p-2.5 text-center w-14">Orden</th>
+                              <th className="p-2.5">Producto & Instrucción en Estanque</th>
+                              <th className="p-2.5">Ing. Activo / Reg. SAG</th>
                               <th className="p-2.5 text-right">Dosis / Ha</th>
-                              <th className="p-2.5 text-right font-black text-emerald-950 dark:text-emerald-100">Total Descontado</th>
-                              <th className="p-2.5 text-center">Carencia</th>
-                              <th className="p-2.5 text-center">REI</th>
+                              <th className="p-2.5 text-right text-cyan-900 dark:text-cyan-200">
+                                Por Estanque ({capEstanqueOrden.toLocaleString('es-CL')} L)
+                              </th>
+                              <th className="p-2.5 text-right font-black text-emerald-950 dark:text-emerald-100">Total Bodega</th>
+                              <th className="p-2.5 text-center">Carencia / REI</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-stone-100 dark:divide-stone-800 bg-white dark:bg-stone-900">
-                            {listaProductos.map((prod, idx) => (
-                              <tr key={idx} className="hover:bg-stone-50/70 dark:hover:bg-stone-800/70">
-                                <td className="p-2.5 font-bold text-stone-900 dark:text-stone-100">
-                                  <div>
-                                    {prod.nombreInsumo}
-                                    {prod.categoria && (
-                                      <span className="ml-1.5 px-1.5 py-0.2 rounded text-[9px] font-semibold bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-400 uppercase">
-                                        {prod.categoria.replace('_', ' ')}
-                                      </span>
+                            {listaProductos.map((prod, idx) => {
+                              const dosisEst = calcularDosisPorCargaEstanque(
+                                prod.totalProductoRequerido,
+                                totalAguaOrdenL,
+                                capEstanqueOrden,
+                                cargasOrden.ultimoEstanqueL
+                              );
+                              return (
+                                <tr key={idx} className="hover:bg-stone-50/70 dark:hover:bg-stone-800/70">
+                                  <td className="p-2.5 text-center">
+                                    <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-purple-100 dark:bg-purple-950/70 text-purple-900 dark:text-purple-200 font-black font-mono text-xs border border-purple-200 dark:border-purple-800">
+                                      {prod.ordenMezcla || idx + 1}°
+                                    </span>
+                                  </td>
+                                  <td className="p-2.5 font-bold text-stone-900 dark:text-stone-100">
+                                    <div>
+                                      {prod.nombreInsumo}
+                                      {prod.tipoFormulacion && (
+                                        <span className="ml-1.5 px-1.5 py-0.2 rounded text-[9px] font-semibold bg-purple-50 dark:bg-purple-950/50 text-purple-800 dark:text-purple-200 border border-purple-200 dark:border-purple-800">
+                                          {prod.tipoFormulacion}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {prod.instruccionTanque && (
+                                      <div className="text-[10px] font-normal text-stone-500 dark:text-stone-400 mt-0.5">
+                                        {prod.instruccionTanque}
+                                      </div>
                                     )}
-                                  </div>
-                                  {(() => {
-                                    const kEval =
-                                      typeof prod.autorizadoKiwi === 'boolean' && prod.estadoAutorizacionKiwi
-                                        ? {
-                                            autorizadoKiwi: prod.autorizadoKiwi,
-                                            estadoAutorizacionKiwi: prod.estadoAutorizacionKiwi,
-                                            autorizadoKiwiDetalle: prod.autorizadoKiwiDetalle || '',
-                                          }
-                                        : evaluateAutorizacionKiwiPorTexto(
-                                            prod.nombreInsumo,
-                                            prod.ingredienteActivoOComposicion || '',
-                                            prod.categoria
-                                          );
-                                    const cls =
-                                      kEval.estadoAutorizacionKiwi === 'autorizado'
-                                        ? 'bg-lime-100 dark:bg-lime-950/60 text-lime-900 dark:text-lime-200 border border-lime-300 dark:border-lime-700'
-                                        : kEval.estadoAutorizacionKiwi === 'exento'
-                                        ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800'
-                                        : kEval.estadoAutorizacionKiwi === 'no_autorizado'
-                                        ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 border border-rose-300 dark:border-rose-700'
-                                        : 'bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700';
-                                    const lbl =
-                                      kEval.estadoAutorizacionKiwi === 'autorizado'
-                                        ? '🥝 Autorizado Kiwi'
-                                        : kEval.estadoAutorizacionKiwi === 'exento'
-                                        ? '🥝 Apto Kiwi'
-                                        : kEval.estadoAutorizacionKiwi === 'no_autorizado'
-                                        ? '✕ No Autorizado Kiwi'
-                                        : '⚠ Revisar Kiwi';
-                                    return (
-                                      <span
-                                        title={kEval.autorizadoKiwiDetalle}
-                                        className={`mt-1 inline-flex items-center px-1.5 py-0.2 rounded-full text-[9px] font-bold ${cls}`}
-                                      >
-                                        {lbl}
-                                      </span>
-                                    );
-                                  })()}
-                                </td>
-                                <td className="p-2.5 text-stone-600 dark:text-stone-400 font-mono text-[11px]">
-                                  {prod.ingredienteActivoOComposicion || 'N/A'}
-                                </td>
-                                <td className="p-2.5 font-mono text-[11px] text-stone-500 dark:text-stone-400">
-                                  {prod.numeroRegistroSAG || 'SAG'}
-                                </td>
-                                <td className="p-2.5 text-right font-bold text-stone-800 dark:text-stone-200">
-                                  {prod.dosisPorHa} {prod.unidad}/ha
-                                </td>
-                                <td className="p-2.5 text-right font-black text-emerald-900 dark:text-emerald-200 bg-emerald-50/50 dark:bg-emerald-950/40">
-                                  {prod.totalProductoRequerido} {prod.unidad}
-                                </td>
-                                <td className="p-2.5 text-center font-bold text-amber-900 dark:text-amber-200">
-                                  {prod.carenciaDias}d
-                                </td>
-                                <td className="p-2.5 text-center text-stone-600 dark:text-stone-400">
-                                  {prod.tiempoReingresoHoras}h
-                                </td>
-                              </tr>
-                            ))}
+                                    {(() => {
+                                      const kEval =
+                                        typeof prod.autorizadoKiwi === 'boolean' && prod.estadoAutorizacionKiwi
+                                          ? {
+                                              autorizadoKiwi: prod.autorizadoKiwi,
+                                              estadoAutorizacionKiwi: prod.estadoAutorizacionKiwi,
+                                              autorizadoKiwiDetalle: prod.autorizadoKiwiDetalle || '',
+                                            }
+                                          : evaluateAutorizacionKiwiPorTexto(
+                                              prod.nombreInsumo,
+                                              prod.ingredienteActivoOComposicion || '',
+                                              prod.categoria
+                                            );
+                                      const cls =
+                                        kEval.estadoAutorizacionKiwi === 'autorizado'
+                                          ? 'bg-lime-100 dark:bg-lime-950/60 text-lime-900 dark:text-lime-200 border border-lime-300 dark:border-lime-700'
+                                          : kEval.estadoAutorizacionKiwi === 'exento'
+                                          ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800'
+                                          : kEval.estadoAutorizacionKiwi === 'no_autorizado'
+                                          ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 border border-rose-300 dark:border-rose-700'
+                                          : 'bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700';
+                                      const lbl =
+                                        kEval.estadoAutorizacionKiwi === 'autorizado'
+                                          ? '🥝 Autorizado Kiwi'
+                                          : kEval.estadoAutorizacionKiwi === 'exento'
+                                          ? '🥝 Apto Kiwi'
+                                          : kEval.estadoAutorizacionKiwi === 'no_autorizado'
+                                          ? '✕ No Autorizado Kiwi'
+                                          : '⚠ Revisar Kiwi';
+                                      return (
+                                        <span
+                                          title={kEval.autorizadoKiwiDetalle}
+                                          className={`mt-1 inline-flex items-center px-1.5 py-0.2 rounded-full text-[9px] font-bold ${cls}`}
+                                        >
+                                          {lbl}
+                                        </span>
+                                      );
+                                    })()}
+                                  </td>
+                                  <td className="p-2.5 text-stone-600 dark:text-stone-400 font-mono text-[11px]">
+                                    <div>{prod.ingredienteActivoOComposicion || 'N/A'}</div>
+                                    <div className="text-[10px] text-stone-400">{prod.numeroRegistroSAG || 'SAG'}</div>
+                                  </td>
+                                  <td className="p-2.5 text-right font-bold text-stone-800 dark:text-stone-200 font-mono tabular-nums">
+                                    {prod.dosisPorHa} {prod.unidad}/ha
+                                  </td>
+                                  <td className="p-2.5 text-right font-bold text-cyan-950 dark:text-cyan-100 bg-cyan-50/40 dark:bg-cyan-950/30 font-mono tabular-nums">
+                                    <div>
+                                      {dosisEst.porEstanqueCompleto} {prod.unidad}
+                                    </div>
+                                    {dosisEst.porUltimoEstanque !== null && (
+                                      <div className="text-[10px] font-normal text-cyan-800 dark:text-cyan-300">
+                                        Últ. {cargasOrden.ultimoEstanqueL}L: {dosisEst.porUltimoEstanque} {prod.unidad}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="p-2.5 text-right font-black text-emerald-900 dark:text-emerald-200 bg-emerald-50/50 dark:bg-emerald-950/40 font-mono tabular-nums">
+                                    {prod.totalProductoRequerido} {prod.unidad}
+                                  </td>
+                                  <td className="p-2.5 text-center font-bold text-amber-900 dark:text-amber-200 font-mono tabular-nums">
+                                    {prod.carenciaDias}d / {prod.tiempoReingresoHoras}h
+                                  </td>
+                                </tr>
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>
@@ -1173,6 +1442,21 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
             </div>
           )}
         </>
+      )}
+
+      {/* ==================== PESTAÑA 2: PLAN ANUAL DEL ASESOR ==================== */}
+      {subTab === 'plan_asesor' && (
+        <PlanAnualAsesorPanel
+          tareasHuerto={tareasHuerto}
+          parcelas={parcelas}
+          explotacion={explotacion}
+          clima={clima}
+          canEdit={Boolean(canEdit && onAddTarea && onUpdateTarea && onDeleteTarea)}
+          onAddTarea={(t) => onAddTarea?.(t)}
+          onUpdateTarea={(t) => onUpdateTarea?.(t)}
+          onDeleteTarea={(id) => onDeleteTarea?.(id)}
+          onGenerarOrdenDesdePlan={canEdit ? handleGenerarOrdenDesdePlanAsesor : undefined}
+        />
       )}
 
       {/* ==================== PESTAÑA 2: ENTREGAS BODEGA RIEGO & MATERIALES ==================== */}
@@ -2210,26 +2494,40 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 </div>
               )}
 
-              {/* 3. Mezcla de Productos Fitosanitarios */}
+              {/* 3. Mezcla de Productos en Orden de Nebulizador */}
               <div className="space-y-3 p-3.5 bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-800 rounded-xl">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <label className="font-bold text-stone-900 dark:text-stone-100 text-xs uppercase tracking-wider block">
-                      3. Mezcla de Productos Fitosanitarios / Fertilizantes:
+                      3. Mezcla en Orden de Incorporación al Nebulizador:
                     </label>
                     <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                      Puede agregar múltiples productos a la misma aplicación (ej. Bactericida + Fungicida + Coadyuvante).
+                      El orden numérico (1°, 2°, 3°...) define exactamente cómo se agregan al estanque. Puedes subir/bajar o auto-ordenar según formulación.
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleAddProductoMezcla}
-                    className="px-3 py-1.5 bg-emerald-800 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Agregar Otro Producto</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {productosMezcla.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={handleAutoOrdenarMezcla}
+                        className="px-2.5 py-1.5 bg-purple-100 dark:bg-purple-950/60 hover:bg-purple-200 dark:hover:bg-purple-900/60 text-purple-900 dark:text-purple-200 border border-purple-300 dark:border-purple-700 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                        title="Ordenar automáticamente: Corrector pH -> Polvos WP/WG -> Suspensiones SC -> Solubles SL -> Emulsiones EC -> Coadyuvantes"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Orden Agronómico Auto</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleAddProductoMezcla}
+                      className="px-3 py-1.5 bg-emerald-800 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Agregar Otro Producto</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="space-y-2.5">
@@ -2237,6 +2535,17 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                     const insumoSeleccionado =
                       productosFitoDisponibles.find((i) => i.id === item.insumoId) || productosFitoDisponibles[0];
                     const totalReq = roundAgroDecimal(superficieTotalCalculada * item.dosisPorHa, 4);
+                    const totalAguaDraftL = Number(
+                      (superficieTotalCalculada * (Number(volumenCaldoLHa) || 0)).toFixed(0)
+                    );
+                    const capEstDraft = capacidadEstanqueL > 0 ? capacidadEstanqueL : 2000;
+                    const cargasDraft = calcularCargasNebulizador(totalAguaDraftL, capEstDraft);
+                    const dosisEstDraft = calcularDosisPorCargaEstanque(
+                      totalReq,
+                      totalAguaDraftL,
+                      capEstDraft,
+                      cargasDraft.ultimoEstanqueL
+                    );
                     const stockSuficiente = insumoSeleccionado ? insumoSeleccionado.stockActual >= totalReq : false;
 
                     return (
@@ -2245,57 +2554,114 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                         className="p-3 bg-white dark:bg-stone-900 rounded-xl border border-stone-200 dark:border-stone-800 shadow-2xs space-y-2 relative"
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <span className="w-6 h-6 rounded-full bg-purple-100 dark:bg-purple-950/60 text-purple-900 dark:text-purple-200 font-bold text-xs flex items-center justify-center shrink-0">
-                            {index + 1}
-                          </span>
+                          <div className="flex flex-col items-center gap-1 shrink-0">
+                            <span className="w-7 h-7 rounded-full bg-purple-100 dark:bg-purple-950/60 text-purple-900 dark:text-purple-200 font-black font-mono text-xs flex items-center justify-center border border-purple-200 dark:border-purple-800">
+                              {index + 1}°
+                            </span>
+                            {productosMezcla.length > 1 && (
+                              <div className="flex flex-col gap-0.5">
+                                <button
+                                  type="button"
+                                  disabled={index === 0}
+                                  onClick={() => handleMoveProductoMezcla(index, -1)}
+                                  className="p-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 disabled:opacity-30 cursor-pointer"
+                                  title="Subir en orden de mezcla"
+                                >
+                                  <ArrowUp className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={index === productosMezcla.length - 1}
+                                  onClick={() => handleMoveProductoMezcla(index, 1)}
+                                  className="p-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 disabled:opacity-30 cursor-pointer"
+                                  title="Bajar en orden de mezcla"
+                                >
+                                  <ArrowDown className="w-3 h-3" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
 
-                          <div className="flex-1 grid grid-cols-1 sm:grid-cols-3 gap-2">
-                            <div className="sm:col-span-2">
-                              <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase mb-0.5">
-                                Producto Fitosanitario / Fertilizante:
-                              </label>
-                              <select
-                                value={item.insumoId}
-                                onChange={(e) => handleUpdateProductoMezcla(index, 'insumoId', e.target.value)}
-                                className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-xs dark:text-stone-100"
-                              >
-                                {productosFitoDisponibles.map((f) => {
-                                  const kEst =
-                                    f.estadoAutorizacionKiwi ||
-                                    evaluateAutorizacionKiwiPorTexto(
-                                      f.nombreComercial,
-                                      f.ingredienteActivo || f.composicionFertilizante || '',
-                                      f.categoriaFito || f.categoria
-                                    ).estadoAutorizacionKiwi;
-                                  const kTag =
-                                    kEst === 'autorizado'
-                                      ? '[🥝 Kiwi OK]'
-                                      : kEst === 'exento'
-                                      ? '[🥝 Exento]'
-                                      : kEst === 'no_autorizado'
-                                      ? '[✕ No Kiwi]'
-                                      : '[⚠ Revisar Kiwi]';
-                                  return (
-                                    <option key={f.id} value={f.id}>
-                                      {kTag} {f.nombreComercial} ({f.categoriaFito || f.tipo}) · Stock: {f.stockActual} {f.unidad}
-                                    </option>
-                                  );
-                                })}
-                              </select>
+                          <div className="flex-1 space-y-2">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <div className="sm:col-span-2">
+                                <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase mb-0.5">
+                                  Producto Fitosanitario / Fertilizante:
+                                </label>
+                                <select
+                                  value={item.insumoId}
+                                  onChange={(e) => handleUpdateProductoMezcla(index, 'insumoId', e.target.value)}
+                                  className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-xs dark:text-stone-100"
+                                >
+                                  {productosFitoDisponibles.map((f) => {
+                                    const kEst =
+                                      f.estadoAutorizacionKiwi ||
+                                      evaluateAutorizacionKiwiPorTexto(
+                                        f.nombreComercial,
+                                        f.ingredienteActivo || f.composicionFertilizante || '',
+                                        f.categoriaFito || f.categoria
+                                      ).estadoAutorizacionKiwi;
+                                    const kTag =
+                                      kEst === 'autorizado'
+                                        ? '[🥝 Kiwi OK]'
+                                        : kEst === 'exento'
+                                        ? '[🥝 Exento]'
+                                        : kEst === 'no_autorizado'
+                                        ? '[✕ No Kiwi]'
+                                        : '[⚠ Revisar Kiwi]';
+                                    return (
+                                      <option key={f.id} value={f.id}>
+                                        {kTag} {f.nombreComercial} ({f.categoriaFito || f.tipo}) · Stock: {f.stockActual} {f.unidad}
+                                      </option>
+                                    );
+                                  })}
+                                </select>
+                              </div>
+
+                              <div>
+                                <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase mb-0.5">
+                                  Dosis / Ha ({insumoSeleccionado?.unidad || 'kg'}/ha):
+                                </label>
+                                <NumericInput
+                                  step="any"
+                                  min="0.0001"
+                                  value={item.dosisPorHa}
+                                  onChangeNumber={(val) => handleUpdateProductoMezcla(index, 'dosisPorHa', val)}
+                                  className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-xs dark:text-stone-100"
+                                  required
+                                />
+                              </div>
                             </div>
 
-                            <div>
-                              <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase mb-0.5">
-                                Dosis / Ha ({insumoSeleccionado?.unidad || 'kg'}/ha):
-                              </label>
-                              <NumericInput
-                                step="any"
-                                min="0.0001"
-                                value={item.dosisPorHa}
-                                onChangeNumber={(val) => handleUpdateProductoMezcla(index, 'dosisPorHa', val)}
-                                className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-xs dark:text-stone-100"
-                                required
-                              />
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <div>
+                                <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase mb-0.5">
+                                  Formulación (Orden en Estanque):
+                                </label>
+                                <select
+                                  value={item.tipoFormulacion || 'SC / SE (Suspensión Concentrada)'}
+                                  onChange={(e) => handleUpdateProductoMezcla(index, 'tipoFormulacion', e.target.value)}
+                                  className="w-full p-1.5 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg text-[11px] font-semibold dark:text-stone-100"
+                                >
+                                  {FORMULACIONES_TANQUE.map((opt) => (
+                                    <option key={opt.id} value={opt.id}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase mb-0.5">
+                                  Nota en Nebulizador (Opcional):
+                                </label>
+                                <input
+                                  type="text"
+                                  value={item.instruccionTanque || ''}
+                                  onChange={(e) => handleUpdateProductoMezcla(index, 'instruccionTanque', e.target.value)}
+                                  placeholder="Ej. Pre-diluir en balde antes de agregar"
+                                  className="w-full p-1.5 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg text-[11px] dark:text-stone-100"
+                                />
+                              </div>
                             </div>
                           </div>
 
@@ -2312,7 +2678,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                         </div>
 
                         {insumoSeleccionado && (
-                          <div className="p-2 bg-stone-50 dark:bg-stone-800/70 rounded-lg text-[11px] grid grid-cols-2 sm:grid-cols-4 gap-2 text-stone-600 dark:text-stone-400 border border-stone-100 dark:border-stone-800">
+                          <div className="p-2 bg-stone-50 dark:bg-stone-800/70 rounded-lg text-[11px] grid grid-cols-2 sm:grid-cols-5 gap-2 text-stone-600 dark:text-stone-400 border border-stone-100 dark:border-stone-800">
                             <div>
                               <span className="text-stone-400 text-[10px] uppercase block font-bold">Activo / Comp:</span>
                               <strong className="text-stone-800 dark:text-stone-200 truncate block">
@@ -2341,8 +2707,17 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                             </div>
 
                             <div className="text-right">
-                              <span className="text-stone-400 text-[10px] uppercase block font-bold">Total a Descontar:</span>
-                              <strong className="text-emerald-900 dark:text-emerald-200 font-black text-xs">
+                              <span className="text-cyan-700 dark:text-cyan-400 text-[10px] uppercase block font-bold">
+                                Por Estanque ({capEstDraft}L):
+                              </span>
+                              <strong className="text-cyan-950 dark:text-cyan-100 font-black font-mono text-xs">
+                                {dosisEstDraft.porEstanqueCompleto} {insumoSeleccionado.unidad}
+                              </strong>
+                            </div>
+
+                            <div className="text-right">
+                              <span className="text-stone-400 text-[10px] uppercase block font-bold">Total Bodega:</span>
+                              <strong className="text-emerald-900 dark:text-emerald-200 font-black font-mono text-xs">
                                 {totalReq} {insumoSeleccionado.unidad}
                               </strong>
                             </div>
@@ -2428,7 +2803,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 </div>
               </div>
 
-              {/* 4. Objetivo, Mojamiento, Total Agua y Aplicador */}
+              {/* 4. Objetivo, Mojamiento, Estanque Nebulizador y Aplicador */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Objetivo Fitosanitario:</label>
@@ -2459,9 +2834,9 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                 <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Volumen Mojamiento (L/ha):</label>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Mojamiento (L/ha):</label>
                   <NumericInput
                     integer
                     step="50"
@@ -2473,13 +2848,43 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                   />
                 </div>
 
-                <div className="p-2.5 bg-cyan-50/60 dark:bg-cyan-950/40 border border-cyan-200 dark:border-cyan-800/80 rounded-lg flex flex-col justify-center">
+                <div>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Estanque Neb. (L):</label>
+                  <NumericInput
+                    integer
+                    step="100"
+                    min="100"
+                    value={capacidadEstanqueL}
+                    onChangeNumber={(val) => setCapacidadEstanqueL(val)}
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold font-mono tabular-nums dark:text-stone-100"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Equipo:</label>
+                  <input
+                    type="text"
+                    value={equipoAplicacion}
+                    onChange={(e) => setEquipoAplicacion(e.target.value)}
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg text-xs dark:text-stone-100"
+                    placeholder="Nebulizador"
+                  />
+                </div>
+
+                <div className="p-2 bg-cyan-50/60 dark:bg-cyan-950/40 border border-cyan-200 dark:border-cyan-800/80 rounded-lg flex flex-col justify-center">
                   <span className="text-[10px] font-bold uppercase text-cyan-800 dark:text-cyan-300">
-                    Total Agua a Aplicar ({superficieTotalCalculada} ha)
+                    Agua & Cargas ({superficieTotalCalculada} ha)
                   </span>
-                  <strong className="text-sm font-black font-mono text-cyan-950 dark:text-cyan-100 tabular-nums">
-                    {Number((superficieTotalCalculada * (Number(volumenCaldoLHa) || 0)).toFixed(0)).toLocaleString('es-CL')} Litros totales
+                  <strong className="text-xs font-black font-mono text-cyan-950 dark:text-cyan-100 tabular-nums">
+                    {Number((superficieTotalCalculada * (Number(volumenCaldoLHa) || 0)).toFixed(0)).toLocaleString('es-CL')} L
                   </strong>
+                  <span className="text-[10px] text-cyan-800 dark:text-cyan-300 font-semibold">
+                    {calcularCargasNebulizador(
+                      Number((superficieTotalCalculada * (Number(volumenCaldoLHa) || 0)).toFixed(0)),
+                      capacidadEstanqueL || 2000
+                    ).resumenTexto}
+                  </span>
                 </div>
               </div>
 
@@ -2864,6 +3269,120 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Capacidad Estanque (L):</label>
+                    <NumericInput
+                      integer
+                      min="100"
+                      step="100"
+                      value={editingOrden.capacidadEstanqueL || 2000}
+                      onChangeNumber={(val) =>
+                        setEditingOrden({ ...editingOrden, capacidadEstanqueL: val })
+                      }
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold dark:text-stone-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Equipo Aplicación:</label>
+                    <input
+                      type="text"
+                      value={editingOrden.equipoAplicacion || 'Nebulizador / Turbo Pulverizador'}
+                      onChange={(e) =>
+                        setEditingOrden({ ...editingOrden, equipoAplicacion: e.target.value })
+                      }
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
+                    />
+                  </div>
+                </div>
+
+                {editingOrden.productos && editingOrden.productos.length > 0 && (
+                  <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-800 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-stone-800 dark:text-stone-200 text-[11px] uppercase">
+                        Orden de Mezcla en Nebulizador:
+                      </span>
+                      {editingOrden.productos.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingOrden({
+                              ...editingOrden,
+                              productos: ordenarProductosParaNebulizador(editingOrden.productos || []),
+                            })
+                          }
+                          className="px-2 py-1 rounded-lg bg-purple-100 dark:bg-purple-950/60 text-purple-900 dark:text-purple-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          Orden Auto
+                        </button>
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      {editingOrden.productos.map((prod, idx) => (
+                        <div
+                          key={`${prod.insumoId}-${idx}`}
+                          className="p-2 bg-white dark:bg-stone-900 rounded-lg border border-stone-200 dark:border-stone-700 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-stone-900 dark:text-stone-100 text-[11px]">
+                              <span className="inline-block w-5 text-purple-800 dark:text-purple-300 font-mono">
+                                {idx + 1}°
+                              </span>
+                              {prod.nombreInsumo}
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => {
+                                  const copy = [...(editingOrden.productos || [])];
+                                  const [m] = copy.splice(idx, 1);
+                                  copy.splice(idx - 1, 0, m);
+                                  setEditingOrden({
+                                    ...editingOrden,
+                                    productos: copy.map((p, i) => ({ ...p, ordenMezcla: i + 1 })),
+                                  });
+                                }}
+                                className="p-1 rounded bg-stone-100 dark:bg-stone-800 disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === (editingOrden.productos?.length || 1) - 1}
+                                onClick={() => {
+                                  const copy = [...(editingOrden.productos || [])];
+                                  const [m] = copy.splice(idx, 1);
+                                  copy.splice(idx + 1, 0, m);
+                                  setEditingOrden({
+                                    ...editingOrden,
+                                    productos: copy.map((p, i) => ({ ...p, ordenMezcla: i + 1 })),
+                                  });
+                                }}
+                                className="p-1 rounded bg-stone-100 dark:bg-stone-800 disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowDown className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                          <input
+                            type="text"
+                            value={prod.instruccionTanque || ''}
+                            onChange={(e) => {
+                              const copy = [...(editingOrden.productos || [])];
+                              copy[idx] = { ...copy[idx], instruccionTanque: e.target.value };
+                              setEditingOrden({ ...editingOrden, productos: copy });
+                            }}
+                            placeholder="Instrucción de mezclado en estanque..."
+                            className="w-full p-1.5 bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded text-[11px] dark:text-stone-100"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
                     <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Carencia (Días LMR):</label>
                     <NumericInput
                       integer
@@ -3005,5 +3524,218 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
         </div>
       )}
     </div>
+
+    {/* ==================== HOJA IMPRIMIBLE: ORDEN INDIVIDUAL DE NEBULIZADOR ==================== */}
+    {printingOrden && (() => {
+      const lista = getOrdenProductosMezcla(printingOrden);
+      const totalAguaL =
+        printingOrden.totalAguaAplicadaL ??
+        Number((printingOrden.superficieTotalHa * (printingOrden.volumenCaldoLHa || 1000)).toFixed(0));
+      const capEstanque =
+        printingOrden.capacidadEstanqueL && printingOrden.capacidadEstanqueL > 0
+          ? printingOrden.capacidadEstanqueL
+          : 2000;
+      const cargas = calcularCargasNebulizador(totalAguaL, capEstanque);
+      const sectoresTxt =
+        (printingOrden.destinoAplicacion || 'kiwi') === 'kiwi'
+          ? printingOrden.parcelasNombres?.join(', ') || 'Cuarteles de Kiwi'
+          : printingOrden.nombreSectorNoKiwi || 'Sector Agrícola';
+
+      return (
+        <div className="print-overlay-wrapper fixed inset-0 z-[70] bg-stone-900/75 backdrop-blur-xs p-3 sm:p-6 overflow-y-auto flex justify-center items-start">
+          <div className="w-full max-w-4xl space-y-3">
+            {/* Barra de acciones (oculta al imprimir) */}
+            <div className="no-print flex flex-wrap items-center justify-between gap-2 bg-stone-950 text-white px-4 py-3 rounded-2xl border border-stone-700 shadow-lg">
+              <div className="text-xs font-bold flex items-center gap-2">
+                <Printer className="w-4 h-4 text-emerald-400" />
+                <span>Vista Previa Imprimible · Orden {printingOrden.codigoReceta}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => exportOrdenIndividualPDF(printingOrden, explotacion)}
+                  className="px-3 py-1.5 bg-purple-800 hover:bg-purple-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Descargar PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Imprimir Orden</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPrintingOrden(null)}
+                  className="p-1.5 bg-stone-800 hover:bg-stone-700 text-stone-200 rounded-xl cursor-pointer"
+                  title="Cerrar vista previa"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Hoja Blanca A4 */}
+            <div className="print-sheet bg-white text-stone-900 rounded-2xl border border-stone-300 shadow-2xl p-6 sm:p-8 space-y-5 text-xs">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b-2 border-stone-900 pb-4">
+                <div>
+                  <div className="text-[10px] font-black uppercase tracking-widest text-purple-900">
+                    Orden de Trabajo Fitosanitaria · Receta de Nebulizador
+                  </div>
+                  <h2 className="text-2xl font-black tracking-tight text-stone-950 mt-0.5">
+                    {printingOrden.codigoReceta}
+                  </h2>
+                  <div className="text-xs text-stone-600 mt-0.5">
+                    Predio: <strong>{explotacion?.nombreFundo || 'Fundo La Cabaña'}</strong>{' '}
+                    {explotacion?.rut ? `· RUT ${explotacion.rut}` : ''}
+                  </div>
+                </div>
+                <div className="text-left sm:text-right font-mono space-y-0.5 text-[11px]">
+                  <div>Emisión: <strong>{printingOrden.fechaEmision}</strong></div>
+                  <div>Fecha Programada: <strong>{printingOrden.fechaProgramada}</strong></div>
+                  <div>
+                    Estado:{' '}
+                    <strong className="uppercase">
+                      {printingOrden.estado === 'completada' ? 'Aplicada' : 'Pendiente / Emitida'}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+
+              {/* Resumen Predio y Equipo */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="p-3 border border-stone-300 rounded-xl space-y-1">
+                  <div className="text-[10px] font-black uppercase text-stone-500">Cuarteles y Objetivo</div>
+                  <div><strong>Sector / Cuarteles:</strong> {sectoresTxt}</div>
+                  <div><strong>Superficie Total:</strong> {printingOrden.superficieTotalHa} ha</div>
+                  <div><strong>Objetivo:</strong> {printingOrden.objetivoFitosanitario}</div>
+                  <div><strong>Agrónomo:</strong> {printingOrden.ingenieroAgronomoNombre}</div>
+                </div>
+
+                <div className="p-3 border border-stone-300 rounded-xl space-y-1">
+                  <div className="text-[10px] font-black uppercase text-stone-500">Calibración Nebulizador y Cargas</div>
+                  <div><strong>Equipo:</strong> {printingOrden.equipoAplicacion || 'Nebulizador / Turbo Pulverizador'}</div>
+                  <div>
+                    <strong>Mojamiento:</strong> {printingOrden.volumenCaldoLHa || 1000} L/ha · <strong>Total Agua:</strong>{' '}
+                    {totalAguaL.toLocaleString('es-CL')} L
+                  </div>
+                  <div><strong>Estanque:</strong> {capEstanque.toLocaleString('es-CL')} L</div>
+                  <div><strong>Cargas:</strong> {cargas.resumenTexto}</div>
+                </div>
+              </div>
+
+              {/* Tabla Orden de Mezcla */}
+              <div>
+                <div className="text-[11px] font-black uppercase tracking-wider text-stone-800 mb-1.5">
+                  Secuencia de Incorporación en Estanque del Nebulizador (Paso 1° → {lista.length}°)
+                </div>
+                <table className="w-full border-collapse border border-stone-300 text-xs">
+                  <thead>
+                    <tr className="bg-stone-100 text-[10px] uppercase font-black text-stone-700">
+                      <th className="border border-stone-300 p-2 text-center w-12">Paso</th>
+                      <th className="border border-stone-300 p-2 text-left">Producto & Formulación / Nota</th>
+                      <th className="border border-stone-300 p-2 text-left">Ing. Activo / Reg. SAG</th>
+                      <th className="border border-stone-300 p-2 text-right">Dosis / Ha</th>
+                      <th className="border border-stone-300 p-2 text-right">Por 1 Estanque ({capEstanque.toLocaleString('es-CL')} L)</th>
+                      <th className="border border-stone-300 p-2 text-right">Total Bodega</th>
+                      <th className="border border-stone-300 p-2 text-center">Car. / REI</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lista.map((p, idx) => {
+                      const dosisEst = calcularDosisPorCargaEstanque(
+                        p.totalProductoRequerido,
+                        totalAguaL,
+                        capEstanque,
+                        cargas.ultimoEstanqueL
+                      );
+                      return (
+                        <tr key={idx}>
+                          <td className="border border-stone-300 p-2 text-center font-black font-mono text-sm">
+                            {p.ordenMezcla || idx + 1}°
+                          </td>
+                          <td className="border border-stone-300 p-2">
+                            <div className="font-bold text-stone-950">{p.nombreInsumo}</div>
+                            {p.tipoFormulacion && (
+                              <div className="text-[10px] text-stone-600">{p.tipoFormulacion}</div>
+                            )}
+                            {p.instruccionTanque && (
+                              <div className="text-[10px] italic text-stone-700 mt-0.5">
+                                Nota: {p.instruccionTanque}
+                              </div>
+                            )}
+                          </td>
+                          <td className="border border-stone-300 p-2 font-mono text-[11px]">
+                            <div>{p.ingredienteActivoOComposicion || 'N/A'}</div>
+                            <div className="text-[10px] text-stone-500">{p.numeroRegistroSAG || 'SAG'}</div>
+                          </td>
+                          <td className="border border-stone-300 p-2 text-right font-mono">
+                            {p.dosisPorHa} {p.unidad}/ha
+                          </td>
+                          <td className="border border-stone-300 p-2 text-right font-black font-mono">
+                            <div>{dosisEst.porEstanqueCompleto} {p.unidad}</div>
+                            {dosisEst.porUltimoEstanque !== null && (
+                              <div className="text-[10px] font-normal text-stone-600">
+                                Últ. ({cargas.ultimoEstanqueL} L): {dosisEst.porUltimoEstanque} {p.unidad}
+                              </div>
+                            )}
+                          </td>
+                          <td className="border border-stone-300 p-2 text-right font-black font-mono">
+                            {p.totalProductoRequerido} {p.unidad}
+                          </td>
+                          <td className="border border-stone-300 p-2 text-center font-mono">
+                            {p.carenciaDias}d / {p.tiempoReingresoHoras}h
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Seguridad, EPP y Firmas */}
+              <div className="p-3 border border-stone-300 rounded-xl space-y-1.5 text-[11px]">
+                <div>
+                  <strong>Protocolo de Carga:</strong> 1) Llenar estanque al 50% con agua limpia y encender agitador. 2) Agregar los productos en el orden exacto Paso 1° → {lista.length}°. 3) Completar agua al 100%.
+                </div>
+                <div>
+                  <strong>EPP Obligatorio:</strong> {printingOrden.eppRequerido.join(' · ')}
+                </div>
+                <div>
+                  <strong>Carencia Máxima LMR:</strong> {printingOrden.carenciaDias} días ·{' '}
+                  <strong>Reingreso (REI):</strong> {printingOrden.tiempoReingresoHoras} horas
+                </div>
+                {printingOrden.observacionesTecnicas && (
+                  <div>
+                    <strong>Observaciones Técnicas:</strong> {printingOrden.observacionesTecnicas}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-3 gap-6 pt-8 text-center text-[11px]">
+                <div className="border-t border-stone-500 pt-1.5">
+                  <div className="font-bold">Agrónomo / Responsable</div>
+                  <div className="text-[10px] text-stone-500">{printingOrden.ingenieroAgronomoNombre}</div>
+                </div>
+                <div className="border-t border-stone-500 pt-1.5">
+                  <div className="font-bold">Encargado Bodega</div>
+                  <div className="text-[10px] text-stone-500">Entrega conforme insumos</div>
+                </div>
+                <div className="border-t border-stone-500 pt-1.5">
+                  <div className="font-bold">Aplicador Autorizado SAG</div>
+                  <div className="text-[10px] text-stone-500">
+                    {printingOrden.aplicadorNombre || 'Nombre, firma y N° carnet SAG'}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    })()}
+    </>
   );
 };

@@ -427,6 +427,9 @@ export interface ProductoItemOrden {
   autorizadoKiwi?: boolean;
   estadoAutorizacionKiwi?: EstadoAutorizacionKiwi;
   autorizadoKiwiDetalle?: string;
+  ordenMezcla?: number;
+  tipoFormulacion?: string;
+  instruccionTanque?: string;
   dosisPorHa: number;
   totalProductoRequerido: number;
   unidad: InsumoInventario['unidad'];
@@ -465,6 +468,9 @@ export interface OrdenTrabajoFitosanitaria {
   dosisPorHa: number;
   volumenCaldoLHa: number;
   totalAguaAplicadaL?: number;
+  capacidadEstanqueL?: number;
+  equipoAplicacion?: string;
+  planAsesorId?: string;
   totalProductoRequerido: number;
   unidad: InsumoInventario['unidad'];
   
@@ -906,6 +912,13 @@ export type CategoriaTareaHuerto =
   | 'Maquinaria & Calibración'
   | 'Auditoría & Laboratorio';
 
+export interface CambioFechaPlanAsesor {
+  fechaAnterior: string;
+  fechaNueva: string;
+  motivo: string;
+  fechaCambio: string;
+}
+
 export interface TareaAgronomica {
   id: string;
   titulo: string;
@@ -918,6 +931,19 @@ export interface TareaAgronomica {
   prioridad: 'Alta' | 'Media' | 'Baja';
   estado: 'Pendiente' | 'En curso' | 'Completada';
   observaciones?: string;
+  // Extensiones para Plan Anual del Asesor (almacenado en tareasHuerto para mantener <= 40 claves en Firestore)
+  esPlanAsesor?: boolean;
+  fechaOriginalAproximada?: string;
+  motivoReprogramacion?: string;
+  historialFechas?: CambioFechaPlanAsesor[];
+  asesorNombre?: string;
+  tratamientoTipo?: 'Fitosanitario' | 'Fertilización' | 'Nutrición Foliar' | 'Rompedor / Regulador' | 'Otro';
+  etapaFenologicaObjetivo?: string;
+  productosSugeridos?: string;
+  dosisSugerencia?: string;
+  ordenTrabajoGeneradaId?: string;
+  ordenCodigoRef?: string;
+  omitido?: boolean;
 }
 
 export interface ResumenTemporada {

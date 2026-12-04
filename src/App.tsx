@@ -2691,6 +2691,10 @@ export default function App() {
             })}
             onDeleteOrden={guardTabEdit('ordenes', handleDeleteOrden)}
             onNavigateMateriales={() => setActiveTab('materiales')}
+            tareasHuerto={tareasHuerto}
+            onAddTarea={guardTabEdit('ordenes', (t) => setTareasHuerto((prev) => [t, ...prev]))}
+            onUpdateTarea={guardTabEdit('ordenes', (t) => setTareasHuerto((prev) => prev.map((item) => (item.id === t.id ? t : item))))}
+            onDeleteTarea={guardTabEdit('ordenes', (id) => setTareasHuerto((prev) => prev.filter((t) => t.id !== id)))}
           />
         )}
 

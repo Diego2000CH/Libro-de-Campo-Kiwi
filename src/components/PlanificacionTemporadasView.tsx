@@ -1112,6 +1112,16 @@ export const PlanificacionTemporadasView: React.FC<PlanificacionTemporadasViewPr
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-mono font-bold text-stone-500 dark:text-stone-400">{t.fechaLimite}</span>
+                          {t.esPlanAsesor && (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 font-bold text-[10px]">
+                              Plan Asesor
+                            </span>
+                          )}
+                          {t.esPlanAsesor && t.fechaOriginalAproximada && t.fechaOriginalAproximada !== t.fechaLimite && (
+                            <span className="px-2 py-0.5 rounded-full bg-sky-100 dark:bg-sky-950/60 text-sky-900 dark:text-sky-200 font-bold text-[10px]">
+                              Movido desde {t.fechaOriginalAproximada}
+                            </span>
+                          )}
                           <span className="px-2 py-0.5 rounded-full bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 font-bold text-[10px]">
                             {t.categoria}
                           </span>
@@ -1132,6 +1142,7 @@ export const PlanificacionTemporadasView: React.FC<PlanificacionTemporadasViewPr
                         </div>
                         <div className="text-[11px] text-stone-500 dark:text-stone-400">
                           {t.parcelaNombre || 'Todo el Predio'} · Responsable: <strong>{t.responsable}</strong>
+                          {t.motivoReprogramacion ? ` · Clima: ${t.motivoReprogramacion}` : ''}
                           {t.observaciones ? ` · ${t.observaciones}` : ''}
                         </div>
                       </div>

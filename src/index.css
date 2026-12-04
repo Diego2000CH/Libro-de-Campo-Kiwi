@@ -82,4 +82,15 @@
   .border {
     border-color: #d1d5db !important;
   }
+  .print-overlay-wrapper {
+    position: static !important;
+    inset: auto !important;
+    width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    background: white !important;
+    backdrop-filter: none !important;
+  }
 }

@@ -13,6 +13,7 @@ import {
   RegistroLabor,
   RegistroMantencionMaquinaria,
   SectorRiego,
+  TareaAgronomica,
   TurnoRiego,
 } from '../types/campo';
 import { normalizarCondicionHorasFrio } from './agroClimaCalculos';
@@ -22,6 +23,11 @@ import {
 } from './productDates';
 import { evaluateAutorizacionKiwiPorTexto } from './agroquimicosCatalogo';
 import { calcularETc, resolveClimaKc } from './evapotranspiracion';
+import {
+  calcularCargasNebulizador,
+  calcularDosisPorCargaEstanque,
+  getOrdenProductosMezcla,
+} from './mezclaNebulizador';
 
 export type PdfSectionKey =
   | 'cuarteles'
@@ -1099,20 +1105,16 @@ function renderOrdenesSection(
         ? o.parcelasNombres?.join(', ') || '—'
         : str(o.nombreSectorNoKiwi);
 
-    const prods =
-      o.productos && o.productos.length > 0
-        ? o.productos
-            .map(
-              (p) =>
-                `• ${p.nombreInsumo}${p.ingredienteActivoOComposicion ? ` [${p.ingredienteActivoOComposicion}]` : ''} (${p.numeroRegistroSAG || 'S/R'}): ${num(
-                  p.dosisPorHa,
-                  2
-                )} ${p.unidad}/ha -> Total ${num(p.totalProductoRequerido, 2)} ${p.unidad}`
-            )
-            .join('\n')
-        : `${o.nombreInsumo}${o.ingredienteActivo ? ` [${o.ingredienteActivo}]` : ''} (${o.numeroRegistroSAG || 'S/R'}): ${num(o.dosisPorHa, 2)} ${
-            o.unidad
-          }/ha -> Total ${num(o.totalProductoRequerido, 2)} ${o.unidad}`;
+    const productosOrdenados = getOrdenProductosMezcla(o);
+    const prods = productosOrdenados
+      .map(
+        (p, idx) =>
+          `${p.ordenMezcla || idx + 1}° ${p.nombreInsumo}${p.ingredienteActivoOComposicion ? ` [${p.ingredienteActivoOComposicion}]` : ''} (${p.numeroRegistroSAG || 'S/R'}): ${num(
+            p.dosisPorHa,
+            2
+          )} ${p.unidad}/ha -> Total ${num(p.totalProductoRequerido, 2)} ${p.unidad}`
+      )
+      .join('\n');
 
     const totalAguaL =
       o.totalAguaAplicadaL ?? Number((o.superficieTotalHa * (o.volumenCaldoLHa || 0)).toFixed(0));
@@ -2247,6 +2249,344 @@ export function exportOrdenesMaterialesRiegoPDF(
   renderOrdenesMaterialesRiegoSection(doc, startY, ordenesMat);
   applyFooters(doc, explotacion?.nombreFundo || 'Entregas Bodega Riego');
   doc.save(`ordenes_entrega_riego_${sanitizeFileName(explotacion?.nombreFundo || 'huerto')}.pdf`);
+}
+
+export function exportOrdenIndividualPDF(
+  orden: OrdenTrabajoFitosanitaria,
+  explotacion?: ExplotacionAgricola
+): void {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const marginX = 12;
+  const contentW = pageWidth - marginX * 2;
+
+  // Banner superior
+  doc.setFillColor(88, 28, 135); // purple-900
+  doc.rect(0, 0, pageWidth, 24, 'F');
+
+  doc.setTextColor(233, 213, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.text('ORDEN DE APLICACIÓN FITOSANITARIA · RECETA PARA NEBULIZADOR', marginX, 7);
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(13.5);
+  doc.text(`RECETA ${orden.codigoReceta}`, marginX, 14.2);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  const estadoTxt =
+    orden.estado === 'completada'
+      ? 'APLICADO EN TERRENO'
+      : orden.estado === 'cancelada'
+      ? 'CANCELADA'
+      : 'PENDIENTE / EMITIDA PARA APLICACIÓN';
+  doc.text(`Estado: ${estadoTxt}`, marginX, 19.8);
+
+  doc.setFontSize(8);
+  doc.text(`Emisión: ${orden.fechaEmision}`, pageWidth - marginX, 12.5, { align: 'right' });
+  doc.setFont('helvetica', 'bold');
+  doc.text(`Programada: ${orden.fechaProgramada}`, pageWidth - marginX, 18.5, { align: 'right' });
+
+  // Ficha Predio & Destino
+  let y = 28;
+  doc.setFillColor(245, 245, 244);
+  doc.setDrawColor(214, 211, 209);
+  doc.roundedRect(marginX, y, contentW, 25, 1.5, 1.5, 'FD');
+
+  const predio = explotacion?.nombreFundo || 'Predio Agrícola';
+  const rut = explotacion?.rut || 'Sin RUT';
+  const destLabel = DESTINO_LABEL[orden.destinoAplicacion || 'kiwi'] || 'Kiwi Hayward';
+  const sectores =
+    (orden.destinoAplicacion || 'kiwi') === 'kiwi'
+      ? orden.parcelasNombres?.join(', ') || 'Cuarteles de Kiwi'
+      : str(orden.nombreSectorNoKiwi);
+
+  doc.setTextColor(28, 25, 23);
+  doc.setFontSize(7.8);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Predio:', marginX + 3, y + 5.2);
+  doc.setFont('helvetica', 'normal');
+  doc.text(`${predio} (RUT ${rut})`, marginX + 16, y + 5.2);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Superficie Total:', marginX + 115, y + 5.2);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(6, 78, 59);
+  doc.text(`${num(orden.superficieTotalHa, 2)} ha (${destLabel})`, marginX + 141, y + 5.2);
+
+  doc.setTextColor(28, 25, 23);
+  doc.setFont('helvetica', 'bold');
+  doc.text('Cuarteles / Sector:', marginX + 3, y + 10.6);
+  doc.setFont('helvetica', 'normal');
+  const sectorLines = doc.splitTextToSize(sectores, contentW - 35);
+  doc.text(sectorLines.slice(0, 2), marginX + 31, y + 10.6);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Objetivo:', marginX + 3, y + 17.5);
+  doc.setFont('helvetica', 'normal');
+  const objLines = doc.splitTextToSize(str(orden.objetivoFitosanitario), contentW - 22);
+  doc.text(objLines.slice(0, 1), marginX + 18, y + 17.5);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Agrónomo:', marginX + 3, y + 22.6);
+  doc.setFont('helvetica', 'normal');
+  doc.text(str(orden.ingenieroAgronomoNombre).slice(0, 44), marginX + 20, y + 22.6);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Aplicador:', marginX + 105, y + 22.6);
+  doc.setFont('helvetica', 'normal');
+  doc.text(
+    `${str(orden.aplicadorNombre, 'Por confirmar en terreno')}${
+      orden.fechaEjecucion ? ` (${orden.fechaEjecucion})` : ''
+    }`.slice(0, 46),
+    marginX + 122,
+    y + 22.6
+  );
+
+  // Bloque Equipo & Cargas de Nebulizador
+  y += 28;
+  const totalAguaL =
+    orden.totalAguaAplicadaL ?? Number((orden.superficieTotalHa * (orden.volumenCaldoLHa || 1000)).toFixed(0));
+  const capEstanque = orden.capacidadEstanqueL && orden.capacidadEstanqueL > 0 ? orden.capacidadEstanqueL : 2000;
+  const cargas = calcularCargasNebulizador(totalAguaL, capEstanque);
+
+  doc.setFillColor(236, 254, 255); // cyan-50
+  doc.setDrawColor(165, 243, 252);
+  doc.roundedRect(marginX, y, contentW, 17, 1.5, 1.5, 'FD');
+
+  doc.setTextColor(8, 51, 68);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.text(
+    `CALIBRACIÓN DE NEBULIZADOR: ${str(orden.equipoAplicacion, 'Nebulizador / Turbo Pulverizador')}`,
+    marginX + 3,
+    y + 5.2
+  );
+
+  doc.setFontSize(7.8);
+  doc.text(`Mojamiento: ${num(orden.volumenCaldoLHa || 1000, 0)} L/ha`, marginX + 3, y + 10.4);
+  doc.text(`Agua Total: ${num(totalAguaL, 0)} L`, marginX + 52, y + 10.4);
+  doc.text(`Capacidad Estanque: ${num(capEstanque, 0)} L`, marginX + 98, y + 10.4);
+  doc.setFont('helvetica', 'bold');
+  doc.text(`Cargas: ${cargas.resumenTexto}`, marginX + 3, y + 14.8);
+
+  // Tabla Paso a Paso de Mezcla en Nebulizador
+  y += 21;
+  y = drawSectionBanner(
+    doc,
+    y,
+    'RECETA PASO A PASO · ORDEN DE INCORPORACIÓN EN EL ESTANQUE DEL NEBULIZADOR',
+    `${getOrdenProductosMezcla(orden).length} producto(s)`,
+    [88, 28, 135]
+  );
+
+  const productosOrdenados = getOrdenProductosMezcla(orden);
+  const head = [
+    'Paso',
+    'Producto & Formulación / Nota de Estanque',
+    'Ing. Activo / Reg. SAG',
+    'Dosis / Ha',
+    `Por 1 Estanque\n(${num(capEstanque, 0)} L)`,
+    'Total Bodega',
+    'Carencia / REI',
+  ];
+
+  const body = productosOrdenados.map((p, idx) => {
+    const paso = `${p.ordenMezcla || idx + 1}°`;
+    const dosisEst = calcularDosisPorCargaEstanque(
+      p.totalProductoRequerido,
+      totalAguaL,
+      capEstanque,
+      cargas.ultimoEstanqueL
+    );
+    const estTxt =
+      totalAguaL <= capEstanque
+        ? `${num(dosisEst.porEstanqueCompleto, 3)} ${p.unidad}\n(carga única)`
+        : dosisEst.porUltimoEstanque !== null
+        ? `${num(dosisEst.porEstanqueCompleto, 3)} ${p.unidad}\n(últ. ${num(cargas.ultimoEstanqueL, 0)}L: ${num(dosisEst.porUltimoEstanque, 3)} ${p.unidad})`
+        : `${num(dosisEst.porEstanqueCompleto, 3)} ${p.unidad}`;
+
+    const notaTanque = p.instruccionTanque ? `\nNota: ${p.instruccionTanque}` : '';
+    const formTxt = p.tipoFormulacion ? `\n[${p.tipoFormulacion}]` : '';
+
+    return [
+      paso,
+      `${p.nombreInsumo}${formTxt}${notaTanque}`,
+      `${str(p.ingredienteActivoOComposicion, 'N/A')}\n${str(p.numeroRegistroSAG, 'SAG')}`,
+      `${num(p.dosisPorHa, 3)} ${p.unidad}/ha`,
+      estTxt,
+      `${num(p.totalProductoRequerido, 3)} ${p.unidad}`,
+      `${p.carenciaDias} d / ${p.tiempoReingresoHoras} h`,
+    ];
+  });
+
+  y = renderTable(
+    doc,
+    y,
+    head,
+    body,
+    'Sin productos en la receta.',
+    [88, 28, 135],
+    {
+      0: { halign: 'center', fontStyle: 'bold', cellWidth: 11 },
+      1: { cellWidth: 58 },
+      2: { cellWidth: 38 },
+      3: { halign: 'right', cellWidth: 21 },
+      4: { halign: 'right', fontStyle: 'bold', cellWidth: 26 },
+      5: { halign: 'right', fontStyle: 'bold', cellWidth: 20 },
+      6: { halign: 'center', cellWidth: 12 },
+    }
+  );
+
+  // Protocolo de llenado y seguridad
+  y = ensureSpaceForSection(doc, y, 52);
+  doc.setFillColor(245, 245, 244);
+  doc.setDrawColor(214, 211, 209);
+  doc.roundedRect(marginX, y, contentW, 24, 1.5, 1.5, 'FD');
+
+  doc.setTextColor(28, 25, 23);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.text('INSTRUCCIONES DE CARGA EN NEBULIZADOR & SEGURIDAD SAG / LMR', marginX + 3, y + 5);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.4);
+  doc.text(
+    '1) Llenar estanque hasta 50% con agua limpia y encender agitador hidráulico. 2) Incorporar productos estrictamente según Paso 1°, 2°, 3°... 3) Completar al 100% de volumen y verificar boquillas.',
+    marginX + 3,
+    y + 9.5,
+    { maxWidth: contentW - 6 }
+  );
+
+  const eppTxt = orden.eppRequerido?.length ? orden.eppRequerido.join(' · ') : 'Traje impermeable, máscara doble filtro, guantes nitrilo, botas y antiparras';
+  doc.setFont('helvetica', 'bold');
+  doc.text('EPP Obligatorio:', marginX + 3, y + 15.8);
+  doc.setFont('helvetica', 'normal');
+  doc.text(eppTxt, marginX + 27, y + 15.8, { maxWidth: contentW - 30 });
+
+  doc.setFont('helvetica', 'bold');
+  doc.text(`Carencia Máxima LMR: ${orden.carenciaDias} días  |  Reingreso (REI): ${orden.tiempoReingresoHoras} hrs`, marginX + 3, y + 21);
+  if (orden.condicionesPulverizacion) {
+    const c = orden.condicionesPulverizacion;
+    doc.setFont('helvetica', 'normal');
+    doc.text(
+      `Clima ref.: ${c.temperaturaC ?? '—'}°C · HR ${c.humedadRelativa ?? '—'}% · Viento ${c.velocidadVientoKmH ?? '—'} km/h (${str(orden.ventanaPulverizacionEstado, 'Ventana evaluada')})`,
+      marginX + 95,
+      y + 21
+    );
+  }
+
+  y += 27;
+  if (orden.observacionesTecnicas) {
+    y = ensureSpaceForSection(doc, y, 18);
+    doc.setFillColor(254, 252, 232);
+    doc.setDrawColor(253, 224, 71);
+    const obsLines = doc.splitTextToSize(`Observaciones Técnicas: ${orden.observacionesTecnicas}`, contentW - 6);
+    const obsH = Math.max(10, obsLines.length * 4 + 4);
+    doc.roundedRect(marginX, y, contentW, obsH, 1.5, 1.5, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(113, 63, 18);
+    doc.text(obsLines, marginX + 3, y + 4.8);
+    y += obsH + 4;
+  }
+
+  // Firmas de terreno
+  y = ensureSpaceForSection(doc, y + 4, 24);
+  const sigW = (contentW - 10) / 3;
+  const sigTitles = [
+    'Agrónomo / Responsable Técnico',
+    'Encargado Bodega (Entrega Insumos)',
+    'Aplicador Autorizado SAG (Terreno)',
+  ];
+  const sigNames = [
+    str(orden.ingenieroAgronomoNombre, '__________________'),
+    'Firma / Fecha retiro bodega',
+    str(orden.aplicadorNombre, 'Nombre y Carnet SAG'),
+  ];
+  sigTitles.forEach((title, i) => {
+    const sx = marginX + i * (sigW + 5);
+    doc.setDrawColor(168, 162, 158);
+    doc.line(sx, y + 12, sx + sigW, y + 12);
+    doc.setTextColor(28, 25, 23);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.text(title, sx + sigW / 2, y + 15.8, { align: 'center' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(87, 83, 78);
+    doc.text(sigNames[i].slice(0, 38), sx + sigW / 2, y + 19.6, { align: 'center' });
+  });
+
+  applyFooters(doc, `${predio} · Orden ${orden.codigoReceta}`);
+  doc.save(`orden_${sanitizeFileName(orden.codigoReceta)}_${sanitizeFileName(predio)}.pdf`);
+}
+
+export function exportPlanAnualAsesorPDF(
+  tareas: TareaAgronomica[],
+  explotacion?: ExplotacionAgricola
+): void {
+  const planes = [...tareas]
+    .filter((t) => t.esPlanAsesor)
+    .sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite));
+
+  const doc = createLandscapeDoc();
+  const startY = drawDocumentHeader(
+    doc,
+    'PLAN ANUAL DE TRATAMIENTOS DEL ASESOR',
+    'Calendario Tentativo del Asesor, Reprogramaciones por Clima y Trazabilidad de Ejecución',
+    explotacion,
+    `${planes.length} tratamientos`
+  );
+
+  const head = [
+    'Fecha Orig. Asesor',
+    'Fecha Vigente',
+    'Desfase / Clima',
+    'Tipo & Etapa',
+    'Tratamiento / Objetivo',
+    'Productos & Dosis Sugerida',
+    'Cuartel / Asesor',
+    'Estado / Orden',
+  ];
+
+  const body = planes.map((t) => {
+    const orig = t.fechaOriginalAproximada || t.fechaLimite;
+    let desfase = 'En fecha original';
+    if (orig !== t.fechaLimite) {
+      const diffMs = new Date(`${t.fechaLimite}T12:00:00`).getTime() - new Date(`${orig}T12:00:00`).getTime();
+      const diffDays = Math.round(diffMs / 86400000);
+      const sign = diffDays > 0 ? `+${diffDays}` : `${diffDays}`;
+      desfase = `${sign} días${t.motivoReprogramacion ? `\n${t.motivoReprogramacion}` : ''}`;
+    } else if (t.motivoReprogramacion) {
+      desfase = t.motivoReprogramacion;
+    }
+
+    return [
+      orig,
+      t.fechaLimite,
+      desfase,
+      `${str(t.tratamientoTipo, t.categoria)}\n${str(t.etapaFenologicaObjetivo, '—')}`,
+      t.titulo,
+      `${str(t.productosSugeridos, '—')}${t.dosisSugerencia ? `\nDosis: ${t.dosisSugerencia}` : ''}`,
+      `${str(t.parcelaNombre, 'Todo el Predio')}\nAsesor: ${str(t.asesorNombre, t.responsable)}`,
+      `${t.omitido ? 'Omitido' : t.estado}${t.ordenCodigoRef ? `\nOrden: ${t.ordenCodigoRef}` : ''}`,
+    ];
+  });
+
+  renderTable(
+    doc,
+    startY,
+    head,
+    body,
+    'No hay tratamientos cargados en el Plan Anual del Asesor.',
+    [6, 78, 59]
+  );
+
+  applyFooters(doc, explotacion?.nombreFundo || 'Plan Anual Asesor');
+  doc.save(`plan_anual_asesor_${sanitizeFileName(explotacion?.nombreFundo || 'huerto')}.pdf`);
 }
 
 function collectLaborFotos(labor: Pick<RegistroLabor, 'fotoEvidenciaDataUrl' | 'fotosEvidenciaDataUrls'>): string[] {
