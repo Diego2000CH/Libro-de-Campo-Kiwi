@@ -27,6 +27,7 @@ import {
   unregisterPushSubscriptionInMemory,
 } from './src/lib/pushServer.ts';
 import {
+  identificarProductoPorFotoWithGemini,
   lookupIngredienteActivoWithGemini,
   resolveQrAgroWithGemini,
 } from './src/lib/agroquimicoLookupServer.ts';
@@ -1123,6 +1124,158 @@ async function startServer() {
       });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Error resolviendo código QR';
+      res.status(500).json({ ok: false, error: message });
+    }
+  });
+
+  app.post('/api/agroquimicos/identificar-foto', async (req, res) => {
+    try {
+      const rawDataUrl =
+        typeof req.body?.imageDataUrl === 'string' ? req.body.imageDataUrl.trim() : '';
+
+      const dataUrlMatch = rawDataUrl.match(
+        /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/i
+      );
+      if (!dataUrlMatch) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Envía una fotografía válida en formato JPEG, PNG o WebP.',
+        });
+      }
+
+      const rawMime = dataUrlMatch[1].toLowerCase();
+      const mimeType: 'image/jpeg' | 'image/png' | 'image/webp' =
+        rawMime === 'image/png'
+          ? 'image/png'
+          : rawMime === 'image/webp'
+          ? 'image/webp'
+          : 'image/jpeg';
+      const base64Data = dataUrlMatch[2];
+
+      // Limitar tamaño máximo (~2.5 MB binarios => ~3.4 MB base64)
+      if (base64Data.length < 100 || base64Data.length > 3_500_000) {
+        return res.status(400).json({
+          ok: false,
+          error: 'La imagen excede el tamaño máximo permitido (2.5 MB).',
+        });
+      }
+
+      if (!(process.env.GEMINI_API_KEY || '').trim()) {
+        return res.json({
+          ok: false,
+          fallback: true,
+          error: 'GEMINI_API_KEY_NOT_CONFIGURED',
+        });
+      }
+
+      const aiPhoto = await identificarProductoPorFotoWithGemini({
+        base64Data,
+        mimeType,
+      });
+
+      if (!aiPhoto.identificado || !aiPhoto.nombreComercial) {
+        return res.json({
+          ok: true,
+          resolved: false,
+          fuente: 'no_identificado',
+        });
+      }
+
+      // Reconciliar contra el listado oficial vigente del SAG Chile
+      const sagMatch = await findBestSagMatch(
+        aiPhoto.nombreComercial,
+        aiPhoto.numeroRegistroSAG
+      );
+
+      if (sagMatch) {
+        let kiwiFinal = {
+          autorizadoKiwi: sagMatch.autorizadoKiwi,
+          estadoAutorizacionKiwi: sagMatch.estadoAutorizacionKiwi,
+          autorizadoKiwiDetalle: sagMatch.autorizadoKiwiDetalle,
+        };
+
+        if (sagMatch.estadoAutorizacionKiwi === 'revisar_etiqueta') {
+          try {
+            const aiCheck = await lookupIngredienteActivoWithGemini({
+              nombreComercial: sagMatch.nombreComercial,
+              categoria: sagMatch.categoriaSugerida || aiPhoto.categoriaSugerida,
+              ingredienteConocido: sagMatch.ingredienteActivoFormateado,
+            });
+            kiwiFinal = reconcileKiwiStatus(
+              sagMatch.sustanciasActivas,
+              sagMatch.nombreComercial,
+              sagMatch.esOrganico,
+              sagMatch.categoriaSugerida || aiPhoto.categoriaSugerida,
+              aiCheck
+            );
+          } catch {
+            // Conservar estado SAG
+          }
+        }
+
+        return res.json({
+          ok: true,
+          resolved: true,
+          fuente: 'sag_oficial',
+          nombreComercial: sagMatch.nombreComercial,
+          numeroRegistroSAG: sagMatch.numeroRegistroFormateado,
+          ingredienteActivo: sagMatch.ingredienteActivoFormateado,
+          composicionFertilizante: aiPhoto.composicionFertilizante,
+          categoriaSugerida: sagMatch.categoriaSugerida || aiPhoto.categoriaSugerida,
+          fabricanteSugerido: sagMatch.titular || aiPhoto.fabricanteSugerido,
+          dosisRecomendadaHa: aiPhoto.dosisRecomendadaHa,
+          unidadSugerida: aiPhoto.unidadSugerida,
+          cantidadSugerida: aiPhoto.cantidadSugerida,
+          carenciaDias: sagMatch.carenciaDias ?? aiPhoto.carenciaDias,
+          reingresoHoras: sagMatch.reingresoHoras ?? aiPhoto.reingresoHoras,
+          autorizadoKiwi: kiwiFinal.autorizadoKiwi,
+          estadoAutorizacionKiwi: kiwiFinal.estadoAutorizacionKiwi,
+          autorizadoKiwiDetalle: kiwiFinal.autorizadoKiwiDetalle,
+          lote: aiPhoto.lote,
+          fechaVencimiento: aiPhoto.fechaVencimiento,
+        });
+      }
+
+      const kiwiFinal = reconcileKiwiStatus(
+        aiPhoto.ingredienteActivo || aiPhoto.composicionFertilizante || '',
+        aiPhoto.nombreComercial,
+        false,
+        aiPhoto.categoriaSugerida,
+        aiPhoto
+      );
+
+      return res.json({
+        ok: true,
+        resolved: true,
+        fuente: 'foto_ia',
+        nombreComercial: aiPhoto.nombreComercial,
+        numeroRegistroSAG: aiPhoto.numeroRegistroSAG,
+        ingredienteActivo: aiPhoto.ingredienteActivo,
+        composicionFertilizante: aiPhoto.composicionFertilizante,
+        categoriaSugerida: aiPhoto.categoriaSugerida,
+        fabricanteSugerido: aiPhoto.fabricanteSugerido,
+        dosisRecomendadaHa: aiPhoto.dosisRecomendadaHa,
+        unidadSugerida: aiPhoto.unidadSugerida,
+        cantidadSugerida: aiPhoto.cantidadSugerida,
+        carenciaDias: aiPhoto.carenciaDias,
+        reingresoHoras: aiPhoto.reingresoHoras,
+        autorizadoKiwi: kiwiFinal.autorizadoKiwi,
+        estadoAutorizacionKiwi: kiwiFinal.estadoAutorizacionKiwi,
+        autorizadoKiwiDetalle: kiwiFinal.autorizadoKiwiDetalle,
+        lote: aiPhoto.lote,
+        fechaVencimiento: aiPhoto.fechaVencimiento,
+      });
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error ? error.message : 'Error analizando foto del producto';
+      if (
+        message === 'GEMINI_API_KEY_NOT_CONFIGURED' ||
+        message.includes('503') ||
+        message.includes('UNAVAILABLE') ||
+        message.includes('429')
+      ) {
+        return res.json({ ok: false, fallback: true, error: message });
+      }
       res.status(500).json({ ok: false, error: message });
     }
   });

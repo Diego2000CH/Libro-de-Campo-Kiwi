@@ -55,6 +55,7 @@ export interface QrAutoReplenishResult {
 
 interface QrScannerModalProps {
   isOpen: boolean;
+  initialMode?: 'qr' | 'photo';
   onClose: () => void;
   inventario: InsumoInventario[];
   onAutoCreateInsumo: (
@@ -220,8 +221,26 @@ function normalizeUnidadFromAny(raw?: string): FitoUnidad {
   return 'Kg';
 }
 
+function exportCanvasAsJpegDataUrl(sourceCanvas: HTMLCanvasElement, maxDim = 1024, quality = 0.78): string {
+  const scale = Math.min(1, maxDim / Math.max(sourceCanvas.width, sourceCanvas.height));
+  const w = Math.max(1, Math.round(sourceCanvas.width * scale));
+  const h = Math.max(1, Math.round(sourceCanvas.height * scale));
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const ctx = out.getContext('2d');
+  if (!ctx) return sourceCanvas.toDataURL('image/jpeg', 0.72);
+  ctx.drawImage(sourceCanvas, 0, 0, w, h);
+  let dataUrl = out.toDataURL('image/jpeg', quality);
+  if (dataUrl.length > 900_000) {
+    dataUrl = out.toDataURL('image/jpeg', 0.62);
+  }
+  return dataUrl;
+}
+
 export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   isOpen,
+  initialMode = 'qr',
   onClose,
   inventario,
   onAutoCreateInsumo,
@@ -244,7 +263,9 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   const scanSessionRef = useRef<number>(0);
   const inventarioRef = useRef<InsumoInventario[]>(inventario);
   const autoAddRef = useRef<boolean>(true);
+  const scanModeRef = useRef<'qr' | 'photo'>(initialMode);
 
+  const [scanMode, setScanMode] = useState<'qr' | 'photo'>(initialMode);
   const [autoAddEnabled, setAutoAddEnabled] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
     const saved = window.localStorage.getItem(AUTO_ADD_PREF_KEY);
@@ -262,6 +283,10 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     }
   }, [autoAddEnabled]);
 
+  useEffect(() => {
+    scanModeRef.current = scanMode;
+  }, [scanMode]);
+
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [torchSupported, setTorchSupported] = useState(false);
@@ -270,6 +295,8 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   const [manualText, setManualText] = useState('');
   const [showManualInput, setShowManualInput] = useState(false);
   const [isResolvingServer, setIsResolvingServer] = useState(false);
+  const [resolvingLabel, setResolvingLabel] = useState('Identificando producto fitosanitario...');
+  const [capturedPhotoThumb, setCapturedPhotoThumb] = useState<string | null>(null);
   const [parsedResult, setParsedResult] = useState<ParsedAgroQrData | null>(null);
 
   const [qtyInput, setQtyInput] = useState<number | ''>(1);
@@ -280,7 +307,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   const [adjustSavedMsg, setAdjustSavedMsg] = useState<string | null>(null);
   const [undoneMessage, setUndoneMessage] = useState<string | null>(null);
 
-  // Fallback rápido si el código es interno/desconocido
+  // Fallback rápido si no figura en registros públicos
   const [unknownQuery, setUnknownQuery] = useState('');
   const [unknownSagResults, setUnknownSagResults] = useState<SagProductoOficial[]>([]);
   const [isSearchingUnknownSag, setIsSearchingUnknownSag] = useState(false);
@@ -368,6 +395,122 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     }
   };
 
+  const handleIdentifyProductFromImageDataUrl = async (imageDataUrl: string) => {
+    const mySession = ++scanSessionRef.current;
+    stopCamera();
+    setPhotoError(null);
+    setAutoAction(null);
+    setAdjustSavedMsg(null);
+    setUndoneMessage(null);
+    setUnknownQuery('');
+    setUnknownSagResults([]);
+    setSelectedUnknownSag(null);
+    setCapturedPhotoThumb(imageDataUrl);
+
+    const baseParsed: ParsedAgroQrData = {
+      rawText: 'Fotografía de envase / etiqueta',
+      codigoQR: '',
+      formatoCodigo: 'Foto de Producto (IA)',
+      needsServerLookup: true,
+    };
+    setParsedResult(baseParsed);
+    setQtyInput(1);
+    setUnidadInput('Kg');
+    setLoteInput('');
+    setVencimientoInput('');
+    setResolvingLabel('Leyendo etiqueta del envase y verificando Registro SAG...');
+    setIsResolvingServer(true);
+
+    try {
+      const resp = await fetch('/api/agroquimicos/identificar-foto', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageDataUrl }),
+      });
+      const data = await resp.json();
+      if (mySession !== scanSessionRef.current) return;
+
+      if (data?.fallback) {
+        setPhotoError(
+          'El reconocimiento automático de etiquetas por foto requiere la configuración de IA activa en el servidor. Puedes buscar el producto abajo manualmente o escanear su QR.'
+        );
+        setParsedResult({
+          ...baseParsed,
+          resolvedBy: 'no_identificado',
+          needsServerLookup: false,
+        });
+        return;
+      }
+
+      if (!resp.ok || !data?.ok || !data?.resolved || !data?.nombreComercial) {
+        setParsedResult({
+          ...baseParsed,
+          resolvedBy: 'no_identificado',
+          needsServerLookup: false,
+        });
+        return;
+      }
+
+      const merged: ParsedAgroQrData = {
+        rawText: `Foto envase: ${String(data.nombreComercial).trim()}`,
+        codigoQR: '',
+        formatoCodigo: 'Foto de Producto (IA)',
+        nombreComercial: String(data.nombreComercial).trim(),
+        numeroRegistroSAG: data.numeroRegistroSAG || undefined,
+        ingredienteActivo: data.ingredienteActivo || undefined,
+        composicionFertilizante: data.composicionFertilizante || undefined,
+        categoriaSugerida: data.categoriaSugerida as CategoriaFitosanitario | undefined,
+        fabricante: data.fabricanteSugerido || undefined,
+        dosisRecomendadaHa: data.dosisRecomendadaHa || undefined,
+        unidadSugerida: data.unidadSugerida,
+        cantidadSugerida:
+          typeof data.cantidadSugerida === 'number' && data.cantidadSugerida > 0
+            ? data.cantidadSugerida
+            : 1,
+        carenciaDias: typeof data.carenciaDias === 'number' ? data.carenciaDias : undefined,
+        reingresoHoras: typeof data.reingresoHoras === 'number' ? data.reingresoHoras : undefined,
+        autorizadoKiwi: typeof data.autorizadoKiwi === 'boolean' ? data.autorizadoKiwi : undefined,
+        estadoAutorizacionKiwi: data.estadoAutorizacionKiwi,
+        autorizadoKiwiDetalle: data.autorizadoKiwiDetalle,
+        lote: data.lote || undefined,
+        fechaVencimiento: data.fechaVencimiento || undefined,
+        resolvedBy: data.fuente === 'sag_oficial' ? 'sag_oficial' : 'web_ia',
+        needsServerLookup: false,
+      };
+
+      const rematch = findMatchingInsumoInInventario(merged, inventarioRef.current);
+      if (rematch) {
+        merged.matchedInsumo = rematch.insumo;
+        merged.matchReason = rematch.reason;
+      }
+
+      const finalUnit: FitoUnidad = merged.matchedInsumo
+        ? normalizeUnidadFromAny(merged.matchedInsumo.unidad)
+        : merged.unidadSugerida || 'Kg';
+      const finalQty =
+        merged.cantidadSugerida && merged.cantidadSugerida > 0 ? merged.cantidadSugerida : 1;
+
+      setParsedResult(merged);
+      setQtyInput(finalQty);
+      setUnidadInput(finalUnit);
+      setLoteInput(merged.lote || merged.matchedInsumo?.lote || '');
+      setVencimientoInput(merged.fechaVencimiento || merged.matchedInsumo?.fechaVencimiento || '');
+
+      triggerAutoBodegaIfReady(merged, finalQty, finalUnit);
+    } catch {
+      if (mySession !== scanSessionRef.current) return;
+      setParsedResult({
+        ...baseParsed,
+        resolvedBy: 'no_identificado',
+        needsServerLookup: false,
+      });
+    } finally {
+      if (mySession === scanSessionRef.current) {
+        setIsResolvingServer(false);
+      }
+    }
+  };
+
   const handleDecodedRaw = async (rawText: string, formatHint?: string) => {
     const clean = rawText.trim();
     if (!clean) return;
@@ -375,6 +518,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     const mySession = ++scanSessionRef.current;
     stopCamera();
     setPhotoError(null);
+    setCapturedPhotoThumb(null);
     setAutoAction(null);
     setAdjustSavedMsg(null);
     setUndoneMessage(null);
@@ -400,12 +544,12 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       localParsed.fechaVencimiento || localParsed.matchedInsumo?.fechaVencimiento || ''
     );
 
-    // Si no necesita resolución de servidor (ya encontró el envase exacto en bodega o tiene nombre + ingrediente), aplicar de inmediato
     if (!localParsed.needsServerLookup) {
       triggerAutoBodegaIfReady(localParsed, initialQty, initialUnit);
       return;
     }
 
+    setResolvingLabel('Consultando Registro Oficial SAG Chile, código EAN/GTIN y etiqueta...');
     setIsResolvingServer(true);
     try {
       const resp = await fetch('/api/agroquimicos/resolve-qr', {
@@ -462,7 +606,6 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
           fechaVencimiento: data.fechaVencimiento || merged.fechaVencimiento,
         };
 
-        // Re-verificar si con el nombre/SAG recién resuelto ya existe en la bodega
         const rematch = findMatchingInsumoInInventario(merged, inventarioRef.current);
         if (rematch) {
           merged.matchedInsumo = rematch.insumo;
@@ -484,7 +627,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       setLoteInput(merged.lote || merged.matchedInsumo?.lote || '');
       setVencimientoInput(merged.fechaVencimiento || merged.matchedInsumo?.fechaVencimiento || '');
 
-      triggerAutoBodegaIfReady(merged, finalQty, finalUnit);
+      triggerAutoBodegaIfReady(merged, finalUnit ? finalQty : initialQty, finalUnit);
     } catch {
       if (mySession !== scanSessionRef.current) return;
       const fallbackResult: ParsedAgroQrData = {
@@ -507,7 +650,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
 
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       setCameraError(
-        'Tu navegador no permite cámara en vivo aquí. Usa "Tomar / Subir Foto del Código" o ingresa el texto manualmente.'
+        'Tu navegador no permite cámara en vivo aquí. Usa "Tomar / Subir Foto" o ingresa el código manualmente.'
       );
       return;
     }
@@ -537,7 +680,8 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
 
       const scanLoop = async (ts: number) => {
         if (!streamRef.current || !videoRef.current || !canvasRef.current) return;
-        if (ts - lastScanMsRef.current >= 120) {
+        // En modo Foto de Producto el usuario presiona "Capturar Envase", pero en modo QR/Barras auto-decodifica
+        if (scanModeRef.current === 'qr' && ts - lastScanMsRef.current >= 120) {
           lastScanMsRef.current = ts;
           const video = videoRef.current;
           if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
@@ -553,7 +697,6 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
             if (ctx) {
               ctx.drawImage(video, 0, 0, targetW, targetH);
 
-              // 1. Native BarcodeDetector (QR + DataMatrix + EAN-13 + Code128 + PDF417)
               const nativeDet = getNativeDetector();
               if (nativeDet) {
                 try {
@@ -571,7 +714,6 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                 }
               }
 
-              // 2. jsQR for QR codes
               const imgData = ctx.getImageData(0, 0, targetW, targetH);
               const qrCode = jsQR(imgData.data, targetW, targetH, {
                 inversionAttempts: 'attemptBoth',
@@ -581,7 +723,6 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                 return;
               }
 
-              // 3. ZXing MultiFormatReader every ~240ms for 1D/DataMatrix/Aztec/PDF417 on iOS/Desktop
               if (ts - lastZxingMsRef.current >= 240) {
                 lastZxingMsRef.current = ts;
                 const zx = decodeWithZxing(getZxingReader(), imgData.data, targetW, targetH);
@@ -605,7 +746,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       const msg = err instanceof Error ? err.message : '';
       setCameraError(
         msg.toLowerCase().includes('permission') || msg.toLowerCase().includes('denied')
-          ? 'Permiso de cámara denegado. Puedes usar "Tomar / Subir Foto" abajo sin problemas.'
+          ? 'Permiso de cámara denegado. Usa "Tomar / Subir Foto" abajo sin problemas.'
           : 'No se pudo iniciar la cámara trasera. Usa "Tomar / Subir Foto" o pega el código.'
       );
       stopCamera();
@@ -615,7 +756,10 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       scanSessionRef.current += 1;
+      setScanMode(initialMode);
+      scanModeRef.current = initialMode;
       setParsedResult(null);
+      setCapturedPhotoThumb(null);
       setAutoAction(null);
       setAdjustSavedMsg(null);
       setUndoneMessage(null);
@@ -631,9 +775,8 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     return () => {
       stopCamera();
     };
-  }, [isOpen]);
+  }, [isOpen, initialMode]);
 
-  // Autocomplete SAG en línea cuando el código escaneado no figura en registros públicos
   useEffect(() => {
     const q = unknownQuery.trim();
     if (!parsedResult || parsedResult.matchedInsumo || parsedResult.nombreComercial || q.length < 2) {
@@ -664,7 +807,28 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     }
   };
 
-  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleCaptureLivePhotoProduct = () => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
+      setPhotoError('Espera un segundo a que la cámara enfoque antes de capturar el envase.');
+      return;
+    }
+    const canvas = canvasRef.current || document.createElement('canvas');
+    const maxDim = 1024;
+    const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = exportCanvasAsJpegDataUrl(canvas, 1024, 0.8);
+    void handleIdentifyProductFromImageDataUrl(dataUrl);
+  };
+
+  const handlePhotoUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    forceProductVision = false
+  ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -687,84 +851,83 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       ctx.drawImage(imgBitmap, 0, 0, w, h);
       imgBitmap.close();
 
-      // 1. BarcodeDetector
-      const nativeDet = getNativeDetector();
-      if (nativeDet) {
-        try {
-          const found = await nativeDet.detect(canvas);
-          if (found[0]?.rawValue) {
-            const fmt = found[0].format
-              ? FORMAT_LABELS[found[0].format] || found[0].format
-              : undefined;
-            void handleDecodedRaw(found[0].rawValue, fmt);
+      // Si no se fuerza modo solo-envase, intentar primero decodificar QR / Barras / DataMatrix
+      if (!forceProductVision && scanMode !== 'photo') {
+        const nativeDet = getNativeDetector();
+        if (nativeDet) {
+          try {
+            const found = await nativeDet.detect(canvas);
+            if (found[0]?.rawValue) {
+              const fmt = found[0].format
+                ? FORMAT_LABELS[found[0].format] || found[0].format
+                : undefined;
+              void handleDecodedRaw(found[0].rawValue, fmt);
+              return;
+            }
+          } catch {
+            // Seguir con jsQR y ZXing
+          }
+        }
+
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const qrCode = jsQR(imgData.data, w, h, { inversionAttempts: 'attemptBoth' });
+        if (qrCode?.data) {
+          void handleDecodedRaw(qrCode.data, 'QR');
+          return;
+        }
+
+        const zxing = getZxingReader();
+        const zxFull = decodeWithZxing(zxing, imgData.data, w, h);
+        if (zxFull?.raw) {
+          void handleDecodedRaw(zxFull.raw, zxFull.format);
+          return;
+        }
+
+        const cropCanvas = document.createElement('canvas');
+        const cw = Math.max(1, Math.round(w * 0.72));
+        const ch = Math.max(1, Math.round(h * 0.72));
+        const sx = Math.round((w - cw) / 2);
+        const sy = Math.round((h - ch) / 2);
+        cropCanvas.width = cw;
+        cropCanvas.height = ch;
+        const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true });
+        if (cropCtx) {
+          cropCtx.drawImage(canvas, sx, sy, cw, ch, 0, 0, cw, ch);
+          const cropData = cropCtx.getImageData(0, 0, cw, ch);
+          const qrCrop = jsQR(cropData.data, cw, ch, { inversionAttempts: 'attemptBoth' });
+          if (qrCrop?.data) {
+            void handleDecodedRaw(qrCrop.data, 'QR');
             return;
           }
-        } catch {
-          // Seguir con jsQR y ZXing
+          const zxCrop = decodeWithZxing(zxing, cropData.data, cw, ch);
+          if (zxCrop?.raw) {
+            void handleDecodedRaw(zxCrop.raw, zxCrop.format);
+            return;
+          }
+        }
+
+        const rotCanvas = document.createElement('canvas');
+        rotCanvas.width = h;
+        rotCanvas.height = w;
+        const rotCtx = rotCanvas.getContext('2d', { willReadFrequently: true });
+        if (rotCtx) {
+          rotCtx.translate(h / 2, w / 2);
+          rotCtx.rotate(Math.PI / 2);
+          rotCtx.drawImage(canvas, -w / 2, -h / 2);
+          const rotData = rotCtx.getImageData(0, 0, h, w);
+          const zxRot = decodeWithZxing(zxing, rotData.data, h, w);
+          if (zxRot?.raw) {
+            void handleDecodedRaw(zxRot.raw, zxRot.format);
+            return;
+          }
         }
       }
 
-      // 2. jsQR full frame
-      const imgData = ctx.getImageData(0, 0, w, h);
-      const qrCode = jsQR(imgData.data, w, h, { inversionAttempts: 'attemptBoth' });
-      if (qrCode?.data) {
-        void handleDecodedRaw(qrCode.data, 'QR');
-        return;
-      }
-
-      // 3. ZXing full frame
-      const zxing = getZxingReader();
-      const zxFull = decodeWithZxing(zxing, imgData.data, w, h);
-      if (zxFull?.raw) {
-        void handleDecodedRaw(zxFull.raw, zxFull.format);
-        return;
-      }
-
-      // 4. Center crop (70%) + rotated 90° fallback para códigos de barras verticales o pequeños
-      const cropCanvas = document.createElement('canvas');
-      const cw = Math.max(1, Math.round(w * 0.72));
-      const ch = Math.max(1, Math.round(h * 0.72));
-      const sx = Math.round((w - cw) / 2);
-      const sy = Math.round((h - ch) / 2);
-      cropCanvas.width = cw;
-      cropCanvas.height = ch;
-      const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true });
-      if (cropCtx) {
-        cropCtx.drawImage(canvas, sx, sy, cw, ch, 0, 0, cw, ch);
-        const cropData = cropCtx.getImageData(0, 0, cw, ch);
-        const qrCrop = jsQR(cropData.data, cw, ch, { inversionAttempts: 'attemptBoth' });
-        if (qrCrop?.data) {
-          void handleDecodedRaw(qrCrop.data, 'QR');
-          return;
-        }
-        const zxCrop = decodeWithZxing(zxing, cropData.data, cw, ch);
-        if (zxCrop?.raw) {
-          void handleDecodedRaw(zxCrop.raw, zxCrop.format);
-          return;
-        }
-      }
-
-      const rotCanvas = document.createElement('canvas');
-      rotCanvas.width = h;
-      rotCanvas.height = w;
-      const rotCtx = rotCanvas.getContext('2d', { willReadFrequently: true });
-      if (rotCtx) {
-        rotCtx.translate(h / 2, w / 2);
-        rotCtx.rotate(Math.PI / 2);
-        rotCtx.drawImage(canvas, -w / 2, -h / 2);
-        const rotData = rotCtx.getImageData(0, 0, h, w);
-        const zxRot = decodeWithZxing(zxing, rotData.data, h, w);
-        if (zxRot?.raw) {
-          void handleDecodedRaw(zxRot.raw, zxRot.format);
-          return;
-        }
-      }
-
-      setPhotoError(
-        'No se detectó un código QR o de barras legible en la imagen. Acerca más el código con buena luz o ingrésalo manualmente.'
-      );
+      // Si no había código QR/barras o está en modo "Foto del Envase", analizar la fotografía del producto por IA visual + SAG
+      const jpegDataUrl = exportCanvasAsJpegDataUrl(canvas, 1024, 0.78);
+      void handleIdentifyProductFromImageDataUrl(jpegDataUrl);
     } catch {
-      setPhotoError('Error leyendo la imagen del código. Intenta nuevamente con otra foto.');
+      setPhotoError('Error leyendo la imagen. Intenta nuevamente con otra foto.');
     } finally {
       setIsReadingPhoto(false);
     }
@@ -773,6 +936,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   const resetForNextScan = () => {
     scanSessionRef.current += 1;
     setParsedResult(null);
+    setCapturedPhotoThumb(null);
     setAutoAction(null);
     setAdjustSavedMsg(null);
     setUndoneMessage(null);
@@ -790,9 +954,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     : parsedResult?.matchedInsumo;
 
   const displayName =
-    liveInsumoInBodega?.nombreComercial ||
-    parsedResult?.nombreComercial ||
-    undefined;
+    liveInsumoInBodega?.nombreComercial || parsedResult?.nombreComercial || undefined;
 
   const displayIngrediente =
     liveInsumoInBodega?.ingredienteActivo ||
@@ -800,8 +962,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     parsedResult?.ingredienteActivo ||
     parsedResult?.composicionFertilizante;
 
-  const displaySag =
-    liveInsumoInBodega?.numeroRegistroSAG || parsedResult?.numeroRegistroSAG;
+  const displaySag = liveInsumoInBodega?.numeroRegistroSAG || parsedResult?.numeroRegistroSAG;
 
   const kiwiStatus =
     liveInsumoInBodega?.estadoAutorizacionKiwi || parsedResult?.estadoAutorizacionKiwi;
@@ -844,10 +1005,9 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     const qty = Number(qtyInput);
     const validQty = Number.isFinite(qty) && qty > 0 ? qty : 1;
 
-    // Ver si el producto elegido ya existe en la bodega para sumarle stock y vincular el código
     const existing = findMatchingInsumoInInventario(
       {
-        rawText: parsedResult.rawText,
+        rawText: parsedResult.codigoQR ? parsedResult.rawText : '',
         gtin: parsedResult.gtin,
         numeroRegistroSAG: selectedUnknownSag?.numeroRegistroFormateado,
         nombreComercial: chosenName,
@@ -885,7 +1045,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
         addedAmount: res.addedAmount,
       });
       setAdjustSavedMsg(
-        `Código vinculado y +${res.addedAmount} ${res.updatedInsumo.unidad} sumado en ${res.updatedInsumo.nombreComercial}.`
+        `+${res.addedAmount} ${res.updatedInsumo.unidad} sumado en ${res.updatedInsumo.nombreComercial}.`
       );
       return;
     }
@@ -900,7 +1060,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       insumoId: res.createdInsumo.id,
       addedAmount: res.createdInsumo.stockActual,
     });
-    setAdjustSavedMsg(`✓ ${res.createdInsumo.nombreComercial} guardado en Bodega con su código vinculado.`);
+    setAdjustSavedMsg(`✓ ${res.createdInsumo.nombreComercial} guardado en Bodega.`);
   };
 
   const handleApplyInlineAdjustment = () => {
@@ -943,14 +1103,18 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
         <div className="bg-emerald-950 text-white p-4 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-emerald-800 flex items-center justify-center shrink-0">
-              <QrCode className="w-4 h-4 text-emerald-300" />
+              {scanMode === 'photo' ? (
+                <Camera className="w-4 h-4 text-emerald-300" />
+              ) : (
+                <QrCode className="w-4 h-4 text-emerald-300" />
+              )}
             </div>
             <div className="min-w-0">
               <h3 className="font-bold text-sm truncate">
-                Escáner Universal de Agroquímicos
+                Ingreso Inteligente por QR, Barras o Foto del Producto
               </h3>
               <p className="text-[11px] text-emerald-200 truncate">
-                Lee QR, DataMatrix y códigos de barras · Identifica y agrega directo a Bodega
+                Escanea códigos o saca foto directo al envase y súmalo solo a Bodega
               </p>
             </div>
           </div>
@@ -966,7 +1130,37 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
           </button>
         </div>
 
-        <div className="p-4 space-y-3.5 text-xs overflow-y-auto flex-1">
+        <div className="p-4 space-y-3 text-xs overflow-y-auto flex-1">
+          {/* Selector rápido QR/Barras vs Foto de Envase */}
+          {!parsedResult && (
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700">
+              <button
+                type="button"
+                onClick={() => setScanMode('qr')}
+                className={`py-1.5 px-2.5 rounded-lg font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  scanMode === 'qr'
+                    ? 'bg-white dark:bg-stone-900 text-emerald-900 dark:text-emerald-300 shadow-2xs'
+                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
+                }`}
+              >
+                <QrCode className="w-3.5 h-3.5" />
+                <span>QR / Código Barras</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setScanMode('photo')}
+                className={`py-1.5 px-2.5 rounded-lg font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  scanMode === 'photo'
+                    ? 'bg-white dark:bg-stone-900 text-emerald-900 dark:text-emerald-300 shadow-2xs'
+                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
+                }`}
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span>Foto del Envase / Etiqueta</span>
+              </button>
+            </div>
+          )}
+
           {/* Preferencia de ingreso automático */}
           <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700">
             <div className="flex items-center gap-2 min-w-0">
@@ -981,9 +1175,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
               aria-checked={autoAddEnabled}
               onClick={() => setAutoAddEnabled((prev) => !prev)}
               className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                autoAddEnabled
-                  ? 'bg-emerald-700'
-                  : 'bg-stone-300 dark:bg-stone-600'
+                autoAddEnabled ? 'bg-emerald-700' : 'bg-stone-300 dark:bg-stone-600'
               }`}
             >
               <span
@@ -1007,9 +1199,15 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                 />
                 {cameraActive && (
                   <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                    <div className="w-56 h-40 border-2 border-emerald-400/90 rounded-2xl shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
-                    <span className="mt-2 px-2 py-0.5 rounded bg-black/70 text-[10px] font-semibold text-emerald-200">
-                      Apunta al QR, DataMatrix o código de barras del envase
+                    <div
+                      className={`border-2 border-emerald-400/90 rounded-2xl shadow-[0_0_0_9999px_rgba(0,0,0,0.35)] ${
+                        scanMode === 'photo' ? 'w-64 h-48' : 'w-56 h-40'
+                      }`}
+                    />
+                    <span className="mt-2 px-2.5 py-0.5 rounded bg-black/75 text-[10px] font-semibold text-emerald-200">
+                      {scanMode === 'photo'
+                        ? 'Enfoca el nombre y etiqueta del producto y presiona Capturar'
+                        : 'Apunta al QR, DataMatrix o código de barras del envase'}
                     </span>
                   </div>
                 )}
@@ -1017,7 +1215,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                   <div className="p-5 text-center space-y-2 text-stone-300">
                     <Camera className="w-8 h-8 text-emerald-400 mx-auto opacity-80" />
                     <p className="font-semibold text-xs">
-                      {cameraError || 'Iniciando cámara para leer el código...'}
+                      {cameraError || 'Iniciando cámara para capturar...'}
                     </p>
                     <button
                       type="button"
@@ -1029,19 +1227,31 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                     </button>
                   </div>
                 )}
-                {cameraActive && torchSupported && (
-                  <button
-                    type="button"
-                    onClick={() => void handleToggleTorch()}
-                    className={`absolute bottom-3 right-3 px-2.5 py-1.5 rounded-lg font-bold text-[11px] flex items-center gap-1 cursor-pointer ${
-                      torchOn
-                        ? 'bg-amber-400 text-stone-950'
-                        : 'bg-stone-900/80 text-white border border-stone-700'
-                    }`}
-                  >
-                    <Flashlight className="w-3.5 h-3.5" />
-                    {torchOn ? 'Luz ON' : 'Linterna'}
-                  </button>
+                {cameraActive && (
+                  <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCaptureLivePhotoProduct}
+                      className="px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-[11px] shadow-lg flex items-center gap-1.5 cursor-pointer border border-emerald-400/40"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>Capturar Foto del Envase</span>
+                    </button>
+                    {torchSupported && (
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleTorch()}
+                        className={`px-2.5 py-2 rounded-xl font-bold text-[11px] flex items-center gap-1 cursor-pointer ${
+                          torchOn
+                            ? 'bg-amber-400 text-stone-950'
+                            : 'bg-stone-900/85 text-white border border-stone-700'
+                        }`}
+                      >
+                        <Flashlight className="w-3.5 h-3.5" />
+                        {torchOn ? 'Luz ON' : 'Linterna'}
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -1057,12 +1267,18 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <label className="px-3 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100 font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors">
                   <ImageUp className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-                  <span>{isReadingPhoto ? 'Analizando Código...' : 'Tomar / Subir Foto'}</span>
+                  <span>
+                    {isReadingPhoto
+                      ? 'Analizando Imagen...'
+                      : scanMode === 'photo'
+                      ? 'Tomar / Subir Foto del Envase'
+                      : 'Tomar / Subir Foto (QR o Envase)'}
+                  </span>
                   <input
                     type="file"
                     accept="image/*"
                     capture="environment"
-                    onChange={handlePhotoUpload}
+                    onChange={(ev) => void handlePhotoUpload(ev, scanMode === 'photo')}
                     className="hidden"
                   />
                 </label>
@@ -1093,7 +1309,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                           void handleDecodedRaw(manualText, 'Manual');
                         }
                       }}
-                      placeholder="Ej. 7804612345678, SAG 1682, o URL del envase"
+                      placeholder="Ej. 7804612345678, SAG 2357, o URL del envase"
                       className="flex-1 p-2 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg font-mono text-xs dark:text-stone-100"
                     />
                     <button
@@ -1110,12 +1326,16 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
             </>
           ) : (
             <div className="space-y-3.5">
-              {/* Cabecera del código decodificado */}
-              <div className="p-3 bg-stone-50 dark:bg-stone-800/60 border border-stone-200 dark:border-stone-700 rounded-xl space-y-1.5">
+              {/* Cabecera del código o fotografía procesada */}
+              <div className="p-3 bg-stone-50 dark:bg-stone-800/60 border border-stone-200 dark:border-stone-700 rounded-xl space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-stone-800 dark:text-stone-100 flex items-center gap-1.5">
-                    <ScanBarcode className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-                    Código Leído
+                    {capturedPhotoThumb ? (
+                      <Camera className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                    ) : (
+                      <ScanBarcode className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                    )}
+                    {capturedPhotoThumb ? 'Fotografía Analizada' : 'Código Leído'}
                     {parsedResult.formatoCodigo && (
                       <span className="px-1.5 py-0.5 rounded bg-stone-200 dark:bg-stone-700 text-stone-700 dark:text-stone-200 font-mono text-[10px]">
                         {parsedResult.formatoCodigo}
@@ -1128,13 +1348,35 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                     className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300 hover:underline inline-flex items-center gap-1 cursor-pointer"
                   >
                     <RotateCcw className="w-3 h-3" />
-                    Escanear Otro
+                    Escanear / Fotografiar Otro
                   </button>
                 </div>
-                <div className="font-mono text-[10px] text-stone-600 dark:text-stone-300 bg-white dark:bg-stone-900 p-2 rounded-lg border border-stone-200 dark:border-stone-700 break-all">
-                  {parsedResult.rawText}
-                </div>
+
+                {capturedPhotoThumb ? (
+                  <div className="flex items-center gap-2.5 bg-white dark:bg-stone-900 p-2 rounded-lg border border-stone-200 dark:border-stone-700">
+                    <img
+                      src={capturedPhotoThumb}
+                      alt="Foto del envase capturado"
+                      className="h-14 w-14 rounded-lg object-cover border border-stone-300 dark:border-stone-700 shrink-0"
+                    />
+                    <div className="text-[11px] text-stone-600 dark:text-stone-300">
+                      {parsedResult.nombreComercial
+                        ? `Etiqueta detectada: ${parsedResult.nombreComercial}`
+                        : 'Imagen del envase lista para identificar.'}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="font-mono text-[10px] text-stone-600 dark:text-stone-300 bg-white dark:bg-stone-900 p-2 rounded-lg border border-stone-200 dark:border-stone-700 break-all">
+                    {parsedResult.rawText}
+                  </div>
+                )}
               </div>
+
+              {photoError && (
+                <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-[11px] font-medium">
+                  {photoError}
+                </div>
+              )}
 
               {/* Estado de identificación en curso */}
               {isResolvingServer ? (
@@ -1142,10 +1384,10 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                   <Loader2 className="w-5 h-5 text-emerald-700 dark:text-emerald-400 animate-spin shrink-0" />
                   <div>
                     <div className="font-bold text-emerald-950 dark:text-emerald-100">
-                      Identificando producto fitosanitario...
+                      {resolvingLabel}
                     </div>
                     <div className="text-[11px] text-emerald-800 dark:text-emerald-300">
-                      Consultando Registro Oficial SAG Chile, código EAN/GTIN y etiqueta del fabricante.
+                      Extrayendo producto, ingrediente activo, presentación y verificación SAG Chile.
                     </div>
                   </div>
                 </div>
@@ -1204,7 +1446,8 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                         Stock actual en Bodega:
                       </span>
                       <strong className="font-mono text-emerald-800 dark:text-emerald-300">
-                        {liveInsumoInBodega?.stockActual ?? qtyInput} {liveInsumoInBodega?.unidad || unidadInput}
+                        {liveInsumoInBodega?.stockActual ?? qtyInput}{' '}
+                        {liveInsumoInBodega?.unidad || unidadInput}
                       </strong>
                     </div>
                   </div>
@@ -1311,14 +1554,14 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                           onClick={resetForNextScan}
                           className="px-3 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-700 text-white font-bold cursor-pointer"
                         >
-                          Escanear Otro
+                          Otro Producto
                         </button>
                       </div>
                     </div>
                   </div>
                 </div>
               ) : displayName ? (
-                /* Producto identificado pero el auto-ingreso está apagado o se deshizo */
+                /* Producto identificado pero auto-ingreso apagado o deshecho */
                 <div className="p-3.5 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-stone-900 space-y-3">
                   {undoneMessage && (
                     <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-[11px] font-semibold">
@@ -1401,23 +1644,25 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                       className="px-4 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      {parsedResult.matchedInsumo
-                        ? 'Sumar Stock a Bodega'
-                        : 'Agregar a Bodega'}
+                      {parsedResult.matchedInsumo ? 'Sumar Stock a Bodega' : 'Agregar a Bodega'}
                     </button>
                   </div>
                 </div>
               ) : (
-                /* Código numérico interno sin coincidencia en registro SAG ni web: asignación rápida una sola vez */
+                /* No se pudo identificar automáticamente: asignación rápida SAG / nombre */
                 <div className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/25 space-y-3">
                   <div className="flex items-start gap-2">
                     <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                     <div className="space-y-0.5">
                       <h4 className="font-bold text-amber-950 dark:text-amber-100">
-                        Código interno sin registro público ({parsedResult.gtin || parsedResult.rawText})
+                        {capturedPhotoThumb
+                          ? 'No se alcanzó a leer con claridad el nombre del envase'
+                          : `Código interno sin registro público (${parsedResult.gtin || parsedResult.rawText})`}
                       </h4>
                       <p className="text-[11px] text-amber-900/85 dark:text-amber-200/85">
-                        Este código de barras numérico no figura publicado en SAG ni en catálogos web. Busca y asigna el producto una sola vez; quedará guardado para que en futuros escaneos se sume automáticamente.
+                        {capturedPhotoThumb
+                          ? 'Toma otra foto más cerca de la etiqueta frontal o búscalo abajo en el Registro SAG Chile para ingresarlo.'
+                          : 'Este código no figura publicado en SAG ni en catálogos web. Busca el producto abajo para agregarlo y vincular su código.'}
                       </p>
                     </div>
                   </div>
@@ -1528,7 +1773,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                       className="px-4 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <PackagePlus className="w-3.5 h-3.5" />
-                      Vincular y Agregar a Bodega
+                      Agregar a Bodega
                     </button>
                   </div>
                 </div>

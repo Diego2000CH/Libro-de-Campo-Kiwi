@@ -1740,11 +1740,13 @@ export default function App() {
   };
 
   const handleDeleteLabor = (id: string) => {
-    if (!canEditTab(activeUser, 'labores')) {
-      notifyPermissionDenied('edit', 'labores');
+    const labor = labores.find((l) => l.id === id);
+    const allowedFromMonitoreo =
+      labor?.tipoLabor === 'monitoreo' && canEditTab(activeUser, 'monitoreo');
+    if (!canEditTab(activeUser, 'labores') && !allowedFromMonitoreo) {
+      notifyPermissionDenied('edit', labor?.tipoLabor === 'monitoreo' ? 'monitoreo' : 'labores');
       return;
     }
-    const labor = labores.find((l) => l.id === id);
     if (labor) {
       if (labor.insumoId && labor.totalInsumoUtilizado) {
         const restoreAmount = Number(labor.totalInsumoUtilizado);
@@ -2937,6 +2939,7 @@ export default function App() {
             canEdit={canEditTab(activeUser, 'monitoreo')}
             onOpenNewLaborWithDefaults={handleOpenNewLaborWithDefaults}
             onSaveQuickObservation={handleSaveLabor}
+            onDeleteObservation={handleDeleteLabor}
           />
         )}
 

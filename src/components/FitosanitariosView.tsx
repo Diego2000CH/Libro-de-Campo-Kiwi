@@ -39,7 +39,8 @@ import {
   RotateCcw,
   Wand2,
   RefreshCw,
-  QrCode
+  QrCode,
+  Camera
 } from 'lucide-react';
 import { isInsumoStockBajoActivo } from '../utils/alertasHuerto';
 import { NumericInput } from './NumericInput';
@@ -128,6 +129,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
   const [reponiendoId, setReponiendoId] = useState<string | null>(null);
   const [cantidadReponer, setCantidadReponer] = useState<number | ''>(10);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
+  const [qrModalMode, setQrModalMode] = useState<'qr' | 'photo'>('qr');
 
   const [usarDiaExacto, setUsarDiaExacto] = useState<boolean>(false);
   const [ingredienteManualOverride, setIngredienteManualOverride] = useState<boolean>(false);
@@ -1190,12 +1192,27 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
             <>
               <button
                 type="button"
-                onClick={() => setIsQrModalOpen(true)}
+                onClick={() => {
+                  setQrModalMode('photo');
+                  setIsQrModalOpen(true);
+                }}
+                className="px-3.5 py-2 bg-emerald-950 dark:bg-emerald-900 hover:bg-emerald-900 dark:hover:bg-emerald-800 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 border border-emerald-700"
+                title="Sacar foto al envase o etiqueta del producto para ingresarlo automáticamente a la bodega"
+              >
+                <Camera className="w-4 h-4 text-emerald-300" />
+                <span>Foto Producto</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setQrModalMode('qr');
+                  setIsQrModalOpen(true);
+                }}
                 className="px-3.5 py-2 bg-stone-900 dark:bg-stone-800 hover:bg-stone-800 dark:hover:bg-stone-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 border border-stone-700"
-                title="Escanear código QR del envase para ingresar o sumar stock"
+                title="Escanear código QR, DataMatrix o código de barras del envase para ingresar o sumar stock"
               >
                 <QrCode className="w-4 h-4 text-emerald-400" />
-                <span>Escanear QR</span>
+                <span>Escanear QR / Barras</span>
               </button>
               <button
                 onClick={handleOpenNew}
@@ -2791,9 +2808,10 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         </div>
       )}
 
-      {/* MODAL: Escáner Universal QR / Códigos de Barras de Productos Fitosanitarios */}
+      {/* MODAL: Escáner Universal QR / Códigos de Barras / Foto de Productos Fitosanitarios */}
       <QrScannerModal
         isOpen={isQrModalOpen}
+        initialMode={qrModalMode}
         onClose={() => setIsQrModalOpen(false)}
         inventario={fitosanitarios}
         onAutoCreateInsumo={handleAutoCreateFromQr}

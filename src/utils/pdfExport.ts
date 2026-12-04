@@ -2246,6 +2246,24 @@ export function exportOrdenesMaterialesRiegoPDF(
   doc.save(`ordenes_entrega_riego_${sanitizeFileName(explotacion?.nombreFundo || 'huerto')}.pdf`);
 }
 
+function collectLaborFotos(labor: Pick<RegistroLabor, 'fotoEvidenciaDataUrl' | 'fotosEvidenciaDataUrls'>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  if (labor.fotoEvidenciaDataUrl && labor.fotoEvidenciaDataUrl.trim()) {
+    seen.add(labor.fotoEvidenciaDataUrl);
+    out.push(labor.fotoEvidenciaDataUrl);
+  }
+  if (Array.isArray(labor.fotosEvidenciaDataUrls)) {
+    for (const url of labor.fotosEvidenciaDataUrls) {
+      if (typeof url === 'string' && url.trim() && !seen.has(url)) {
+        seen.add(url);
+        out.push(url);
+      }
+    }
+  }
+  return out;
+}
+
 export function exportMonitoreosPDF(
   monitoreos: RegistroLabor[],
   explotacion?: ExplotacionAgricola
@@ -2262,25 +2280,29 @@ export function exportMonitoreosPDF(
     doc,
     startY,
     ['Fecha / Hora', 'Cuartel', 'Plaga / Enfermedad Objetivo', 'Detalle de Inspección', 'Inspector / Resp.', 'Foto'],
-    monitoreos.map((m) => [
-      `${m.fecha}${m.hora ? ` ${m.hora}` : ''}`,
-      m.parcelaNombre,
-      str(m.objetivoPlagaEnfermedad, 'Monitoreo General'),
-      m.descripcion,
-      m.registradoPor,
-      m.fotoEvidenciaDataUrl ? 'Adjunta en Anexo' : 'Sin foto',
-    ]),
+    monitoreos.map((m) => {
+      const fotosCount = collectLaborFotos(m).length;
+      return [
+        `${m.fecha}${m.hora ? ` ${m.hora}` : ''}`,
+        m.hileraSector ? `${m.parcelaNombre} (${m.hileraSector})` : m.parcelaNombre,
+        str(m.objetivoPlagaEnfermedad, 'Monitoreo General'),
+        m.descripcion,
+        m.registradoPor,
+        fotosCount > 0 ? `${fotosCount} adjunta(s) en Anexo` : 'Sin foto',
+      ];
+    }),
     'No hay inspecciones sanitarias registradas.',
     [159, 18, 57]
   );
-  const fotosMon: PhotoGalleryItem[] = monitoreos
-    .filter((m) => Boolean(m.fotoEvidenciaDataUrl))
-    .map((m) => ({
+  const fotosMon: PhotoGalleryItem[] = monitoreos.flatMap((m) => {
+    const fotos = collectLaborFotos(m);
+    return fotos.map((dataUrl, idx) => ({
       fecha: `${m.fecha}${m.hora ? ` ${m.hora}` : ''}`,
-      titulo: `${m.parcelaNombre} · ${str(m.objetivoPlagaEnfermedad, 'Monitoreo')}`,
+      titulo: `${m.parcelaNombre}${m.hileraSector ? ` (${m.hileraSector})` : ''} · ${str(m.objetivoPlagaEnfermedad, 'Monitoreo')}${fotos.length > 1 ? ` · Foto ${idx + 1}/${fotos.length}` : ''}`,
       detalle: m.descripcion,
-      dataUrl: m.fotoEvidenciaDataUrl!,
+      dataUrl,
     }));
+  });
   renderPhotoEvidenceGallery(
     doc,
     nextY,
@@ -2309,14 +2331,15 @@ export function exportLaboresPDF(
     `${labores.length} labores`
   );
   const nextY = renderLaboresSection(doc, startY, labores);
-  const fotosLab: PhotoGalleryItem[] = labores
-    .filter((l) => Boolean(l.fotoEvidenciaDataUrl))
-    .map((l) => ({
+  const fotosLab: PhotoGalleryItem[] = labores.flatMap((l) => {
+    const fotos = collectLaborFotos(l);
+    return fotos.map((dataUrl, idx) => ({
       fecha: l.fecha,
-      titulo: `${l.tipoLabor.toUpperCase()} · ${l.parcelaNombre}`,
+      titulo: `${l.tipoLabor.toUpperCase()} · ${l.parcelaNombre}${l.hileraSector ? ` (${l.hileraSector})` : ''}${fotos.length > 1 ? ` · Foto ${idx + 1}/${fotos.length}` : ''}`,
       detalle: l.descripcion,
-      dataUrl: l.fotoEvidenciaDataUrl!,
+      dataUrl,
     }));
+  });
   renderPhotoEvidenceGallery(
     doc,
     nextY,
@@ -2440,14 +2463,15 @@ export function exportLibroCompletoPDF(
   const fotosConsolidadas: PhotoGalleryItem[] = [];
   if (sectionsToInclude.includes('labores')) {
     (data.labores || []).forEach((l) => {
-      if (l.fotoEvidenciaDataUrl) {
+      const fotos = collectLaborFotos(l);
+      fotos.forEach((dataUrl, idx) => {
         fotosConsolidadas.push({
           fecha: l.fecha,
-          titulo: `[Labor ${l.tipoLabor}] ${l.parcelaNombre}`,
+          titulo: `[Labor ${l.tipoLabor}] ${l.parcelaNombre}${l.hileraSector ? ` (${l.hileraSector})` : ''}${fotos.length > 1 ? ` · Foto ${idx + 1}/${fotos.length}` : ''}`,
           detalle: l.descripcion,
-          dataUrl: l.fotoEvidenciaDataUrl,
+          dataUrl,
         });
-      }
+      });
     });
   }
   if (sectionsToInclude.includes('clima_frio')) {

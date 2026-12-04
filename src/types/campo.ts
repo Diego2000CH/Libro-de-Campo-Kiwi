@@ -342,7 +342,9 @@ export interface RegistroLabor {
     velocidadVientoKmH?: number;
   };
   observaciones?: string;
+  hileraSector?: string;
   fotoEvidenciaDataUrl?: string;
+  fotosEvidenciaDataUrls?: string[];
 }
 
 export interface RegistroExtraccionPozo {

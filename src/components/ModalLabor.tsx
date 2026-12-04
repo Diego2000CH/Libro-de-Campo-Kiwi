@@ -122,7 +122,8 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
 
   const [registradoPor, setRegistradoPor] = useState(activeUser?.nombre || 'Administrador');
   const [observaciones, setObservaciones] = useState('');
-  const [fotoEvidenciaDataUrl, setFotoEvidenciaDataUrl] = useState('');
+  const [hileraSector, setHileraSector] = useState('');
+  const [fotosEvidenciaDataUrls, setFotosEvidenciaDataUrls] = useState<string[]>([]);
   const [photoError, setPhotoError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -198,7 +199,15 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
       setDuracionRiegoHoras(initialLabor.duracionRiegoHoras ?? 6.5);
       setRegistradoPor(initialLabor.registradoPor || activeUser?.nombre || 'Administrador');
       setObservaciones(initialLabor.observaciones || '');
-      setFotoEvidenciaDataUrl(initialLabor.fotoEvidenciaDataUrl || '');
+      setHileraSector(initialLabor.hileraSector || '');
+      const initialFotos: string[] = [];
+      if (initialLabor.fotoEvidenciaDataUrl) initialFotos.push(initialLabor.fotoEvidenciaDataUrl);
+      if (Array.isArray(initialLabor.fotosEvidenciaDataUrls)) {
+        for (const f of initialLabor.fotosEvidenciaDataUrls) {
+          if (f && !initialFotos.includes(f)) initialFotos.push(f);
+        }
+      }
+      setFotosEvidenciaDataUrls(initialFotos.slice(0, 4));
       setPhotoError(null);
       setCarenciaManualDias(initialLabor.periodoCarenciaDias ?? 0);
       setReingresoManualHoras(initialLabor.reingresoHoras ?? 0);
@@ -252,7 +261,8 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
       setDuracionRiegoHoras(6.5);
       setRegistradoPor(activeUser?.nombre || 'Administrador');
       setObservaciones('');
-      setFotoEvidenciaDataUrl('');
+      setHileraSector('');
+      setFotosEvidenciaDataUrls([]);
       setPhotoError(null);
       setIngredienteManualOverride(false);
       setCarenciaManualDias(initialProd?.periodoCarenciaDias ?? 0);
@@ -403,12 +413,22 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
   const evalPulverizacion = evaluarVentanaPulverizacion(climaActual);
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
     setPhotoError(null);
+    const remainingSlots = Math.max(0, 4 - fotosEvidenciaDataUrls.length);
+    if (remainingSlots === 0) {
+      setPhotoError('Máximo 4 fotos por registro.');
+      return;
+    }
     try {
-      const dataUrl = await compressImageToDataUrl(file);
-      setFotoEvidenciaDataUrl(dataUrl);
+      const compressed: string[] = [];
+      for (const file of files.slice(0, remainingSlots)) {
+        const dataUrl = await compressImageToDataUrl(file, 580, 0.45);
+        compressed.push(dataUrl);
+      }
+      setFotosEvidenciaDataUrls((prev) => [...prev, ...compressed].slice(0, 4));
     } catch (err) {
       setPhotoError(err instanceof Error ? err.message : 'No se pudo procesar la foto.');
     }
@@ -601,11 +621,13 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
       aplicadorNombre: isFitoOrFert ? (aplicadorNombreFinal || registradoPor.trim() || undefined) : undefined,
       periodoCarenciaDias: isFito ? carenciaMostrada : 0,
       reingresoHoras: isFito ? reingresoMostrado : 0,
-      objetivoPlagaEnfermedad: isFitoOrFert ? objetivoPlaga : undefined,
+      objetivoPlagaEnfermedad:
+        isFitoOrFert || tipoLabor === 'monitoreo' ? (objetivoPlaga.trim() || undefined) : undefined,
       volumenM3: isRiego ? Number(volumenM3) || 0 : undefined,
       litrosAgua: isRiego ? (Number(volumenM3) || 0) * 1000 : undefined,
       duracionRiegoHoras: isRiego ? Number(duracionRiegoHoras) || 0 : undefined,
       sectorRiego: isRiego ? parcelaNombreFinal : undefined,
+      hileraSector: hileraSector.trim() || undefined,
       registradoPor: registradoPor.trim() || aplicadorNombreFinal || activeUser?.nombre || 'Administrador',
       numeroCarnetSAG: resolvedAplicadorUser?.numeroCarnetSAG || activeUser?.numeroCarnetSAG,
       condicionesClimaticas: {
@@ -614,7 +636,8 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
         velocidadVientoKmH: climaActual?.velocidadVientoKmH ?? 5
       },
       observaciones,
-      fotoEvidenciaDataUrl: fotoEvidenciaDataUrl || undefined
+      fotoEvidenciaDataUrl: fotosEvidenciaDataUrls[0] || undefined,
+      fotosEvidenciaDataUrls: fotosEvidenciaDataUrls.length > 0 ? fotosEvidenciaDataUrls : undefined
     };
 
     onSave(laborToSave);
@@ -1366,37 +1389,77 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
             </div>
           </div>
 
+          {/* Campos de referencia para Monitoreo si aplica */}
+          {tipoLabor === 'monitoreo' && (
+            <div className="p-3 bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/80 rounded-xl grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Plaga / Enfermedad / Hallazgo:</label>
+                <input
+                  type="text"
+                  value={objetivoPlaga}
+                  onChange={(e) => setObjetivoPlaga(e.target.value)}
+                  placeholder="Ej. Psa, Botrytis, Chanchito blanco..."
+                  className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg text-xs dark:text-stone-100"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Hilera / Sector / Planta (opcional):</label>
+                <input
+                  type="text"
+                  value={hileraSector}
+                  onChange={(e) => setHileraSector(e.target.value)}
+                  placeholder="Ej. Hilera 12 · Borde norte"
+                  className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg text-xs dark:text-stone-100"
+                />
+              </div>
+            </div>
+          )}
+
           {/* Evidencia fotográfica desde celular */}
-          <div className="p-3 bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-800 rounded-xl space-y-2">
-            <label className="block font-bold text-stone-700 dark:text-stone-300 flex items-center gap-1.5">
-              <Camera className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
-              <span>Evidencia Fotográfica desde el Celular (opcional):</span>
-            </label>
-            <div className="flex flex-wrap items-center gap-3">
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={handlePhotoUpload}
-                className="text-[11px] text-stone-600 dark:text-stone-400 bg-white dark:bg-stone-800"
-              />
-              {fotoEvidenciaDataUrl && (
-                <div className="flex items-center gap-2">
-                  <img
-                    src={fotoEvidenciaDataUrl}
-                    alt="Evidencia de labor"
-                    className="h-14 w-14 rounded-lg border border-stone-300 dark:border-stone-700 object-cover"
+          <div className="p-3 bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-800 rounded-xl space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="font-bold text-stone-700 dark:text-stone-300 flex items-center gap-1.5">
+                <Camera className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                <span>Evidencia Fotográfica desde el Celular ({fotosEvidenciaDataUrls.length}/4):</span>
+              </label>
+              {fotosEvidenciaDataUrls.length < 4 && (
+                <label className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-800 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold cursor-pointer">
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>Sacar / Adjuntar Foto</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    multiple
+                    onChange={handlePhotoUpload}
+                    className="hidden"
                   />
-                  <button
-                    type="button"
-                    onClick={() => setFotoEvidenciaDataUrl('')}
-                    className="px-2 py-1 text-[10px] font-bold text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 rounded border border-rose-200 dark:border-rose-800/80 cursor-pointer"
-                  >
-                    Quitar foto
-                  </button>
-                </div>
+                </label>
               )}
             </div>
+            {fotosEvidenciaDataUrls.length > 0 && (
+              <div className="grid grid-cols-4 gap-2">
+                {fotosEvidenciaDataUrls.map((src, idx) => (
+                  <div key={`modal-foto-${idx}`} className="relative group rounded-lg overflow-hidden border border-stone-300 dark:border-stone-700">
+                    <img
+                      src={src}
+                      alt={`Evidencia ${idx + 1}`}
+                      className="h-16 w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFotosEvidenciaDataUrls((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      title="Quitar foto"
+                      className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/75 hover:bg-rose-700 text-white text-[10px] font-bold flex items-center justify-center cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             {photoError && <p className="text-rose-600 text-[10px]">{photoError}</p>}
           </div>
 

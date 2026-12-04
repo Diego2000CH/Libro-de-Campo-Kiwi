@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { RegistroLabor, Parcela, TipoLabor, ExplotacionAgricola } from '../types/campo';
 import { exportLaboresPDF } from '../utils/pdfExport';
 import { evaluateAutorizacionKiwiPorTexto } from '../utils/agroquimicosCatalogo';
+import { getLaborFotos } from './MonitoreoView';
 import { 
   Sprout, 
   Search, 
@@ -14,7 +15,12 @@ import {
   FileText, 
   Calendar,
   AlertTriangle,
-  Download
+  Download,
+  Camera,
+  X,
+  MapPin,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 
 interface LaboresViewProps {
@@ -42,6 +48,11 @@ export const LaboresView: React.FC<LaboresViewProps> = ({
   const [selectedTipo, setSelectedTipo] = useState<string>('todos');
   const [selectedParcelaId, setSelectedParcelaId] = useState<string>('todas');
   const [laborToDelete, setLaborToDelete] = useState<RegistroLabor | null>(null);
+  const [galleryPreview, setGalleryPreview] = useState<{
+    fotos: string[];
+    index: number;
+    title: string;
+  } | null>(null);
 
   const laboresFiltradas = labores.filter((l) => {
     const matchesTipo = selectedTipo === 'todos' || l.tipoLabor === selectedTipo;
@@ -240,9 +251,57 @@ export const LaboresView: React.FC<LaboresViewProps> = ({
                   )}
                 </div>
 
-                <p className="text-xs text-stone-700 dark:text-stone-300 leading-relaxed">
-                  {labor.descripcion}
-                </p>
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {labor.hileraSector && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 text-[10px] font-bold">
+                        <MapPin className="w-3 h-3 text-rose-600" />
+                        {labor.hileraSector}
+                      </span>
+                    )}
+                    {labor.objetivoPlagaEnfermedad && labor.tipoLabor === 'monitoreo' && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/50 text-rose-800 dark:text-rose-200 border border-rose-200 dark:border-rose-800/80 text-[10px] font-bold">
+                        {labor.objetivoPlagaEnfermedad}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-stone-700 dark:text-stone-300 leading-relaxed">
+                    {labor.descripcion}
+                  </p>
+                  {(() => {
+                    const fotos = getLaborFotos(labor);
+                    if (fotos.length === 0) return null;
+                    return (
+                      <div className="flex items-center gap-2 flex-wrap pt-1">
+                        {fotos.map((src, idx) => (
+                          <button
+                            key={`${labor.id}-foto-${idx}`}
+                            type="button"
+                            onClick={() =>
+                              setGalleryPreview({
+                                fotos,
+                                index: idx,
+                                title: `${labor.fecha} · ${labor.parcelaNombre}${labor.objetivoPlagaEnfermedad ? ` · ${labor.objetivoPlagaEnfermedad}` : ''}`,
+                              })
+                            }
+                            className="relative group rounded-xl overflow-hidden border border-stone-200 dark:border-stone-700 hover:border-emerald-500 transition-colors cursor-pointer"
+                            title="Ver fotografía ampliada"
+                          >
+                            <img
+                              src={src}
+                              alt={`Evidencia ${idx + 1}`}
+                              className="w-16 h-14 object-cover group-hover:scale-105 transition-transform"
+                            />
+                          </button>
+                        ))}
+                        <span className="inline-flex items-center gap-1 text-[10px] text-stone-500 dark:text-stone-400 font-medium">
+                          <Camera className="w-3 h-3" />
+                          {fotos.length} {fotos.length === 1 ? 'foto adjunta' : 'fotos adjuntas'}
+                        </span>
+                      </div>
+                    );
+                  })()}
+                </div>
 
                 {/* Detalles técnicos específicos: FITOSANITARIO */}
                 {isFito && (labor.nombreInsumo || labor.ingredienteActivo || totalAguaMostrar) && (
@@ -475,6 +534,75 @@ export const LaboresView: React.FC<LaboresViewProps> = ({
                   Sí, Eliminar
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Lightbox Fotográfico */}
+      {galleryPreview && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-xs"
+          onClick={() => setGalleryPreview(null)}
+        >
+          <div
+            className="relative max-w-3xl w-full bg-stone-950 rounded-2xl border border-stone-800 overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-stone-800 text-white">
+              <div className="text-xs font-bold truncate pr-4">
+                {galleryPreview.title} · Foto {galleryPreview.index + 1} de {galleryPreview.fotos.length}
+              </div>
+              <button
+                type="button"
+                onClick={() => setGalleryPreview(null)}
+                className="p-1 rounded-lg text-stone-400 hover:text-white hover:bg-stone-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="relative flex items-center justify-center bg-black min-h-[300px] max-h-[75vh]">
+              <img
+                src={galleryPreview.fotos[galleryPreview.index]}
+                alt="Evidencia ampliada"
+                className="max-h-[75vh] w-auto object-contain"
+              />
+              {galleryPreview.fotos.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setGalleryPreview((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              index: (prev.index - 1 + prev.fotos.length) % prev.fotos.length,
+                            }
+                          : null
+                      )
+                    }
+                    className="absolute left-3 p-2 rounded-full bg-black/60 hover:bg-black/80 text-white cursor-pointer"
+                  >
+                    <ChevronLeft className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setGalleryPreview((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              index: (prev.index + 1) % prev.fotos.length,
+                            }
+                          : null
+                      )
+                    }
+                    className="absolute right-3 p-2 rounded-full bg-black/60 hover:bg-black/80 text-white cursor-pointer"
+                  >
+                    <ChevronRight className="w-5 h-5" />
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
