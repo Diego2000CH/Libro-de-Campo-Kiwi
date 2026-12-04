@@ -1,9 +1,12 @@
 import type { CategoriaFitosanitario, InsumoInventario } from '../types/campo';
 import { lookupCatalogoAgroquimico } from './agroquimicosCatalogo';
 
+export type FitoUnidad = 'Kg' | 'Litros' | 'cc' | 'ml' | 'gramos';
+
 export interface ParsedAgroQrData {
   rawText: string;
   codigoQR: string;
+  formatoCodigo?: string;
   nombreComercial?: string;
   numeroRegistroSAG?: string;
   lote?: string;
@@ -11,11 +14,22 @@ export interface ParsedAgroQrData {
   fechaVencimiento?: string;
   fabricante?: string;
   ingredienteActivo?: string;
+  composicionFertilizante?: string;
+  categoriaSugerida?: CategoriaFitosanitario;
   dosisRecomendadaHa?: string;
+  unidadSugerida?: FitoUnidad;
+  cantidadSugerida?: number;
+  carenciaDias?: number;
+  reingresoHoras?: number;
+  autorizadoKiwi?: boolean;
+  estadoAutorizacionKiwi?: 'autorizado' | 'no_autorizado' | 'revisar_etiqueta' | 'exento';
+  autorizadoKiwiDetalle?: string;
   gtin?: string;
   url?: string;
   matchedInsumo?: InsumoInventario;
   matchReason?: 'codigo_qr' | 'registro_sag' | 'nombre_comercial' | 'lote';
+  resolvedBy?: 'bodega_local' | 'catalogo_local' | 'sag_oficial' | 'web_ia' | 'no_identificado';
+  needsServerLookup?: boolean;
 }
 
 function normalizeToken(value?: string): string {
@@ -35,6 +49,11 @@ function extractSagNumber(text: string): string | undefined {
   );
   if (explicitMatch && explicitMatch[1]) {
     return `SAG ${explicitMatch[1].replace(/\s+/g, '').toUpperCase()}`;
+  }
+  // Bare Chilean SAG pesticide format like "1682-2" or standalone 3-5 digits when <= 6 chars
+  const trimmed = text.trim();
+  if (/^(?:[fF]-?\d{2,5}|\d{3,5}(?:-\d{1,2})?)$/.test(trimmed)) {
+    return `SAG ${trimmed.toUpperCase()}`;
   }
   return undefined;
 }
@@ -87,26 +106,179 @@ function parseDateCandidate(raw?: string): string | undefined {
 
 function parseGs1Fields(text: string): Partial<ParsedAgroQrData> {
   const out: Partial<ParsedAgroQrData> = {};
-  // Parenthesized GS1: (01)07801234567890(10)ABC123(17)270831
-  const gtinM = text.match(/\(01\)\s*(\d{8,14})/);
+  const cleaned = text.replace(/^(\](?:d2|Q3|C1|e0|E0))/, '').trim();
+
+  // 1. Parenthesized GS1: (01)07801234567890(10)ABC123(17)270831
+  const gtinM = cleaned.match(/\(01\)\s*(\d{8,14})/);
   if (gtinM) out.gtin = gtinM[1];
-  const lotM = text.match(/\(10\)\s*([^\(\r\n]+)/);
+  const lotM = cleaned.match(/\(10\)\s*([^\(\r\n\x1d]+)/);
   if (lotM) out.lote = lotM[1].trim();
-  const expM = text.match(/\(17\)\s*(\d{6})/);
+  const expM = cleaned.match(/\(17\)\s*(\d{6})/);
   if (expM) out.fechaVencimiento = parseDateCandidate(expM[1]);
-  const prodM = text.match(/\(11\)\s*(\d{6})/);
+  const prodM = cleaned.match(/\(11\)\s*(\d{6})/);
   if (prodM) out.fechaElaboracion = parseDateCandidate(prodM[1]);
+
+  if (out.gtin || out.lote || out.fechaVencimiento) {
+    return out;
+  }
+
+  // 2. Unparenthesized GS1 / DataMatrix / GS1-128 (e.g. 01078012345678901727083110L2409)
+  if (/^01\d{14}/.test(cleaned)) {
+    out.gtin = cleaned.slice(2, 16);
+    let cursor = 16;
+    const FNC1 = '\u001d';
+    while (cursor < cleaned.length) {
+      if (cleaned[cursor] === FNC1) {
+        cursor += 1;
+        continue;
+      }
+      const ai2 = cleaned.slice(cursor, cursor + 2);
+      if ((ai2 === '17' || ai2 === '15' || ai2 === '11') && /^\d{6}/.test(cleaned.slice(cursor + 2, cursor + 8))) {
+        const parsedDate = parseDateCandidate(cleaned.slice(cursor + 2, cursor + 8));
+        if (ai2 === '11' && parsedDate) out.fechaElaboracion = parsedDate;
+        else if (parsedDate && !out.fechaVencimiento) out.fechaVencimiento = parsedDate;
+        cursor += 8;
+        continue;
+      }
+      if (ai2 === '10') {
+        const rest = cleaned.slice(cursor + 2);
+        const fncIdx = rest.indexOf(FNC1);
+        const val = fncIdx >= 0 ? rest.slice(0, fncIdx) : rest;
+        if (val.trim()) out.lote = val.trim().slice(0, 24);
+        cursor += 2 + (fncIdx >= 0 ? fncIdx + 1 : rest.length);
+        continue;
+      }
+      if (ai2 === '21') {
+        const rest = cleaned.slice(cursor + 2);
+        const fncIdx = rest.indexOf(FNC1);
+        cursor += 2 + (fncIdx >= 0 ? fncIdx + 1 : rest.length);
+        continue;
+      }
+      break;
+    }
+    return out;
+  }
+
+  // 3. Bare EAN-8 / EAN-12 / EAN-13 / GTIN-14
+  if (/^\d{8,14}$/.test(cleaned)) {
+    out.gtin = cleaned;
+  }
+
   return out;
+}
+
+const GENERIC_URL_SEGMENTS = new Set([
+  'qr',
+  'scan',
+  'verify',
+  'verificacion',
+  'producto',
+  'productos',
+  'product',
+  'products',
+  'item',
+  'items',
+  'detalle',
+  'detail',
+  'ficha',
+  'label',
+  'etiqueta',
+  'index',
+  'home',
+  'info',
+  'es',
+  'cl',
+  'en',
+  'agro',
+]);
+
+function isUsefulProductNameCandidate(seg: string): boolean {
+  const norm = seg.trim().toLowerCase();
+  if (norm.length < 3 || norm.length > 72) return false;
+  if (/^\d+$/.test(norm)) return false;
+  if (/^[a-f0-9]{12,}$/i.test(norm)) return false;
+  if (GENERIC_URL_SEGMENTS.has(norm)) return false;
+  // Require at least 2 letters and not an opaque random alphanumeric ID
+  const letters = (norm.match(/[a-z]/g) || []).length;
+  if (letters < 3) return false;
+  return true;
+}
+
+export function findMatchingInsumoInInventario(
+  candidate: Pick<ParsedAgroQrData, 'rawText' | 'gtin' | 'numeroRegistroSAG' | 'nombreComercial' | 'lote'>,
+  inventario: InsumoInventario[]
+): { insumo: InsumoInventario; reason: ParsedAgroQrData['matchReason'] } | undefined {
+  const rawText = candidate.rawText.trim();
+  const normRaw = normalizeToken(rawText);
+  const sagDigits = normalizeSagDigits(candidate.numeroRegistroSAG);
+  const normNombre = normalizeToken(candidate.nombreComercial);
+
+  const byQr = inventario.find((item) => {
+    if (!item.codigoQR) return false;
+    const storedCodes = item.codigoQR
+      .split(/[,\n|]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return storedCodes.some(
+      (code) =>
+        code === rawText ||
+        (candidate.gtin && (code === candidate.gtin || code.includes(candidate.gtin) || candidate.gtin.includes(code)))
+    );
+  });
+  if (byQr) {
+    return { insumo: byQr, reason: 'codigo_qr' };
+  }
+
+  if (sagDigits && sagDigits.length >= 3) {
+    const bySag = inventario.find(
+      (item) =>
+        item.categoriaBodega !== 'material_riego' &&
+        normalizeSagDigits(item.numeroRegistroSAG) === sagDigits
+    );
+    if (bySag) {
+      return { insumo: bySag, reason: 'registro_sag' };
+    }
+  }
+
+  const query = normNombre || (!/^\d+$/.test(rawText) && !/^https?:\/\//i.test(rawText) ? normRaw : '');
+  if (query.length >= 3) {
+    const byName = inventario.find((item) => {
+      if (item.categoriaBodega === 'material_riego') return false;
+      const nItem = normalizeToken(item.nombreComercial);
+      return (
+        nItem === query ||
+        (nItem.length >= 4 && query.includes(nItem)) ||
+        (query.length >= 4 && nItem.includes(query))
+      );
+    });
+    if (byName) {
+      return { insumo: byName, reason: 'nombre_comercial' };
+    }
+  }
+
+  if (candidate.lote && candidate.lote.trim().length >= 4) {
+    const lotLow = candidate.lote.trim().toLowerCase();
+    const byLot = inventario.find(
+      (item) => item.lote && item.lote.trim().toLowerCase() === lotLow
+    );
+    if (byLot) {
+      return { insumo: byLot, reason: 'lote' };
+    }
+  }
+
+  return undefined;
 }
 
 export function parseAgroQrPayload(
   rawTextInput: string,
-  inventario: InsumoInventario[]
+  inventario: InsumoInventario[],
+  formatHint?: string
 ): ParsedAgroQrData {
   const rawText = rawTextInput.trim();
   const result: ParsedAgroQrData = {
     rawText,
     codigoQR: rawText.slice(0, 240),
+    formatoCodigo: formatHint,
   };
 
   if (!rawText) return result;
@@ -134,19 +306,23 @@ export function parseAgroQrPayload(
       result.fabricante = pick('fabricante', 'titular', 'marca', 'manufacturer', 'brand');
       result.ingredienteActivo = pick('ingredienteActivo', 'ingrediente', 'activeIngredient');
       result.dosisRecomendadaHa = pick('dosis', 'dosisRecomendadaHa', 'dose');
+      const cantRaw = pick('cantidad', 'contenido', 'qty');
+      if (cantRaw && Number.isFinite(Number(cantRaw))) {
+        result.cantidadSugerida = Number(cantRaw);
+      }
     } catch {
       // Fallback to text parsers
     }
   }
 
-  // 2. GS1 format
+  // 2. GS1 / DataMatrix / EAN / GTIN format
   const gs1 = parseGs1Fields(rawText);
   if (gs1.gtin) result.gtin = gs1.gtin;
   if (gs1.lote && !result.lote) result.lote = gs1.lote;
   if (gs1.fechaVencimiento && !result.fechaVencimiento) result.fechaVencimiento = gs1.fechaVencimiento;
   if (gs1.fechaElaboracion && !result.fechaElaboracion) result.fechaElaboracion = gs1.fechaElaboracion;
 
-  // 3. URL parsing (SAG, fabricante, ficha técnica QR)
+  // 3. URL parsing (SAG, fabricante, ficha técnica QR, GS1 Digital Link)
   if (/^https?:\/\//i.test(rawText)) {
     result.url = rawText;
     try {
@@ -164,7 +340,9 @@ export function parseAgroQrPayload(
         result.numeroRegistroSAG = /sag/i.test(qSag) ? qSag : `SAG ${qSag}`;
       }
       const qProd = getParam('producto', 'product', 'nombre', 'name', 'p');
-      if (qProd && !result.nombreComercial) result.nombreComercial = qProd;
+      if (qProd && !result.nombreComercial && isUsefulProductNameCandidate(qProd)) {
+        result.nombreComercial = qProd;
+      }
       const qLot = getParam('lote', 'lot', 'batch', 'l');
       if (qLot && !result.lote) result.lote = qLot;
       const qExp = getParam('vto', 'vencimiento', 'exp', 'expiry');
@@ -182,7 +360,7 @@ export function parseAgroQrPayload(
           ?.replace(/\.(html|php|pdf|aspx)$/i, '')
           .replace(/[-_]+/g, ' ')
           .trim();
-        if (lastSeg && lastSeg.length >= 3 && !/^\d+$/.test(lastSeg)) {
+        if (lastSeg && isUsefulProductNameCandidate(lastSeg)) {
           result.nombreComercial = lastSeg;
         }
       }
@@ -217,73 +395,38 @@ export function parseAgroQrPayload(
     if (ingLine && !result.ingredienteActivo) result.ingredienteActivo = ingLine[1].trim();
   }
 
-  // If plain text without URL/JSON/KV looks like a product name or code
+  // If plain text without URL/JSON/GS1/pure numbers looks like a product name
   if (
     !result.nombreComercial &&
     !result.url &&
     !rawText.startsWith('{') &&
     !/^\(01\)/.test(rawText) &&
-    !/^\d{8,14}$/.test(rawText)
+    !/^(\](?:d2|Q3|C1|e0))?01\d{14}/.test(rawText) &&
+    !/^\d{3,18}$/.test(rawText)
   ) {
     const cleanLine = rawText
       .replace(/^(?:reg(?:istro)?\.?\s*sag|sag)\s*(?:n[°ºo.]?|#|:|-)?\s*\S+/i, '')
       .trim();
-    if (cleanLine.length >= 2 && cleanLine.length <= 80) {
+    if (cleanLine.length >= 2 && cleanLine.length <= 80 && /[a-zA-Z]{2,}/.test(cleanLine)) {
       result.nombreComercial = cleanLine;
     }
   }
 
   // 5. Match against existing bodega fitosanitaria
-  const normRaw = normalizeToken(rawText);
-  const sagDigits = normalizeSagDigits(result.numeroRegistroSAG);
-  const normNombre = normalizeToken(result.nombreComercial);
-
-  const byQr = inventario.find(
-    (item) =>
-      item.codigoQR &&
-      (item.codigoQR.trim() === rawText ||
-        (result.gtin && item.codigoQR.includes(result.gtin)))
-  );
-  if (byQr) {
-    result.matchedInsumo = byQr;
-    result.matchReason = 'codigo_qr';
-  } else if (sagDigits) {
-    const bySag = inventario.find(
-      (item) => normalizeSagDigits(item.numeroRegistroSAG) === sagDigits
-    );
-    if (bySag) {
-      result.matchedInsumo = bySag;
-      result.matchReason = 'registro_sag';
+  const matched = findMatchingInsumoInInventario(result, inventario);
+  if (matched) {
+    result.matchedInsumo = matched.insumo;
+    result.matchReason = matched.reason;
+    result.resolvedBy = 'bodega_local';
+    if (!result.nombreComercial) result.nombreComercial = matched.insumo.nombreComercial;
+    if (!result.numeroRegistroSAG && matched.insumo.numeroRegistroSAG) {
+      result.numeroRegistroSAG = matched.insumo.numeroRegistroSAG;
     }
-  }
-
-  if (!result.matchedInsumo && (normNombre || normRaw)) {
-    const query = normNombre || normRaw;
-    if (query.length >= 3) {
-      const byName = inventario.find((item) => {
-        if (item.categoriaBodega === 'material_riego') return false;
-        const nItem = normalizeToken(item.nombreComercial);
-        return (
-          nItem === query ||
-          (nItem.length >= 4 && query.includes(nItem)) ||
-          (query.length >= 4 && nItem.includes(query))
-        );
-      });
-      if (byName) {
-        result.matchedInsumo = byName;
-        result.matchReason = 'nombre_comercial';
-      }
+    if (!result.ingredienteActivo && matched.insumo.ingredienteActivo) {
+      result.ingredienteActivo = matched.insumo.ingredienteActivo;
     }
-  }
-
-  if (!result.matchedInsumo && result.lote) {
-    const lotLow = result.lote.toLowerCase();
-    const byLot = inventario.find(
-      (item) => item.lote && item.lote.trim().toLowerCase() === lotLow
-    );
-    if (byLot) {
-      result.matchedInsumo = byLot;
-      result.matchReason = 'lote';
+    if (!result.fabricante && matched.insumo.fabricante) {
+      result.fabricante = matched.insumo.fabricante;
     }
   }
 
@@ -296,6 +439,7 @@ export function parseAgroQrPayload(
       inventario
     );
     if (catMatch) {
+      if (!result.resolvedBy) result.resolvedBy = 'catalogo_local';
       if (!result.ingredienteActivo && catMatch.ingredienteActivo) {
         result.ingredienteActivo = catMatch.ingredienteActivo;
       }
@@ -307,6 +451,16 @@ export function parseAgroQrPayload(
       }
     }
   }
+
+  // Need server resolution if product is not matched in local bodega AND
+  // (has no nombreComercial, is a URL/GTIN/SAG number, or lacks active ingredient)
+  result.needsServerLookup =
+    !result.matchedInsumo &&
+    (!result.nombreComercial ||
+      Boolean(result.gtin) ||
+      Boolean(result.url) ||
+      Boolean(result.numeroRegistroSAG) ||
+      !result.ingredienteActivo);
 
   return result;
 }

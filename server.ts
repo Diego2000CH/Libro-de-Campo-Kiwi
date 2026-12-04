@@ -26,7 +26,10 @@ import {
   startDailyUvPushScheduler,
   unregisterPushSubscriptionInMemory,
 } from './src/lib/pushServer.ts';
-import { lookupIngredienteActivoWithGemini } from './src/lib/agroquimicoLookupServer.ts';
+import {
+  lookupIngredienteActivoWithGemini,
+  resolveQrAgroWithGemini,
+} from './src/lib/agroquimicoLookupServer.ts';
 import {
   ensureSagRegistryLoaded,
   findBestSagMatch,
@@ -35,6 +38,8 @@ import {
   syncSagRegistry,
 } from './src/lib/sagRegistryServer.ts';
 import fs from 'fs';
+import dns from 'node:dns/promises';
+import net from 'node:net';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -769,6 +774,355 @@ async function startServer() {
     } catch (error: unknown) {
       const message =
         error instanceof Error ? error.message : 'Error ejecutando enriquecimiento masivo SAG';
+      res.status(500).json({ ok: false, error: message });
+    }
+  });
+
+  // ==================== RESOLUCIÓN UNIVERSAL DE QR / CÓDIGOS DE BARRAS AGROQUÍMICOS ====================
+
+  const isPrivateOrDisallowedIp = (ipRaw: string): boolean => {
+    const ip = ipRaw.trim().toLowerCase();
+    if (!ip) return true;
+
+    // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1 or ::ffff:169.254.169.254)
+    if (ip.startsWith('::ffff:')) {
+      return isPrivateOrDisallowedIp(ip.slice(7));
+    }
+
+    const v4 = net.isIPv4(ip);
+    if (v4) {
+      const parts = ip.split('.').map(Number);
+      if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+        return true;
+      }
+      const [a, b] = parts;
+      if (a === 0) return true; // 0.0.0.0/8
+      if (a === 10) return true; // 10.0.0.0/8
+      if (a === 127) return true; // 127.0.0.0/8 loopback
+      if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / cloud metadata
+      if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+      if (a === 192 && b === 168) return true; // 192.168.0.0/16
+      if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+      if (a >= 224) return true; // multicast / reserved
+      return false;
+    }
+
+    if (net.isIPv6(ip)) {
+      if (ip === '::' || ip === '::1') return true;
+      if (ip.startsWith('fc') || ip.startsWith('fd')) return true; // ULA fc00::/7
+      if (/^fe[89ab]/.test(ip)) return true; // Link-local fe80::/10
+      if (ip.startsWith('ff')) return true; // Multicast
+      return false;
+    }
+
+    return true;
+  };
+
+  const assertSafePublicUrl = async (rawUrl: string): Promise<URL | null> => {
+    try {
+      const u = new URL(rawUrl);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+      if (u.username || u.password) return null;
+      const host = u.hostname.trim().toLowerCase();
+      if (
+        !host ||
+        host === 'localhost' ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        host === 'metadata.google.internal'
+      ) {
+        return null;
+      }
+      if (net.isIP(host)) {
+        return isPrivateOrDisallowedIp(host) ? null : u;
+      }
+      const resolved = await dns.lookup(host, { all: true, verbatim: true });
+      if (!Array.isArray(resolved) || resolved.length === 0) return null;
+      if (resolved.some((entry) => isPrivateOrDisallowedIp(entry.address))) {
+        return null;
+      }
+      return u;
+    } catch {
+      return null;
+    }
+  };
+
+  const decodeHtmlEntities = (s: string): string =>
+    s
+      .replace(/&amp;/gi, '&')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&nbsp;/gi, ' ');
+
+  const peekPublicUrlMetadata = async (
+    rawUrl: string
+  ): Promise<{ pageTitle?: string; pageSnippet?: string }> => {
+    const safeUrl = await assertSafePublicUrl(rawUrl);
+    if (!safeUrl) return {};
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    try {
+      const resp = await fetch(safeUrl.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'FundoLaCabanaBot/1.0 (+https://sag.gob.cl)',
+          Accept: 'text/html,application/xhtml+xml,text/plain;q=0.8',
+        },
+      });
+      if (!resp.ok) return {};
+      const ct = (resp.headers.get('content-type') || '').toLowerCase();
+      if (!ct.includes('text/html') && !ct.includes('text/plain') && !ct.includes('application/xhtml')) {
+        return {};
+      }
+      const reader = resp.body?.getReader();
+      if (!reader) return {};
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      const MAX_BYTES = 180 * 1024;
+      while (total < MAX_BYTES) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          total += value.byteLength;
+        }
+      }
+      try {
+        await reader.cancel();
+      } catch {
+        // Ignore stream cancel errors
+      }
+      const html = Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
+      const ogTitleM = html.match(
+        /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']{2,200})["']/i
+      );
+      const titleM = html.match(/<title[^>]*>([\s\S]{2,200}?)<\/title>/i);
+      const descM =
+        html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']{4,400})["']/i) ||
+        html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']{4,400})["']/i);
+
+      const pageTitle = decodeHtmlEntities((ogTitleM?.[1] || titleM?.[1] || '').replace(/\s+/g, ' ').trim());
+      const descText = decodeHtmlEntities((descM?.[1] || '').replace(/\s+/g, ' ').trim());
+      const bodyText = decodeHtmlEntities(
+        html
+          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+      ).slice(0, 800);
+
+      const combinedSnippet = [descText, bodyText].filter(Boolean).join(' · ').slice(0, 950);
+      return {
+        pageTitle: pageTitle || undefined,
+        pageSnippet: combinedSnippet || undefined,
+      };
+    } catch {
+      return {};
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  app.post('/api/agroquimicos/resolve-qr', async (req, res) => {
+    try {
+      const rawText = typeof req.body?.rawText === 'string' ? req.body.rawText.trim() : '';
+      if (rawText.length < 1 || rawText.length > 1500) {
+        return res.status(400).json({
+          ok: false,
+          error: 'El código leído debe tener entre 1 y 1500 caracteres.',
+        });
+      }
+
+      const formatHint =
+        typeof req.body?.formatHint === 'string' ? req.body.formatHint.trim().slice(0, 48) : undefined;
+      const gtin = typeof req.body?.gtin === 'string' ? req.body.gtin.trim().slice(0, 32) : undefined;
+      const numeroRegistroSAG =
+        typeof req.body?.numeroRegistroSAG === 'string'
+          ? req.body.numeroRegistroSAG.trim().slice(0, 48)
+          : undefined;
+      const nombreHint =
+        typeof req.body?.nombreHint === 'string' ? req.body.nombreHint.trim().slice(0, 140) : undefined;
+      const rawUrl =
+        typeof req.body?.url === 'string' && /^https?:\/\//i.test(req.body.url.trim())
+          ? req.body.url.trim().slice(0, 1000)
+          : /^https?:\/\//i.test(rawText)
+          ? rawText.slice(0, 1000)
+          : undefined;
+
+      // 1. Verificar primero en el registro oficial SAG por N° SAG o nombre candidato
+      let sagMatch = await findBestSagMatch(nombreHint || '', numeroRegistroSAG);
+
+      // 2. Si el código contiene URL pública segura, extraer título/metadatos reales (sin SSRF)
+      let pageMeta: { pageTitle?: string; pageSnippet?: string } = {};
+      if (rawUrl && !sagMatch) {
+        pageMeta = await peekPublicUrlMetadata(rawUrl);
+        if (pageMeta.pageTitle) {
+          sagMatch = await findBestSagMatch(pageMeta.pageTitle, numeroRegistroSAG);
+        }
+      }
+
+      // Si encontramos el producto directamente en SAG oficial y ya trae todo su perfil:
+      if (sagMatch) {
+        let kiwiFinal = {
+          autorizadoKiwi: sagMatch.autorizadoKiwi,
+          estadoAutorizacionKiwi: sagMatch.estadoAutorizacionKiwi,
+          autorizadoKiwiDetalle: sagMatch.autorizadoKiwiDetalle,
+        };
+
+        if (
+          sagMatch.estadoAutorizacionKiwi === 'revisar_etiqueta' &&
+          (process.env.GEMINI_API_KEY || '').trim()
+        ) {
+          try {
+            const aiCheck = await lookupIngredienteActivoWithGemini({
+              nombreComercial: sagMatch.nombreComercial,
+              categoria: sagMatch.categoriaSugerida,
+              ingredienteConocido: sagMatch.ingredienteActivoFormateado,
+            });
+            kiwiFinal = reconcileKiwiStatus(
+              sagMatch.sustanciasActivas,
+              sagMatch.nombreComercial,
+              sagMatch.esOrganico,
+              sagMatch.categoriaSugerida,
+              aiCheck
+            );
+          } catch {
+            // Mantener estado de etiqueta SAG
+          }
+        }
+
+        return res.json({
+          ok: true,
+          resolved: true,
+          fuente: 'sag_oficial',
+          nombreComercial: sagMatch.nombreComercial,
+          numeroRegistroSAG: sagMatch.numeroRegistroFormateado,
+          ingredienteActivo: sagMatch.ingredienteActivoFormateado,
+          categoriaSugerida: sagMatch.categoriaSugerida,
+          fabricanteSugerido: sagMatch.titular,
+          carenciaDias: sagMatch.carenciaDias,
+          reingresoHoras: sagMatch.reingresoHoras,
+          autorizadoKiwi: kiwiFinal.autorizadoKiwi,
+          estadoAutorizacionKiwi: kiwiFinal.estadoAutorizacionKiwi,
+          autorizadoKiwiDetalle: kiwiFinal.autorizadoKiwiDetalle,
+          gtin,
+        });
+      }
+
+      // 3. Consultar búsqueda web Gemini Grounding para códigos EAN/GTIN numéricos, DataMatrix o URLs externas
+      const hasGemini = Boolean((process.env.GEMINI_API_KEY || '').trim());
+      if (!hasGemini) {
+        return res.json({
+          ok: true,
+          resolved: false,
+          fuente: 'no_identificado',
+          nombreComercial: pageMeta.pageTitle || nombreHint || undefined,
+          gtin,
+          numeroRegistroSAG,
+        });
+      }
+
+      const aiRes = await resolveQrAgroWithGemini({
+        rawText,
+        formatHint,
+        url: rawUrl,
+        gtin,
+        numeroRegistroSAG,
+        nombreHint: nombreHint || pageMeta.pageTitle,
+        pageTitle: pageMeta.pageTitle,
+        pageSnippet: pageMeta.pageSnippet,
+      });
+
+      if (!aiRes.identificado || !aiRes.nombreComercial) {
+        return res.json({
+          ok: true,
+          resolved: false,
+          fuente: 'no_identificado',
+          nombreComercial: pageMeta.pageTitle || undefined,
+          gtin,
+          numeroRegistroSAG: aiRes.numeroRegistroSAG || numeroRegistroSAG,
+          lote: aiRes.lote,
+          fechaVencimiento: aiRes.fechaVencimiento,
+        });
+      }
+
+      // 4. Reconciliar el nombre resuelto desde EAN/URL contra el listado oficial vigente del SAG Chile
+      const sagPostMatch = await findBestSagMatch(
+        aiRes.nombreComercial,
+        aiRes.numeroRegistroSAG || numeroRegistroSAG
+      );
+
+      if (sagPostMatch) {
+        const kiwiFinal = reconcileKiwiStatus(
+          sagPostMatch.sustanciasActivas,
+          sagPostMatch.nombreComercial,
+          sagPostMatch.esOrganico,
+          sagPostMatch.categoriaSugerida || aiRes.categoriaSugerida,
+          aiRes
+        );
+        return res.json({
+          ok: true,
+          resolved: true,
+          fuente: 'sag_oficial',
+          nombreComercial: sagPostMatch.nombreComercial,
+          numeroRegistroSAG: sagPostMatch.numeroRegistroFormateado,
+          ingredienteActivo: sagPostMatch.ingredienteActivoFormateado,
+          composicionFertilizante: aiRes.composicionFertilizante,
+          categoriaSugerida: sagPostMatch.categoriaSugerida || aiRes.categoriaSugerida,
+          fabricanteSugerido: sagPostMatch.titular || aiRes.fabricanteSugerido,
+          dosisRecomendadaHa: aiRes.dosisRecomendadaHa,
+          unidadSugerida: aiRes.unidadSugerida,
+          cantidadSugerida: aiRes.cantidadSugerida,
+          carenciaDias: sagPostMatch.carenciaDias ?? aiRes.carenciaDias,
+          reingresoHoras: sagPostMatch.reingresoHoras ?? aiRes.reingresoHoras,
+          autorizadoKiwi: kiwiFinal.autorizadoKiwi,
+          estadoAutorizacionKiwi: kiwiFinal.estadoAutorizacionKiwi,
+          autorizadoKiwiDetalle: kiwiFinal.autorizadoKiwiDetalle,
+          lote: aiRes.lote,
+          fechaVencimiento: aiRes.fechaVencimiento,
+          gtin,
+        });
+      }
+
+      const kiwiFinal = reconcileKiwiStatus(
+        aiRes.ingredienteActivo || aiRes.composicionFertilizante || '',
+        aiRes.nombreComercial,
+        false,
+        aiRes.categoriaSugerida,
+        aiRes
+      );
+
+      return res.json({
+        ok: true,
+        resolved: true,
+        fuente: 'web_ia',
+        nombreComercial: aiRes.nombreComercial,
+        numeroRegistroSAG: aiRes.numeroRegistroSAG || numeroRegistroSAG,
+        ingredienteActivo: aiRes.ingredienteActivo,
+        composicionFertilizante: aiRes.composicionFertilizante,
+        categoriaSugerida: aiRes.categoriaSugerida,
+        fabricanteSugerido: aiRes.fabricanteSugerido,
+        dosisRecomendadaHa: aiRes.dosisRecomendadaHa,
+        unidadSugerida: aiRes.unidadSugerida,
+        cantidadSugerida: aiRes.cantidadSugerida,
+        carenciaDias: aiRes.carenciaDias,
+        reingresoHoras: aiRes.reingresoHoras,
+        autorizadoKiwi: kiwiFinal.autorizadoKiwi,
+        estadoAutorizacionKiwi: kiwiFinal.estadoAutorizacionKiwi,
+        autorizadoKiwiDetalle: kiwiFinal.autorizadoKiwiDetalle,
+        lote: aiRes.lote,
+        fechaVencimiento: aiRes.fechaVencimiento,
+        gtin,
+      });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Error resolviendo código QR';
       res.status(500).json({ ok: false, error: message });
     }
   });

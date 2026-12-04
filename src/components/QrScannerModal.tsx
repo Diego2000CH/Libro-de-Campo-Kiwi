@@ -1,36 +1,233 @@
 import React, { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import {
+  BarcodeFormat,
+  BinaryBitmap,
+  DecodeHintType,
+  HybridBinarizer,
+  MultiFormatReader,
+  RGBLuminanceSource,
+} from '@zxing/library';
+import {
+  AlertTriangle,
   Camera,
   CheckCircle2,
   Flashlight,
   ImageUp,
   Keyboard,
+  Loader2,
   PackagePlus,
   Plus,
   QrCode,
   RefreshCw,
+  RotateCcw,
+  ScanBarcode,
+  Search,
   ShieldCheck,
+  Sparkles,
+  Undo2,
   X,
 } from 'lucide-react';
-import type { InsumoInventario } from '../types/campo';
-import { parseAgroQrPayload, type ParsedAgroQrData } from '../utils/qrAgroParser';
+import type { CategoriaFitosanitario, InsumoInventario } from '../types/campo';
+import {
+  findMatchingInsumoInInventario,
+  parseAgroQrPayload,
+  type FitoUnidad,
+  type ParsedAgroQrData,
+} from '../utils/qrAgroParser';
+import {
+  evaluateAutorizacionKiwiPorTexto,
+  searchSagOfficialProducts,
+  type SagProductoOficial,
+} from '../utils/agroquimicosCatalogo';
+import { SagAutocompleteList } from './SagAutocompleteList';
 import { NumericInput } from './NumericInput';
+
+export interface QrAutoCreateResult {
+  createdInsumo: InsumoInventario;
+}
+
+export interface QrAutoReplenishResult {
+  updatedInsumo: InsumoInventario;
+  previousStock: number;
+  addedAmount: number;
+}
 
 interface QrScannerModalProps {
   isOpen: boolean;
   onClose: () => void;
   inventario: InsumoInventario[];
-  onQuickReplenish: (insumo: InsumoInventario, amount: number, scanned: ParsedAgroQrData) => void;
+  onAutoCreateInsumo: (
+    scanned: ParsedAgroQrData,
+    initialQty: number,
+    unidad: FitoUnidad,
+    overrides?: { lote?: string; fechaVencimiento?: string }
+  ) => QrAutoCreateResult;
+  onAutoReplenishInsumo: (
+    insumo: InsumoInventario,
+    addedQty: number,
+    scanned: ParsedAgroQrData
+  ) => QrAutoReplenishResult;
+  onAutoUpdateInsumo: (
+    insumoId: string,
+    patch: {
+      stockActual?: number;
+      unidad?: FitoUnidad;
+      lote?: string;
+      fechaVencimiento?: string;
+      codigoQR?: string;
+    }
+  ) => void;
+  onAutoUndoCreate: (insumoId: string) => void;
   onCreateNewFromQr: (scanned: ParsedAgroQrData) => void;
   onEditExistingFromQr: (insumo: InsumoInventario, scanned: ParsedAgroQrData) => void;
+}
+
+type AutoActionState =
+  | {
+      mode: 'created';
+      insumoId: string;
+      addedAmount: number;
+    }
+  | {
+      mode: 'replenished';
+      insumoId: string;
+      previousStock: number;
+      addedAmount: number;
+    }
+  | null;
+
+const AUTO_ADD_PREF_KEY = 'fito_qr_auto_add_v1';
+const UNIDADES_OPCIONES: FitoUnidad[] = ['Kg', 'Litros', 'cc', 'ml', 'gramos'];
+
+const BARCODE_DETECTOR_FORMATS = [
+  'qr_code',
+  'data_matrix',
+  'aztec',
+  'pdf417',
+  'ean_13',
+  'ean_8',
+  'upc_a',
+  'upc_e',
+  'code_128',
+  'code_39',
+  'code_93',
+  'codabar',
+  'itf',
+];
+
+const FORMAT_LABELS: Record<string, string> = {
+  qr_code: 'QR',
+  QR_CODE: 'QR',
+  data_matrix: 'DataMatrix GS1',
+  DATA_MATRIX: 'DataMatrix GS1',
+  aztec: 'Aztec',
+  AZTEC: 'Aztec',
+  pdf417: 'PDF417',
+  PDF_417: 'PDF417',
+  ean_13: 'EAN-13',
+  EAN_13: 'EAN-13',
+  ean_8: 'EAN-8',
+  EAN_8: 'EAN-8',
+  upc_a: 'UPC-A',
+  UPC_A: 'UPC-A',
+  upc_e: 'UPC-E',
+  UPC_E: 'UPC-E',
+  code_128: 'Code 128',
+  CODE_128: 'Code 128',
+  code_39: 'Code 39',
+  CODE_39: 'Code 39',
+  code_93: 'Code 93',
+  CODE_93: 'Code 93',
+  codabar: 'Codabar',
+  CODABAR: 'Codabar',
+  itf: 'ITF-14',
+  ITF: 'ITF-14',
+};
+
+function createZxingReader(): MultiFormatReader {
+  const reader = new MultiFormatReader();
+  const hints = new Map<DecodeHintType, unknown>();
+  hints.set(DecodeHintType.TRY_HARDER, true);
+  hints.set(DecodeHintType.POSSIBLE_FORMATS, [
+    BarcodeFormat.QR_CODE,
+    BarcodeFormat.DATA_MATRIX,
+    BarcodeFormat.AZTEC,
+    BarcodeFormat.PDF_417,
+    BarcodeFormat.EAN_13,
+    BarcodeFormat.EAN_8,
+    BarcodeFormat.UPC_A,
+    BarcodeFormat.UPC_E,
+    BarcodeFormat.CODE_128,
+    BarcodeFormat.CODE_39,
+    BarcodeFormat.CODE_93,
+    BarcodeFormat.CODABAR,
+    BarcodeFormat.ITF,
+  ]);
+  reader.setHints(hints);
+  return reader;
+}
+
+function rgbaToLuminance(rgba: Uint8ClampedArray, width: number, height: number): Uint8ClampedArray {
+  const len = width * height;
+  const lum = new Uint8ClampedArray(len);
+  for (let i = 0, p = 0; i < len; i += 1, p += 4) {
+    lum[i] = (rgba[p] * 306 + rgba[p + 1] * 601 + rgba[p + 2] * 117) >> 10;
+  }
+  return lum;
+}
+
+function decodeWithZxing(
+  reader: MultiFormatReader,
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number
+): { raw: string; format?: string } | null {
+  try {
+    const lum = rgbaToLuminance(rgba, width, height);
+    const source = new RGBLuminanceSource(lum, width, height);
+    const bitmap = new BinaryBitmap(new HybridBinarizer(source));
+    const res = reader.decodeWithState(bitmap);
+    const text = res?.getText?.();
+    if (text && text.trim()) {
+      const fmtEnum = res.getBarcodeFormat?.();
+      const fmtName =
+        typeof fmtEnum === 'number' && BarcodeFormat[fmtEnum]
+          ? FORMAT_LABELS[BarcodeFormat[fmtEnum]] || BarcodeFormat[fmtEnum]
+          : undefined;
+      return { raw: text.trim(), format: fmtName };
+    }
+  } catch {
+    // NotFoundException on non-matching frame is expected
+  } finally {
+    try {
+      reader.reset();
+    } catch {
+      // Ignore reset errors
+    }
+  }
+  return null;
+}
+
+function normalizeUnidadFromAny(raw?: string): FitoUnidad {
+  if (!raw) return 'Kg';
+  const low = raw.trim().toLowerCase();
+  if (low === 'kg' || low.includes('kilo')) return 'Kg';
+  if (low === 'l' || low === 'lt' || low === 'lts' || low.includes('litro')) return 'Litros';
+  if (low === 'cc') return 'cc';
+  if (low === 'ml' || low.includes('mililitro')) return 'ml';
+  if (low === 'g' || low === 'gr' || low.includes('gramo')) return 'gramos';
+  return 'Kg';
 }
 
 export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   isOpen,
   onClose,
   inventario,
-  onQuickReplenish,
+  onAutoCreateInsumo,
+  onAutoReplenishInsumo,
+  onAutoUpdateInsumo,
+  onAutoUndoCreate,
   onCreateNewFromQr,
   onEditExistingFromQr,
 }) => {
@@ -39,6 +236,31 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
   const lastScanMsRef = useRef<number>(0);
+  const lastZxingMsRef = useRef<number>(0);
+  const zxingReaderRef = useRef<MultiFormatReader | null>(null);
+  const detectorRef = useRef<{
+    detect: (src: ImageBitmapSource) => Promise<Array<{ rawValue?: string; format?: string }>>;
+  } | null>(null);
+  const scanSessionRef = useRef<number>(0);
+  const inventarioRef = useRef<InsumoInventario[]>(inventario);
+  const autoAddRef = useRef<boolean>(true);
+
+  const [autoAddEnabled, setAutoAddEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    const saved = window.localStorage.getItem(AUTO_ADD_PREF_KEY);
+    return saved === null ? true : saved === 'true';
+  });
+
+  useEffect(() => {
+    inventarioRef.current = inventario;
+  }, [inventario]);
+
+  useEffect(() => {
+    autoAddRef.current = autoAddEnabled;
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(AUTO_ADD_PREF_KEY, String(autoAddEnabled));
+    }
+  }, [autoAddEnabled]);
 
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -47,10 +269,50 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
 
   const [manualText, setManualText] = useState('');
   const [showManualInput, setShowManualInput] = useState(false);
+  const [isResolvingServer, setIsResolvingServer] = useState(false);
   const [parsedResult, setParsedResult] = useState<ParsedAgroQrData | null>(null);
-  const [replenishAmount, setReplenishAmount] = useState<number | ''>(1);
+
+  const [qtyInput, setQtyInput] = useState<number | ''>(1);
+  const [unidadInput, setUnidadInput] = useState<FitoUnidad>('Kg');
+  const [loteInput, setLoteInput] = useState('');
+  const [vencimientoInput, setVencimientoInput] = useState('');
+  const [autoAction, setAutoAction] = useState<AutoActionState>(null);
+  const [adjustSavedMsg, setAdjustSavedMsg] = useState<string | null>(null);
+  const [undoneMessage, setUndoneMessage] = useState<string | null>(null);
+
+  // Fallback rápido si el código es interno/desconocido
+  const [unknownQuery, setUnknownQuery] = useState('');
+  const [unknownSagResults, setUnknownSagResults] = useState<SagProductoOficial[]>([]);
+  const [isSearchingUnknownSag, setIsSearchingUnknownSag] = useState(false);
+  const [selectedUnknownSag, setSelectedUnknownSag] = useState<SagProductoOficial | null>(null);
+
   const [isReadingPhoto, setIsReadingPhoto] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
+
+  const getZxingReader = () => {
+    if (!zxingReaderRef.current) {
+      zxingReaderRef.current = createZxingReader();
+    }
+    return zxingReaderRef.current;
+  };
+
+  const getNativeDetector = () => {
+    if (detectorRef.current) return detectorRef.current;
+    if (typeof window !== 'undefined' && 'BarcodeDetector' in window) {
+      try {
+        const Ctor = (window as unknown as {
+          BarcodeDetector: new (opts?: { formats?: string[] }) => {
+            detect: (src: ImageBitmapSource) => Promise<Array<{ rawValue?: string; format?: string }>>;
+          };
+        }).BarcodeDetector;
+        detectorRef.current = new Ctor({ formats: BARCODE_DETECTOR_FORMATS });
+        return detectorRef.current;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  };
 
   const stopCamera = () => {
     if (rafRef.current !== null) {
@@ -71,14 +333,172 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     setTorchOn(false);
   };
 
-  const handleDecodedRaw = (rawText: string) => {
+  const triggerAutoBodegaIfReady = (
+    finalParsed: ParsedAgroQrData,
+    initialQty: number,
+    unidad: FitoUnidad
+  ) => {
+    if (!autoAddRef.current) return;
+
+    if (finalParsed.matchedInsumo) {
+      const res = onAutoReplenishInsumo(finalParsed.matchedInsumo, initialQty, finalParsed);
+      setAutoAction({
+        mode: 'replenished',
+        insumoId: res.updatedInsumo.id,
+        previousStock: res.previousStock,
+        addedAmount: res.addedAmount,
+      });
+      setQtyInput(res.addedAmount);
+      setUnidadInput(normalizeUnidadFromAny(res.updatedInsumo.unidad));
+      return;
+    }
+
+    if (finalParsed.nombreComercial && finalParsed.nombreComercial.trim().length >= 2) {
+      const res = onAutoCreateInsumo(finalParsed, initialQty, unidad, {
+        lote: finalParsed.lote,
+        fechaVencimiento: finalParsed.fechaVencimiento,
+      });
+      setAutoAction({
+        mode: 'created',
+        insumoId: res.createdInsumo.id,
+        addedAmount: res.createdInsumo.stockActual,
+      });
+      setQtyInput(res.createdInsumo.stockActual);
+      setUnidadInput(normalizeUnidadFromAny(res.createdInsumo.unidad));
+    }
+  };
+
+  const handleDecodedRaw = async (rawText: string, formatHint?: string) => {
     const clean = rawText.trim();
     if (!clean) return;
+
+    const mySession = ++scanSessionRef.current;
     stopCamera();
-    const parsed = parseAgroQrPayload(clean, inventario);
-    setParsedResult(parsed);
-    setReplenishAmount(parsed.matchedInsumo ? 1 : '');
     setPhotoError(null);
+    setAutoAction(null);
+    setAdjustSavedMsg(null);
+    setUndoneMessage(null);
+    setUnknownQuery('');
+    setUnknownSagResults([]);
+    setSelectedUnknownSag(null);
+
+    const currentInv = inventarioRef.current;
+    const localParsed = parseAgroQrPayload(clean, currentInv, formatHint);
+    setParsedResult(localParsed);
+
+    const initialUnit: FitoUnidad = localParsed.matchedInsumo
+      ? normalizeUnidadFromAny(localParsed.matchedInsumo.unidad)
+      : localParsed.unidadSugerida || 'Kg';
+    const initialQty =
+      localParsed.cantidadSugerida && localParsed.cantidadSugerida > 0
+        ? localParsed.cantidadSugerida
+        : 1;
+    setQtyInput(initialQty);
+    setUnidadInput(initialUnit);
+    setLoteInput(localParsed.lote || localParsed.matchedInsumo?.lote || '');
+    setVencimientoInput(
+      localParsed.fechaVencimiento || localParsed.matchedInsumo?.fechaVencimiento || ''
+    );
+
+    // Si no necesita resolución de servidor (ya encontró el envase exacto en bodega o tiene nombre + ingrediente), aplicar de inmediato
+    if (!localParsed.needsServerLookup) {
+      triggerAutoBodegaIfReady(localParsed, initialQty, initialUnit);
+      return;
+    }
+
+    setIsResolvingServer(true);
+    try {
+      const resp = await fetch('/api/agroquimicos/resolve-qr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rawText: clean,
+          formatHint,
+          url: localParsed.url,
+          gtin: localParsed.gtin,
+          numeroRegistroSAG: localParsed.numeroRegistroSAG,
+          nombreHint: localParsed.nombreComercial,
+        }),
+      });
+      const data = await resp.json();
+      if (mySession !== scanSessionRef.current) return;
+
+      let merged: ParsedAgroQrData = {
+        ...localParsed,
+        resolvedBy: data?.resolved
+          ? data.fuente === 'sag_oficial'
+            ? 'sag_oficial'
+            : 'web_ia'
+          : 'no_identificado',
+        needsServerLookup: false,
+      };
+
+      if (resp.ok && data?.ok && data?.resolved && data?.nombreComercial) {
+        merged = {
+          ...merged,
+          nombreComercial: String(data.nombreComercial).trim(),
+          numeroRegistroSAG: data.numeroRegistroSAG || merged.numeroRegistroSAG,
+          ingredienteActivo: data.ingredienteActivo || merged.ingredienteActivo,
+          composicionFertilizante:
+            data.composicionFertilizante || merged.composicionFertilizante,
+          categoriaSugerida:
+            (data.categoriaSugerida as CategoriaFitosanitario) || merged.categoriaSugerida,
+          fabricante: data.fabricanteSugerido || merged.fabricante,
+          dosisRecomendadaHa: data.dosisRecomendadaHa || merged.dosisRecomendadaHa,
+          unidadSugerida: data.unidadSugerida || merged.unidadSugerida,
+          cantidadSugerida:
+            typeof data.cantidadSugerida === 'number' && data.cantidadSugerida > 0
+              ? data.cantidadSugerida
+              : merged.cantidadSugerida,
+          carenciaDias:
+            typeof data.carenciaDias === 'number' ? data.carenciaDias : merged.carenciaDias,
+          reingresoHoras:
+            typeof data.reingresoHoras === 'number' ? data.reingresoHoras : merged.reingresoHoras,
+          autorizadoKiwi:
+            typeof data.autorizadoKiwi === 'boolean' ? data.autorizadoKiwi : merged.autorizadoKiwi,
+          estadoAutorizacionKiwi: data.estadoAutorizacionKiwi || merged.estadoAutorizacionKiwi,
+          autorizadoKiwiDetalle: data.autorizadoKiwiDetalle || merged.autorizadoKiwiDetalle,
+          lote: data.lote || merged.lote,
+          fechaVencimiento: data.fechaVencimiento || merged.fechaVencimiento,
+        };
+
+        // Re-verificar si con el nombre/SAG recién resuelto ya existe en la bodega
+        const rematch = findMatchingInsumoInInventario(merged, inventarioRef.current);
+        if (rematch) {
+          merged.matchedInsumo = rematch.insumo;
+          merged.matchReason = rematch.reason;
+        }
+      } else if (data?.nombreComercial && !merged.nombreComercial) {
+        setUnknownQuery(String(data.nombreComercial).slice(0, 80));
+      }
+
+      const finalUnit: FitoUnidad = merged.matchedInsumo
+        ? normalizeUnidadFromAny(merged.matchedInsumo.unidad)
+        : merged.unidadSugerida || initialUnit;
+      const finalQty =
+        merged.cantidadSugerida && merged.cantidadSugerida > 0 ? merged.cantidadSugerida : initialQty;
+
+      setParsedResult(merged);
+      setQtyInput(finalQty);
+      setUnidadInput(finalUnit);
+      setLoteInput(merged.lote || merged.matchedInsumo?.lote || '');
+      setVencimientoInput(merged.fechaVencimiento || merged.matchedInsumo?.fechaVencimiento || '');
+
+      triggerAutoBodegaIfReady(merged, finalQty, finalUnit);
+    } catch {
+      if (mySession !== scanSessionRef.current) return;
+      const fallbackResult: ParsedAgroQrData = {
+        ...localParsed,
+        resolvedBy: localParsed.nombreComercial ? 'catalogo_local' : 'no_identificado',
+        needsServerLookup: false,
+      };
+      setParsedResult(fallbackResult);
+      triggerAutoBodegaIfReady(fallbackResult, initialQty, initialUnit);
+    } finally {
+      if (mySession === scanSessionRef.current) {
+        setIsResolvingServer(false);
+      }
+    }
   };
 
   const startCamera = async () => {
@@ -87,7 +507,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
 
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       setCameraError(
-        'Tu navegador no permite cámara en vivo aquí. Usa "Tomar o Subir Foto del QR" o ingresa el código manualmente.'
+        'Tu navegador no permite cámara en vivo aquí. Usa "Tomar / Subir Foto del Código" o ingresa el texto manualmente.'
       );
       return;
     }
@@ -104,7 +524,9 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       streamRef.current = stream;
 
       const track = stream.getVideoTracks()[0];
-      const caps = track?.getCapabilities ? (track.getCapabilities() as MediaTrackCapabilities & { torch?: boolean }) : undefined;
+      const caps = track?.getCapabilities
+        ? (track.getCapabilities() as MediaTrackCapabilities & { torch?: boolean })
+        : undefined;
       setTorchSupported(Boolean(caps?.torch));
 
       if (videoRef.current) {
@@ -113,7 +535,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       }
       setCameraActive(true);
 
-      const scanLoop = (ts: number) => {
+      const scanLoop = async (ts: number) => {
         if (!streamRef.current || !videoRef.current || !canvasRef.current) return;
         if (ts - lastScanMsRef.current >= 120) {
           lastScanMsRef.current = ts;
@@ -130,27 +552,61 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
             const ctx = canvas.getContext('2d', { willReadFrequently: true });
             if (ctx) {
               ctx.drawImage(video, 0, 0, targetW, targetH);
+
+              // 1. Native BarcodeDetector (QR + DataMatrix + EAN-13 + Code128 + PDF417)
+              const nativeDet = getNativeDetector();
+              if (nativeDet) {
+                try {
+                  const found = await nativeDet.detect(canvas);
+                  if (!streamRef.current) return;
+                  if (found[0]?.rawValue) {
+                    const fmt = found[0].format
+                      ? FORMAT_LABELS[found[0].format] || found[0].format
+                      : undefined;
+                    void handleDecodedRaw(found[0].rawValue, fmt);
+                    return;
+                  }
+                } catch {
+                  // Continue to JS decoders
+                }
+              }
+
+              // 2. jsQR for QR codes
               const imgData = ctx.getImageData(0, 0, targetW, targetH);
-              const code = jsQR(imgData.data, targetW, targetH, {
+              const qrCode = jsQR(imgData.data, targetW, targetH, {
                 inversionAttempts: 'attemptBoth',
               });
-              if (code && code.data) {
-                handleDecodedRaw(code.data);
+              if (qrCode?.data) {
+                void handleDecodedRaw(qrCode.data, 'QR');
                 return;
+              }
+
+              // 3. ZXing MultiFormatReader every ~240ms for 1D/DataMatrix/Aztec/PDF417 on iOS/Desktop
+              if (ts - lastZxingMsRef.current >= 240) {
+                lastZxingMsRef.current = ts;
+                const zx = decodeWithZxing(getZxingReader(), imgData.data, targetW, targetH);
+                if (zx?.raw) {
+                  void handleDecodedRaw(zx.raw, zx.format);
+                  return;
+                }
               }
             }
           }
         }
-        rafRef.current = requestAnimationFrame(scanLoop);
+        rafRef.current = requestAnimationFrame((nextTs) => {
+          void scanLoop(nextTs);
+        });
       };
 
-      rafRef.current = requestAnimationFrame(scanLoop);
+      rafRef.current = requestAnimationFrame((nextTs) => {
+        void scanLoop(nextTs);
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       setCameraError(
         msg.toLowerCase().includes('permission') || msg.toLowerCase().includes('denied')
-          ? 'Permiso de cámara denegado. Puedes usar "Tomar / Subir Foto del QR" abajo sin problemas.'
-          : 'No se pudo iniciar la cámara trasera. Usa "Tomar / Subir Foto del QR" o pega el código.'
+          ? 'Permiso de cámara denegado. Puedes usar "Tomar / Subir Foto" abajo sin problemas.'
+          : 'No se pudo iniciar la cámara trasera. Usa "Tomar / Subir Foto" o pega el código.'
       );
       stopCamera();
     }
@@ -158,18 +614,41 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
+      scanSessionRef.current += 1;
       setParsedResult(null);
+      setAutoAction(null);
+      setAdjustSavedMsg(null);
+      setUndoneMessage(null);
+      setIsResolvingServer(false);
       setManualText('');
       setPhotoError(null);
       setCameraError(null);
       void startCamera();
     } else {
+      scanSessionRef.current += 1;
       stopCamera();
     }
     return () => {
       stopCamera();
     };
   }, [isOpen]);
+
+  // Autocomplete SAG en línea cuando el código escaneado no figura en registros públicos
+  useEffect(() => {
+    const q = unknownQuery.trim();
+    if (!parsedResult || parsedResult.matchedInsumo || parsedResult.nombreComercial || q.length < 2) {
+      setUnknownSagResults([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setIsSearchingUnknownSag(true);
+      void searchSagOfficialProducts(q, 8)
+        .then((res) => setUnknownSagResults(res.items || []))
+        .catch(() => setUnknownSagResults([]))
+        .finally(() => setIsSearchingUnknownSag(false));
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [unknownQuery, parsedResult]);
 
   const handleToggleTorch = async () => {
     const track = streamRef.current?.getVideoTracks()?.[0];
@@ -193,9 +672,8 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     setIsReadingPhoto(true);
     setPhotoError(null);
     try {
-      // Intentar BarcodeDetector nativo primero si existe (Chrome/Android) y luego jsQR (iOS/Desktop universal)
       const imgBitmap = await createImageBitmap(file);
-      const maxDim = 1400;
+      const maxDim = 1600;
       const ratio = Math.min(1, maxDim / Math.max(imgBitmap.width, imgBitmap.height));
       const w = Math.max(1, Math.round(imgBitmap.width * ratio));
       const h = Math.max(1, Math.round(imgBitmap.height * ratio));
@@ -209,54 +687,270 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       ctx.drawImage(imgBitmap, 0, 0, w, h);
       imgBitmap.close();
 
+      // 1. BarcodeDetector
+      const nativeDet = getNativeDetector();
+      if (nativeDet) {
+        try {
+          const found = await nativeDet.detect(canvas);
+          if (found[0]?.rawValue) {
+            const fmt = found[0].format
+              ? FORMAT_LABELS[found[0].format] || found[0].format
+              : undefined;
+            void handleDecodedRaw(found[0].rawValue, fmt);
+            return;
+          }
+        } catch {
+          // Seguir con jsQR y ZXing
+        }
+      }
+
+      // 2. jsQR full frame
       const imgData = ctx.getImageData(0, 0, w, h);
-      const code = jsQR(imgData.data, w, h, { inversionAttempts: 'attemptBoth' });
-      if (code?.data) {
-        handleDecodedRaw(code.data);
+      const qrCode = jsQR(imgData.data, w, h, { inversionAttempts: 'attemptBoth' });
+      if (qrCode?.data) {
+        void handleDecodedRaw(qrCode.data, 'QR');
         return;
       }
 
-      if (typeof window !== 'undefined' && 'BarcodeDetector' in window) {
-        const DetectorCtor = (window as unknown as {
-          BarcodeDetector: new (opts?: { formats?: string[] }) => {
-            detect: (src: ImageBitmapSource) => Promise<Array<{ rawValue?: string }>>;
-          };
-        }).BarcodeDetector;
-        const detector = new DetectorCtor({
-          formats: ['qr_code', 'ean_13', 'ean_8', 'code_128', 'data_matrix'],
-        });
-        const detected = await detector.detect(canvas);
-        if (detected[0]?.rawValue) {
-          handleDecodedRaw(detected[0].rawValue);
+      // 3. ZXing full frame
+      const zxing = getZxingReader();
+      const zxFull = decodeWithZxing(zxing, imgData.data, w, h);
+      if (zxFull?.raw) {
+        void handleDecodedRaw(zxFull.raw, zxFull.format);
+        return;
+      }
+
+      // 4. Center crop (70%) + rotated 90° fallback para códigos de barras verticales o pequeños
+      const cropCanvas = document.createElement('canvas');
+      const cw = Math.max(1, Math.round(w * 0.72));
+      const ch = Math.max(1, Math.round(h * 0.72));
+      const sx = Math.round((w - cw) / 2);
+      const sy = Math.round((h - ch) / 2);
+      cropCanvas.width = cw;
+      cropCanvas.height = ch;
+      const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true });
+      if (cropCtx) {
+        cropCtx.drawImage(canvas, sx, sy, cw, ch, 0, 0, cw, ch);
+        const cropData = cropCtx.getImageData(0, 0, cw, ch);
+        const qrCrop = jsQR(cropData.data, cw, ch, { inversionAttempts: 'attemptBoth' });
+        if (qrCrop?.data) {
+          void handleDecodedRaw(qrCrop.data, 'QR');
+          return;
+        }
+        const zxCrop = decodeWithZxing(zxing, cropData.data, cw, ch);
+        if (zxCrop?.raw) {
+          void handleDecodedRaw(zxCrop.raw, zxCrop.format);
+          return;
+        }
+      }
+
+      const rotCanvas = document.createElement('canvas');
+      rotCanvas.width = h;
+      rotCanvas.height = w;
+      const rotCtx = rotCanvas.getContext('2d', { willReadFrequently: true });
+      if (rotCtx) {
+        rotCtx.translate(h / 2, w / 2);
+        rotCtx.rotate(Math.PI / 2);
+        rotCtx.drawImage(canvas, -w / 2, -h / 2);
+        const rotData = rotCtx.getImageData(0, 0, h, w);
+        const zxRot = decodeWithZxing(zxing, rotData.data, h, w);
+        if (zxRot?.raw) {
+          void handleDecodedRaw(zxRot.raw, zxRot.format);
           return;
         }
       }
 
       setPhotoError(
-        'No se detectó un código QR legible en la imagen. Acerca más el código QR con buena luz o ingrésalo manualmente.'
+        'No se detectó un código QR o de barras legible en la imagen. Acerca más el código con buena luz o ingrésalo manualmente.'
       );
     } catch {
-      setPhotoError('Error leyendo la imagen del código QR. Intenta nuevamente con otra foto.');
+      setPhotoError('Error leyendo la imagen del código. Intenta nuevamente con otra foto.');
     } finally {
       setIsReadingPhoto(false);
     }
   };
 
+  const resetForNextScan = () => {
+    scanSessionRef.current += 1;
+    setParsedResult(null);
+    setAutoAction(null);
+    setAdjustSavedMsg(null);
+    setUndoneMessage(null);
+    setIsResolvingServer(false);
+    setUnknownQuery('');
+    setUnknownSagResults([]);
+    setSelectedUnknownSag(null);
+    void startCamera();
+  };
+
   if (!isOpen) return null;
+
+  const liveInsumoInBodega = autoAction
+    ? inventario.find((i) => i.id === autoAction.insumoId) || parsedResult?.matchedInsumo
+    : parsedResult?.matchedInsumo;
+
+  const displayName =
+    liveInsumoInBodega?.nombreComercial ||
+    parsedResult?.nombreComercial ||
+    undefined;
+
+  const displayIngrediente =
+    liveInsumoInBodega?.ingredienteActivo ||
+    liveInsumoInBodega?.composicionFertilizante ||
+    parsedResult?.ingredienteActivo ||
+    parsedResult?.composicionFertilizante;
+
+  const displaySag =
+    liveInsumoInBodega?.numeroRegistroSAG || parsedResult?.numeroRegistroSAG;
+
+  const kiwiStatus =
+    liveInsumoInBodega?.estadoAutorizacionKiwi || parsedResult?.estadoAutorizacionKiwi;
+
+  const handleConfirmManualOrUnautoAdd = () => {
+    if (!parsedResult) return;
+    const qty = Number(qtyInput);
+    if (!Number.isFinite(qty) || qty <= 0) return;
+
+    if (parsedResult.matchedInsumo) {
+      const res = onAutoReplenishInsumo(parsedResult.matchedInsumo, qty, parsedResult);
+      setAutoAction({
+        mode: 'replenished',
+        insumoId: res.updatedInsumo.id,
+        previousStock: res.previousStock,
+        addedAmount: res.addedAmount,
+      });
+      setAdjustSavedMsg('Stock sumado correctamente a Bodega Fitosanitaria.');
+      return;
+    }
+
+    if (parsedResult.nombreComercial) {
+      const res = onAutoCreateInsumo(parsedResult, qty, unidadInput, {
+        lote: loteInput.trim() || undefined,
+        fechaVencimiento: vencimientoInput.trim() || undefined,
+      });
+      setAutoAction({
+        mode: 'created',
+        insumoId: res.createdInsumo.id,
+        addedAmount: res.createdInsumo.stockActual,
+      });
+      setAdjustSavedMsg('Producto guardado en Bodega Fitosanitaria.');
+    }
+  };
+
+  const handleSaveUnknownCodeToBodega = () => {
+    if (!parsedResult) return;
+    const chosenName = (selectedUnknownSag?.nombreComercial || unknownQuery).trim();
+    if (chosenName.length < 2) return;
+    const qty = Number(qtyInput);
+    const validQty = Number.isFinite(qty) && qty > 0 ? qty : 1;
+
+    // Ver si el producto elegido ya existe en la bodega para sumarle stock y vincular el código
+    const existing = findMatchingInsumoInInventario(
+      {
+        rawText: parsedResult.rawText,
+        gtin: parsedResult.gtin,
+        numeroRegistroSAG: selectedUnknownSag?.numeroRegistroFormateado,
+        nombreComercial: chosenName,
+        lote: loteInput.trim() || parsedResult.lote,
+      },
+      inventario
+    );
+
+    const enriched: ParsedAgroQrData = {
+      ...parsedResult,
+      nombreComercial: chosenName,
+      numeroRegistroSAG:
+        selectedUnknownSag?.numeroRegistroFormateado || parsedResult.numeroRegistroSAG,
+      ingredienteActivo:
+        selectedUnknownSag?.ingredienteActivoFormateado || parsedResult.ingredienteActivo,
+      fabricante: selectedUnknownSag?.titular || parsedResult.fabricante,
+      categoriaSugerida:
+        (selectedUnknownSag?.categoriaSugerida as CategoriaFitosanitario) ||
+        parsedResult.categoriaSugerida,
+      carenciaDias: selectedUnknownSag?.carenciaDias ?? parsedResult.carenciaDias,
+      reingresoHoras: selectedUnknownSag?.reingresoHoras ?? parsedResult.reingresoHoras,
+      autorizadoKiwi: selectedUnknownSag?.autorizadoKiwi,
+      estadoAutorizacionKiwi: selectedUnknownSag?.estadoAutorizacionKiwi,
+      autorizadoKiwiDetalle: selectedUnknownSag?.autorizadoKiwiDetalle,
+      resolvedBy: selectedUnknownSag ? 'sag_oficial' : 'catalogo_local',
+    };
+
+    if (existing) {
+      const res = onAutoReplenishInsumo(existing.insumo, validQty, enriched);
+      setParsedResult({ ...enriched, matchedInsumo: res.updatedInsumo });
+      setAutoAction({
+        mode: 'replenished',
+        insumoId: res.updatedInsumo.id,
+        previousStock: res.previousStock,
+        addedAmount: res.addedAmount,
+      });
+      setAdjustSavedMsg(
+        `Código vinculado y +${res.addedAmount} ${res.updatedInsumo.unidad} sumado en ${res.updatedInsumo.nombreComercial}.`
+      );
+      return;
+    }
+
+    const res = onAutoCreateInsumo(enriched, validQty, unidadInput, {
+      lote: loteInput.trim() || undefined,
+      fechaVencimiento: vencimientoInput.trim() || undefined,
+    });
+    setParsedResult(enriched);
+    setAutoAction({
+      mode: 'created',
+      insumoId: res.createdInsumo.id,
+      addedAmount: res.createdInsumo.stockActual,
+    });
+    setAdjustSavedMsg(`✓ ${res.createdInsumo.nombreComercial} guardado en Bodega con su código vinculado.`);
+  };
+
+  const handleApplyInlineAdjustment = () => {
+    if (!autoAction) return;
+    const qty = Number(qtyInput);
+    if (!Number.isFinite(qty) || qty <= 0) return;
+
+    const newTotalStock =
+      autoAction.mode === 'created' ? qty : autoAction.previousStock + qty;
+
+    onAutoUpdateInsumo(autoAction.insumoId, {
+      stockActual: newTotalStock,
+      unidad: autoAction.mode === 'created' ? unidadInput : undefined,
+      lote: loteInput.trim() || undefined,
+      fechaVencimiento: vencimientoInput.trim() || undefined,
+    });
+    setAutoAction((prev) => (prev ? { ...prev, addedAmount: qty } : prev));
+    setAdjustSavedMsg('✓ Ajuste guardado en Bodega.');
+  };
+
+  const handleUndoAutoAction = () => {
+    if (!autoAction) return;
+    if (autoAction.mode === 'created') {
+      onAutoUndoCreate(autoAction.insumoId);
+      setUndoneMessage('Ingreso automático deshecho (producto retirado de Bodega).');
+    } else {
+      onAutoUpdateInsumo(autoAction.insumoId, {
+        stockActual: autoAction.previousStock,
+      });
+      setUndoneMessage(`Stock restaurado a ${autoAction.previousStock}.`);
+    }
+    setAutoAction(null);
+    setAdjustSavedMsg(null);
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-stone-900/70 dark:bg-black/80 backdrop-blur-xs">
       <div className="bg-white dark:bg-stone-900 rounded-2xl shadow-2xl w-full max-w-lg border border-stone-200 dark:border-stone-800 overflow-hidden max-h-[92vh] flex flex-col">
         {/* Header */}
-        <div className="bg-emerald-950 text-white p-4 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-emerald-800 flex items-center justify-center">
+        <div className="bg-emerald-950 text-white p-4 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-emerald-800 flex items-center justify-center shrink-0">
               <QrCode className="w-4 h-4 text-emerald-300" />
             </div>
-            <div>
-              <h3 className="font-bold text-sm">Escanear QR de Producto Fitosanitario</h3>
-              <p className="text-[11px] text-emerald-200">
-                Identifica envases nuevos o suma stock a tu bodega al instante
+            <div className="min-w-0">
+              <h3 className="font-bold text-sm truncate">
+                Escáner Universal de Agroquímicos
+              </h3>
+              <p className="text-[11px] text-emerald-200 truncate">
+                Lee QR, DataMatrix y códigos de barras · Identifica y agrega directo a Bodega
               </p>
             </div>
           </div>
@@ -266,13 +960,40 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
               stopCamera();
               onClose();
             }}
-            className="text-emerald-200 hover:text-white p-1 rounded-lg hover:bg-white/10 cursor-pointer"
+            className="text-emerald-200 hover:text-white p-1 rounded-lg hover:bg-white/10 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="p-4 space-y-3.5 text-xs overflow-y-auto flex-1">
+          {/* Preferencia de ingreso automático */}
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700">
+            <div className="flex items-center gap-2 min-w-0">
+              <Sparkles className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+              <span className="font-bold text-stone-800 dark:text-stone-200 text-[11px]">
+                Agregar automáticamente a Bodega al identificar producto
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoAddEnabled}
+              onClick={() => setAutoAddEnabled((prev) => !prev)}
+              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                autoAddEnabled
+                  ? 'bg-emerald-700'
+                  : 'bg-stone-300 dark:bg-stone-600'
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                  autoAddEnabled ? 'translate-x-4.5' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
           {!parsedResult ? (
             <>
               {/* Visor de Cámara */}
@@ -285,15 +1006,18 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                   className={`w-full h-full object-cover ${cameraActive ? 'block' : 'hidden'}`}
                 />
                 {cameraActive && (
-                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                    <div className="w-48 h-48 border-2 border-emerald-400/90 rounded-2xl shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
+                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                    <div className="w-56 h-40 border-2 border-emerald-400/90 rounded-2xl shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
+                    <span className="mt-2 px-2 py-0.5 rounded bg-black/70 text-[10px] font-semibold text-emerald-200">
+                      Apunta al QR, DataMatrix o código de barras del envase
+                    </span>
                   </div>
                 )}
                 {!cameraActive && (
                   <div className="p-5 text-center space-y-2 text-stone-300">
                     <Camera className="w-8 h-8 text-emerald-400 mx-auto opacity-80" />
                     <p className="font-semibold text-xs">
-                      {cameraError || 'Iniciando cámara para leer el código QR...'}
+                      {cameraError || 'Iniciando cámara para leer el código...'}
                     </p>
                     <button
                       type="button"
@@ -333,7 +1057,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <label className="px-3 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100 font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors">
                   <ImageUp className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-                  <span>{isReadingPhoto ? 'Leyendo QR...' : 'Tomar / Subir Foto QR'}</span>
+                  <span>{isReadingPhoto ? 'Analizando Código...' : 'Tomar / Subir Foto'}</span>
                   <input
                     type="file"
                     accept="image/*"
@@ -349,163 +1073,462 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                   className="px-3 py-2.5 rounded-xl bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 border border-stone-200 dark:border-stone-700 text-stone-800 dark:text-stone-200 font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors"
                 >
                   <Keyboard className="w-4 h-4 text-stone-600 dark:text-stone-400" />
-                  <span>Pegar Texto o Código QR</span>
+                  <span>Ingresar Código Manual</span>
                 </button>
               </div>
 
               {showManualInput && (
                 <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-700 space-y-2">
                   <label className="block font-bold text-stone-700 dark:text-stone-300">
-                    Contenido del QR, enlace o N° Registro SAG:
+                    Código de barras EAN/GTIN, enlace QR, texto o N° Registro SAG:
                   </label>
                   <div className="flex gap-2">
                     <input
                       type="text"
                       value={manualText}
                       onChange={(e) => setManualText(e.target.value)}
-                      placeholder="Ej. Switch 62.5 WG SAG 1682 Lote L2409 o URL del envase"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && manualText.trim()) {
+                          e.preventDefault();
+                          void handleDecodedRaw(manualText, 'Manual');
+                        }
+                      }}
+                      placeholder="Ej. 7804612345678, SAG 1682, o URL del envase"
                       className="flex-1 p-2 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg font-mono text-xs dark:text-stone-100"
                     />
                     <button
                       type="button"
-                      onClick={() => handleDecodedRaw(manualText)}
+                      onClick={() => void handleDecodedRaw(manualText, 'Manual')}
                       disabled={!manualText.trim()}
                       className="px-3 py-2 rounded-lg bg-emerald-800 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold cursor-pointer"
                     >
-                      Procesar
+                      Identificar
                     </button>
                   </div>
                 </div>
               )}
             </>
           ) : (
-            /* Resultado del escaneo QR */
             <div className="space-y-3.5">
-              <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl space-y-1.5">
+              {/* Cabecera del código decodificado */}
+              <div className="p-3 bg-stone-50 dark:bg-stone-800/60 border border-stone-200 dark:border-stone-700 rounded-xl space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-emerald-950 dark:text-emerald-100 flex items-center gap-1.5">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-                    Código QR Leído Correctamente
+                  <span className="font-bold text-stone-800 dark:text-stone-100 flex items-center gap-1.5">
+                    <ScanBarcode className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                    Código Leído
+                    {parsedResult.formatoCodigo && (
+                      <span className="px-1.5 py-0.5 rounded bg-stone-200 dark:bg-stone-700 text-stone-700 dark:text-stone-200 font-mono text-[10px]">
+                        {parsedResult.formatoCodigo}
+                      </span>
+                    )}
                   </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      setParsedResult(null);
-                      void startCamera();
-                    }}
-                    className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300 hover:underline cursor-pointer"
+                    onClick={resetForNextScan}
+                    className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300 hover:underline inline-flex items-center gap-1 cursor-pointer"
                   >
+                    <RotateCcw className="w-3 h-3" />
                     Escanear Otro
                   </button>
                 </div>
-                <div className="font-mono text-[10px] text-stone-600 dark:text-stone-300 bg-white/80 dark:bg-stone-900/70 p-2 rounded-lg border border-emerald-200/70 dark:border-emerald-800/60 break-all">
+                <div className="font-mono text-[10px] text-stone-600 dark:text-stone-300 bg-white dark:bg-stone-900 p-2 rounded-lg border border-stone-200 dark:border-stone-700 break-all">
                   {parsedResult.rawText}
                 </div>
               </div>
 
-              {/* Campos extraídos */}
-              <div className="grid grid-cols-2 gap-2 bg-stone-50 dark:bg-stone-800/60 p-3 rounded-xl border border-stone-200 dark:border-stone-800 text-[11px]">
-                <div>
-                  <span className="text-stone-400 block text-[10px] uppercase font-bold">Producto detectado:</span>
-                  <strong className="text-stone-900 dark:text-stone-100">
-                    {parsedResult.matchedInsumo?.nombreComercial || parsedResult.nombreComercial || 'Sin nombre en QR'}
-                  </strong>
+              {/* Estado de identificación en curso */}
+              {isResolvingServer ? (
+                <div className="p-4 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 flex items-center gap-3">
+                  <Loader2 className="w-5 h-5 text-emerald-700 dark:text-emerald-400 animate-spin shrink-0" />
+                  <div>
+                    <div className="font-bold text-emerald-950 dark:text-emerald-100">
+                      Identificando producto fitosanitario...
+                    </div>
+                    <div className="text-[11px] text-emerald-800 dark:text-emerald-300">
+                      Consultando Registro Oficial SAG Chile, código EAN/GTIN y etiqueta del fabricante.
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <span className="text-stone-400 block text-[10px] uppercase font-bold">Registro SAG:</span>
-                  <strong className="font-mono text-stone-900 dark:text-stone-100">
-                    {parsedResult.numeroRegistroSAG || parsedResult.matchedInsumo?.numeroRegistroSAG || 'No incluido'}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-stone-400 block text-[10px] uppercase font-bold">Lote:</span>
-                  <strong className="font-mono text-stone-900 dark:text-stone-100">
-                    {parsedResult.lote || parsedResult.matchedInsumo?.lote || 'No incluido'}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-stone-400 block text-[10px] uppercase font-bold">Vencimiento:</span>
-                  <strong className="font-mono text-stone-900 dark:text-stone-100">
-                    {parsedResult.fechaVencimiento || parsedResult.matchedInsumo?.fechaVencimiento || 'No incluido'}
-                  </strong>
-                </div>
-              </div>
-
-              {parsedResult.matchedInsumo ? (
-                <div className="p-3.5 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-stone-900 space-y-3">
+              ) : autoAction ? (
+                /* CONFIRMACIÓN DE INGRESO AUTOMÁTICO DIRECTO A BODEGA */
+                <div className="p-3.5 rounded-xl border-2 border-emerald-500/70 dark:border-emerald-600 bg-emerald-50/60 dark:bg-emerald-950/30 space-y-3">
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        Producto Encontrado en Bodega
+                    <div className="space-y-0.5">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wide text-emerald-800 dark:text-emerald-300">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        {autoAction.mode === 'created'
+                          ? 'Agregado Automáticamente a Bodega Fitosanitaria'
+                          : 'Stock Sumado Automáticamente en Bodega'}
                       </span>
-                      <h4 className="font-black text-sm text-stone-900 dark:text-stone-100">
-                        {parsedResult.matchedInsumo.nombreComercial}
+                      <h4 className="font-black text-base text-stone-900 dark:text-stone-100">
+                        {displayName}
                       </h4>
-                      <p className="text-[11px] text-stone-500 dark:text-stone-400 font-mono">
-                        Stock actual: {parsedResult.matchedInsumo.stockActual} {parsedResult.matchedInsumo.unidad}
-                      </p>
+                      {displayIngrediente && (
+                        <p className="text-[11px] font-semibold text-emerald-900 dark:text-emerald-300">
+                          {displayIngrediente}
+                        </p>
+                      )}
+                    </div>
+                    {kiwiStatus && (
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
+                          kiwiStatus === 'autorizado' || kiwiStatus === 'exento'
+                            ? 'bg-emerald-200/80 dark:bg-emerald-900 text-emerald-950 dark:text-emerald-200'
+                            : kiwiStatus === 'no_autorizado'
+                            ? 'bg-red-100 dark:bg-red-950 text-red-900 dark:text-red-200'
+                            : 'bg-amber-100 dark:bg-amber-950 text-amber-900 dark:text-amber-200'
+                        }`}
+                      >
+                        {kiwiStatus === 'autorizado'
+                          ? '✓ Autorizado Kiwi'
+                          : kiwiStatus === 'exento'
+                          ? '✓ Exento (Nutrición)'
+                          : kiwiStatus === 'no_autorizado'
+                          ? '✕ No Autorizado Kiwi'
+                          : '⚠ Revisar Etiqueta'}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-[11px] bg-white/80 dark:bg-stone-900/70 p-2.5 rounded-lg border border-emerald-200/70 dark:border-emerald-800/60">
+                    <div>
+                      <span className="text-stone-400 block text-[10px] uppercase font-bold">
+                        Registro SAG:
+                      </span>
+                      <strong className="font-mono text-stone-900 dark:text-stone-100">
+                        {displaySag || 'No incluido'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-stone-400 block text-[10px] uppercase font-bold">
+                        Stock actual en Bodega:
+                      </span>
+                      <strong className="font-mono text-emerald-800 dark:text-emerald-300">
+                        {liveInsumoInBodega?.stockActual ?? qtyInput} {liveInsumoInBodega?.unidad || unidadInput}
+                      </strong>
                     </div>
                   </div>
 
+                  {/* Ajuste rápido opcional sin salir del escáner */}
+                  <div className="pt-1 border-t border-emerald-200/80 dark:border-emerald-800/60 space-y-2">
+                    <div className="text-[11px] font-bold text-stone-700 dark:text-stone-300">
+                      Ajustar cantidad ingresada, lote o vencimiento (opcional):
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-stone-500 mb-0.5">
+                          Cantidad que llegó
+                        </label>
+                        <NumericInput
+                          min="0.0001"
+                          value={qtyInput}
+                          onValueChange={setQtyInput}
+                          className="w-full p-1.5 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-xs tabular-nums dark:text-stone-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-stone-500 mb-0.5">
+                          Unidad
+                        </label>
+                        <select
+                          value={unidadInput}
+                          disabled={autoAction.mode === 'replenished'}
+                          onChange={(e) => setUnidadInput(e.target.value as FitoUnidad)}
+                          className="w-full p-1.5 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-xs disabled:opacity-60 dark:text-stone-100"
+                        >
+                          {UNIDADES_OPCIONES.map((u) => (
+                            <option key={u} value={u}>
+                              {u}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-stone-500 mb-0.5">
+                          Lote
+                        </label>
+                        <input
+                          type="text"
+                          value={loteInput}
+                          onChange={(e) => setLoteInput(e.target.value)}
+                          placeholder="Ej. L2409"
+                          className="w-full p-1.5 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg font-mono text-xs dark:text-stone-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-stone-500 mb-0.5">
+                          Vencimiento
+                        </label>
+                        <input
+                          type="text"
+                          value={vencimientoInput}
+                          onChange={(e) => setVencimientoInput(e.target.value)}
+                          placeholder="AAAA-MM o AAAA-MM-DD"
+                          className="w-full p-1.5 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg font-mono text-xs dark:text-stone-100"
+                        />
+                      </div>
+                    </div>
+
+                    {adjustSavedMsg && (
+                      <div className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
+                        {adjustSavedMsg}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleUndoAutoAction}
+                          className="px-2.5 py-1.5 rounded-lg border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Undo2 className="w-3.5 h-3.5" />
+                          Deshacer
+                        </button>
+                        {liveInsumoInBodega && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onEditExistingFromQr(liveInsumoInBodega, parsedResult);
+                              onClose();
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:bg-white dark:hover:bg-stone-800 font-bold cursor-pointer"
+                          >
+                            Editar Ficha
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleApplyInlineAdjustment}
+                          className="px-3 py-1.5 rounded-lg bg-stone-900 dark:bg-stone-700 hover:bg-stone-800 text-white font-bold cursor-pointer"
+                        >
+                          Guardar Ajuste
+                        </button>
+                        <button
+                          type="button"
+                          onClick={resetForNextScan}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-700 text-white font-bold cursor-pointer"
+                        >
+                          Escanear Otro
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : displayName ? (
+                /* Producto identificado pero el auto-ingreso está apagado o se deshizo */
+                <div className="p-3.5 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-stone-900 space-y-3">
+                  {undoneMessage && (
+                    <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-[11px] font-semibold">
+                      {undoneMessage}
+                    </div>
+                  )}
                   <div>
-                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
-                      Cantidad que llega ({parsedResult.matchedInsumo.unidad}, admite 2, 3 o más decimales):
-                    </label>
-                    <NumericInput
-                      min="0.0001"
-                      value={replenishAmount}
-                      onValueChange={setReplenishAmount}
-                      placeholder="ej. 2,985"
-                      className="w-full p-2 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-sm text-emerald-900 dark:text-emerald-200 tabular-nums"
-                    />
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      {parsedResult.matchedInsumo
+                        ? 'Producto Encontrado en Bodega'
+                        : 'Producto Fitosanitario Identificado'}
+                    </span>
+                    <h4 className="font-black text-sm text-stone-900 dark:text-stone-100">
+                      {displayName}
+                    </h4>
+                    {displayIngrediente && (
+                      <p className="text-[11px] text-emerald-800 dark:text-emerald-300 font-semibold">
+                        {displayIngrediente}
+                      </p>
+                    )}
+                    {displaySag && (
+                      <p className="text-[11px] text-stone-500 dark:text-stone-400 font-mono">
+                        {displaySag}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                        Cantidad que llega:
+                      </label>
+                      <NumericInput
+                        min="0.0001"
+                        value={qtyInput}
+                        onValueChange={setQtyInput}
+                        placeholder="ej. 5"
+                        className="w-full p-2 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-sm text-emerald-900 dark:text-emerald-200 tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                        Unidad:
+                      </label>
+                      <select
+                        value={unidadInput}
+                        disabled={Boolean(parsedResult.matchedInsumo)}
+                        onChange={(e) => setUnidadInput(e.target.value as FitoUnidad)}
+                        className="w-full p-2 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-xs dark:text-stone-100"
+                      >
+                        {UNIDADES_OPCIONES.map((u) => (
+                          <option key={u} value={u}>
+                            {u}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap justify-end gap-2 pt-1">
                     <button
                       type="button"
                       onClick={() => {
-                        onEditExistingFromQr(parsedResult.matchedInsumo!, parsedResult);
+                        if (parsedResult.matchedInsumo) {
+                          onEditExistingFromQr(parsedResult.matchedInsumo, parsedResult);
+                        } else {
+                          onCreateNewFromQr(parsedResult);
+                        }
                         onClose();
                       }}
                       className="px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-200 font-bold hover:bg-stone-50 dark:hover:bg-stone-800 cursor-pointer"
                     >
-                      Editar Ficha
+                      Abrir Ficha Completa
                     </button>
                     <button
                       type="button"
-                      disabled={replenishAmount === '' || Number(replenishAmount) <= 0}
-                      onClick={() => {
-                        onQuickReplenish(
-                          parsedResult.matchedInsumo!,
-                          Number(replenishAmount),
-                          parsedResult
-                        );
-                        onClose();
-                      }}
+                      disabled={qtyInput === '' || Number(qtyInput) <= 0}
+                      onClick={handleConfirmManualOrUnautoAdd}
                       className="px-4 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      Sumar al Stock
+                      {parsedResult.matchedInsumo
+                        ? 'Sumar Stock a Bodega'
+                        : 'Agregar a Bodega'}
                     </button>
                   </div>
                 </div>
               ) : (
-                <div className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 space-y-2.5">
-                  <p className="text-stone-600 dark:text-stone-300">
-                    Este código QR no coincide todavía con un envase registrado en tu bodega. Puedes crear el producto con estos datos pre-cargados y completar su ingrediente activo automáticamente.
-                  </p>
-                  <div className="flex justify-end gap-2">
+                /* Código numérico interno sin coincidencia en registro SAG ni web: asignación rápida una sola vez */
+                <div className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/25 space-y-3">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <h4 className="font-bold text-amber-950 dark:text-amber-100">
+                        Código interno sin registro público ({parsedResult.gtin || parsedResult.rawText})
+                      </h4>
+                      <p className="text-[11px] text-amber-900/85 dark:text-amber-200/85">
+                        Este código de barras numérico no figura publicado en SAG ni en catálogos web. Busca y asigna el producto una sola vez; quedará guardado para que en futuros escaneos se sume automáticamente.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="relative">
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                      Buscar producto en SAG Chile o escribir nombre comercial:
+                    </label>
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-2.5" />
+                      <input
+                        type="text"
+                        value={unknownQuery}
+                        onChange={(e) => {
+                          setUnknownQuery(e.target.value);
+                          setSelectedUnknownSag(null);
+                        }}
+                        placeholder="Ej. Switch, Nordox, Boronatrocalcita, Urea..."
+                        className="w-full pl-8 pr-3 py-2 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg text-xs font-semibold dark:text-stone-100"
+                      />
+                    </div>
+                    <SagAutocompleteList
+                      items={unknownSagResults}
+                      visible={Boolean(unknownQuery.trim().length >= 2 && !selectedUnknownSag)}
+                      isSearching={isSearchingUnknownSag}
+                      onSelect={(item) => {
+                        setSelectedUnknownSag(item);
+                        setUnknownQuery(item.nombreComercial);
+                        setUnknownSagResults([]);
+                      }}
+                    />
+                  </div>
+
+                  {selectedUnknownSag && (
+                    <div className="p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[11px]">
+                      <strong className="text-emerald-950 dark:text-emerald-100">
+                        {selectedUnknownSag.nombreComercial}
+                      </strong>{' '}
+                      <span className="font-mono text-stone-500">
+                        ({selectedUnknownSag.numeroRegistroFormateado})
+                      </span>
+                      <div className="text-emerald-800 dark:text-emerald-300">
+                        {selectedUnknownSag.ingredienteActivoFormateado}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                        Cantidad que llega:
+                      </label>
+                      <NumericInput
+                        min="0.0001"
+                        value={qtyInput}
+                        onValueChange={setQtyInput}
+                        className="w-full p-2 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-sm dark:text-stone-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                        Unidad:
+                      </label>
+                      <select
+                        value={unidadInput}
+                        onChange={(e) => setUnidadInput(e.target.value as FitoUnidad)}
+                        className="w-full p-2 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-xs dark:text-stone-100"
+                      >
+                        {UNIDADES_OPCIONES.map((u) => (
+                          <option key={u} value={u}>
+                            {u}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap justify-between gap-2 pt-1">
                     <button
                       type="button"
                       onClick={() => {
-                        onCreateNewFromQr(parsedResult);
+                        const kiwiPreview = unknownQuery.trim()
+                          ? evaluateAutorizacionKiwiPorTexto(unknownQuery.trim(), '', 'fungicida')
+                          : undefined;
+                        onCreateNewFromQr({
+                          ...parsedResult,
+                          nombreComercial:
+                            selectedUnknownSag?.nombreComercial || unknownQuery.trim() || undefined,
+                          numeroRegistroSAG: selectedUnknownSag?.numeroRegistroFormateado,
+                          ingredienteActivo: selectedUnknownSag?.ingredienteActivoFormateado,
+                          autorizadoKiwi: kiwiPreview?.autorizadoKiwi,
+                          estadoAutorizacionKiwi: kiwiPreview?.estadoAutorizacionKiwi,
+                        });
                         onClose();
                       }}
-                      className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-200 font-bold hover:bg-white dark:hover:bg-stone-800 cursor-pointer"
                     >
-                      <PackagePlus className="w-4 h-4" />
-                      Ingresar Producto con Datos del QR
+                      Editar Ficha Completa
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        (selectedUnknownSag?.nombreComercial || unknownQuery).trim().length < 2 ||
+                        qtyInput === '' ||
+                        Number(qtyInput) <= 0
+                      }
+                      onClick={handleSaveUnknownCodeToBodega}
+                      className="px-4 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <PackagePlus className="w-3.5 h-3.5" />
+                      Vincular y Agregar a Bodega
                     </button>
                   </div>
                 </div>

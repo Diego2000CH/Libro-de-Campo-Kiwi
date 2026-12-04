@@ -43,8 +43,12 @@ import {
 } from 'lucide-react';
 import { isInsumoStockBajoActivo } from '../utils/alertasHuerto';
 import { NumericInput } from './NumericInput';
-import { QrScannerModal } from './QrScannerModal';
-import type { ParsedAgroQrData } from '../utils/qrAgroParser';
+import {
+  QrScannerModal,
+  type QrAutoCreateResult,
+  type QrAutoReplenishResult,
+} from './QrScannerModal';
+import type { FitoUnidad, ParsedAgroQrData } from '../utils/qrAgroParser';
 import { roundAgroDecimal } from '../utils/numberPrecision';
 import { useAutoIngredienteActivo } from '../hooks/useAutoIngredienteActivo';
 import type { EstadoAutorizacionKiwi } from '../types/campo';
@@ -539,37 +543,105 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     setIsNewModalOpen(true);
   };
 
+  const VALID_CATEGORIAS_FITO = new Set<CategoriaFitosanitario>([
+    'herbicida',
+    'fungicida',
+    'acaricida',
+    'insecticida',
+    'coadyuvante',
+    'bactericida',
+    'bioestimulante',
+    'fitorregulador',
+    'fungicida_bactericida',
+    'elicitor_psa',
+    'enmienda',
+    'fertilizante',
+  ]);
+
+  const resolveQrCategoria = (scanned: ParsedAgroQrData): CategoriaFitosanitario => {
+    if (scanned.categoriaSugerida && VALID_CATEGORIAS_FITO.has(scanned.categoriaSugerida)) {
+      return scanned.categoriaSugerida;
+    }
+    if (selectedCategoria !== 'todos' && VALID_CATEGORIAS_FITO.has(selectedCategoria as CategoriaFitosanitario)) {
+      return selectedCategoria as CategoriaFitosanitario;
+    }
+    return 'fungicida';
+  };
+
+  const mergeCodigoQr = (existing: string | undefined, incoming: string | undefined): string | undefined => {
+    const cleanInc = (incoming || '').trim();
+    if (!cleanInc) return existing;
+    if (!existing || !existing.trim()) return cleanInc;
+    const parts = existing
+      .split(/[,\n|]+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (parts.includes(cleanInc)) return existing;
+    return [...parts.slice(-4), cleanInc].join(', ');
+  };
+
   const handleCreateNewFromQr = (scanned: ParsedAgroQrData) => {
-    const defaultCat = (selectedCategoria !== 'todos' ? selectedCategoria : 'fungicida') as CategoriaFitosanitario;
+    const defaultCat = resolveQrCategoria(scanned);
     const isNutricionExenta = defaultCat === 'fertilizante' || defaultCat === 'enmienda';
     const isSinCarenciaDefault = isNutricionExenta || defaultCat === 'coadyuvante' || defaultCat === 'bioestimulante';
     const hasExactDay = isFullDayDate(scanned.fechaElaboracion) || isFullDayDate(scanned.fechaVencimiento);
     setUsarDiaExacto(hasExactDay);
-    setIngredienteManualOverride(Boolean(scanned.ingredienteActivo));
-    setCarenciaManualOverride(false);
-    setCarenciaAutoDetected(false);
+    setIngredienteManualOverride(
+      Boolean(scanned.ingredienteActivo || scanned.composicionFertilizante)
+    );
+    setCarenciaManualOverride(typeof scanned.carenciaDias === 'number');
+    setCarenciaAutoDetected(typeof scanned.carenciaDias === 'number');
     setKiwiManualOverride(false);
     resetAutoIngrediente();
 
-    const kiwiEval = evaluateAutorizacionKiwiPorTexto(
-      scanned.nombreComercial || '',
-      scanned.ingredienteActivo || '',
-      defaultCat
-    );
+    const kiwiEval =
+      scanned.estadoAutorizacionKiwi
+        ? {
+            autorizadoKiwi: Boolean(scanned.autorizadoKiwi),
+            estadoAutorizacionKiwi: scanned.estadoAutorizacionKiwi,
+            autorizadoKiwiDetalle:
+              scanned.autorizadoKiwiDetalle ||
+              evaluateAutorizacionKiwiPorTexto(
+                scanned.nombreComercial || '',
+                scanned.ingredienteActivo || scanned.composicionFertilizante || '',
+                defaultCat
+              ).autorizadoKiwiDetalle,
+          }
+        : evaluateAutorizacionKiwiPorTexto(
+            scanned.nombreComercial || '',
+            scanned.ingredienteActivo || scanned.composicionFertilizante || '',
+            defaultCat
+          );
+
+    const carenciaDias =
+      typeof scanned.carenciaDias === 'number'
+        ? scanned.carenciaDias
+        : isSinCarenciaDefault
+        ? 0
+        : 7;
+    const reingresoHoras =
+      typeof scanned.reingresoHoras === 'number'
+        ? scanned.reingresoHoras
+        : isSinCarenciaDefault
+        ? 4
+        : 12;
 
     setFormFito({
       nombreComercial: scanned.nombreComercial || '',
       categoriaFito: defaultCat,
-      ingredienteActivo: scanned.ingredienteActivo || '',
+      ingredienteActivo: defaultCat === 'fertilizante' ? '' : (scanned.ingredienteActivo || ''),
       estadoFertilizante: 'granulado',
       solubilidadFertilizante: 'soluble',
-      composicionFertilizante: '',
+      composicionFertilizante:
+        defaultCat === 'fertilizante'
+          ? scanned.composicionFertilizante || scanned.ingredienteActivo || ''
+          : '',
       fechaElaboracion: scanned.fechaElaboracion
         ? hasExactDay
           ? toDayValue(scanned.fechaElaboracion)
           : toMonthValue(scanned.fechaElaboracion)
         : getCurrentYearMonth(),
-      sinVencimiento: false,
+      sinVencimiento: defaultCat === 'enmienda' && !scanned.fechaVencimiento,
       fechaVencimiento: scanned.fechaVencimiento
         ? hasExactDay
           ? toDayValue(scanned.fechaVencimiento)
@@ -586,15 +658,18 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         ? kiwiEval.autorizadoKiwiDetalle
         : 'Se evaluará automáticamente al ingresar o consultar el registro SAG.',
       fabricante: scanned.fabricante || '',
-      numeroRegistroSAG: scanned.numeroRegistroSAG || 'SAG ',
-      stockActual: 1,
+      numeroRegistroSAG: scanned.numeroRegistroSAG || (defaultCat === 'enmienda' ? 'Sin registro' : 'SAG '),
+      stockActual:
+        typeof scanned.cantidadSugerida === 'number' && scanned.cantidadSugerida > 0
+          ? scanned.cantidadSugerida
+          : 1,
       stockMinimo: 1,
-      unidad: 'Kg',
+      unidad: scanned.unidadSugerida || 'Kg',
       costoUnitarioCLP: 0,
       lote: scanned.lote || `LT-${new Date().getFullYear()}`,
-      tieneCarencia: !isSinCarenciaDefault,
-      periodoCarenciaDias: isSinCarenciaDefault ? 0 : 7,
-      tiempoReingresoHoras: isSinCarenciaDefault ? 4 : 12,
+      tieneCarencia: carenciaDias > 0,
+      periodoCarenciaDias: carenciaDias,
+      tiempoReingresoHoras: reingresoHoras,
       dosisRecomendadaHa: scanned.dosisRecomendadaHa || '1.0 kg/ha',
       ubicacionBodega: 'Bodega Químicos SAG - Estante A',
       observaciones: scanned.url ? `QR: ${scanned.url}` : '',
@@ -613,34 +688,195 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     }
   };
 
-  const handleQuickReplenishFromQr = (
+  const handleAutoCreateFromQr = (
+    scanned: ParsedAgroQrData,
+    initialQty: number,
+    unidad: FitoUnidad,
+    overrides?: { lote?: string; fechaVencimiento?: string }
+  ): QrAutoCreateResult => {
+    const defaultCat = resolveQrCategoria(scanned);
+    const isFert = defaultCat === 'fertilizante';
+    const isNutricionExenta = isFert || defaultCat === 'enmienda';
+    const isSinCarenciaDefault =
+      isNutricionExenta || defaultCat === 'coadyuvante' || defaultCat === 'bioestimulante';
+
+    const syncFallback = lookupCatalogoAgroquimico(
+      scanned.nombreComercial || '',
+      defaultCat,
+      fitosanitarios
+    );
+    const finalIngrediente = (
+      scanned.ingredienteActivo ||
+      syncFallback?.ingredienteActivo ||
+      ''
+    ).trim();
+    const finalComposicion = (
+      scanned.composicionFertilizante ||
+      syncFallback?.composicionFertilizante ||
+      syncFallback?.ingredienteActivo ||
+      finalIngrediente
+    ).trim();
+
+    const baseKiwi = evaluateAutorizacionKiwiPorTexto(
+      scanned.nombreComercial || '',
+      finalIngrediente || finalComposicion,
+      defaultCat
+    );
+    const kiwiResolved = scanned.estadoAutorizacionKiwi
+      ? {
+          autorizadoKiwi:
+            scanned.estadoAutorizacionKiwi === 'autorizado' ||
+            scanned.estadoAutorizacionKiwi === 'exento',
+          estadoAutorizacionKiwi: scanned.estadoAutorizacionKiwi,
+          autorizadoKiwiDetalle: scanned.autorizadoKiwiDetalle || baseKiwi.autorizadoKiwiDetalle,
+        }
+      : baseKiwi;
+
+    const carenciaDias =
+      typeof scanned.carenciaDias === 'number'
+        ? scanned.carenciaDias
+        : isSinCarenciaDefault
+        ? 0
+        : 7;
+    const reingresoHoras =
+      typeof scanned.reingresoHoras === 'number'
+        ? scanned.reingresoHoras
+        : isSinCarenciaDefault
+        ? 4
+        : 12;
+
+    const cleanStock = roundAgroDecimal(Math.max(0.0001, Number(initialQty) || 1), 4);
+    const cleanVenc = (overrides?.fechaVencimiento || scanned.fechaVencimiento || '').trim();
+    const cleanLote =
+      (overrides?.lote || scanned.lote || '').trim() || `LT-${new Date().getFullYear()}`;
+
+    const nuevo: InsumoInventario = {
+      id: `fito-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      nombreComercial: (scanned.nombreComercial || 'Producto Escaneado').trim(),
+      categoriaBodega: 'fitosanitario',
+      categoria: isFert ? 'fertilizante' : 'fitosanitario',
+      categoriaFito: defaultCat,
+      tipo: isFert ? 'fertilizante_suelo' : (defaultCat as any),
+      ingredienteActivo: isFert ? undefined : finalIngrediente,
+      estadoFertilizante: isFert ? 'granulado' : undefined,
+      solubilidadFertilizante: isFert ? 'soluble' : undefined,
+      composicionFertilizante: isFert ? finalComposicion : undefined,
+      fechaElaboracion: scanned.fechaElaboracion || getCurrentYearMonth(),
+      sinVencimiento: !cleanVenc,
+      fechaVencimiento: cleanVenc || undefined,
+      destinosUso: ['kiwi'],
+      autorizadoKiwi: kiwiResolved.autorizadoKiwi,
+      estadoAutorizacionKiwi: kiwiResolved.estadoAutorizacionKiwi,
+      autorizadoKiwiDetalle: kiwiResolved.autorizadoKiwiDetalle,
+      fabricante: scanned.fabricante || syncFallback?.fabricanteSugerido || 'Fabricante Agroquímico',
+      numeroRegistroSAG:
+        scanned.numeroRegistroSAG || syncFallback?.numeroRegistroSAG || (defaultCat === 'enmienda' ? 'Sin registro' : 'SAG'),
+      stockActual: cleanStock,
+      stockMinimo: 1,
+      unidad,
+      costoUnitarioCLP: 0,
+      lote: cleanLote,
+      tieneCarencia: carenciaDias > 0,
+      periodoCarenciaDias: carenciaDias,
+      tiempoReingresoHoras: reingresoHoras,
+      dosisRecomendadaHa: scanned.dosisRecomendadaHa || '',
+      ubicacionBodega: 'Bodega Químicos SAG - Estante A',
+      observaciones: scanned.url ? `QR: ${scanned.url}` : 'Ingresado automáticamente por escáner QR/Barras',
+      codigoQR: scanned.codigoQR?.trim() || undefined,
+      consumoHistoricoAcumulado: 0,
+    };
+
+    onAddInsumo(nuevo);
+    setRetroUpdateMessage(
+      `✓ Agregado por escáner a Bodega: ${nuevo.nombreComercial} (${cleanStock} ${nuevo.unidad}).`
+    );
+    return { createdInsumo: nuevo };
+  };
+
+  const handleAutoReplenishFromQr = (
     insumo: InsumoInventario,
     amount: number,
     scanned: ParsedAgroQrData
-  ) => {
-    if (!Number.isFinite(amount) || amount <= 0) return;
-    const nuevoStock = roundAgroDecimal(insumo.stockActual + amount, 4);
-    onUpdateInsumo({
+  ): QrAutoReplenishResult => {
+    const cleanAdded = roundAgroDecimal(Math.max(0.0001, Number(amount) || 1), 4);
+    const previousStock = insumo.stockActual;
+    const nuevoStock = roundAgroDecimal(previousStock + cleanAdded, 4);
+    const updated: InsumoInventario = {
       ...insumo,
       stockActual: nuevoStock,
-      codigoQR: scanned.codigoQR || insumo.codigoQR,
+      codigoQR: mergeCodigoQr(insumo.codigoQR, scanned.codigoQR),
       lote: scanned.lote || insumo.lote,
       fechaVencimiento:
         !insumo.fechaVencimiento && scanned.fechaVencimiento
           ? scanned.fechaVencimiento
           : insumo.fechaVencimiento,
+      sinVencimiento:
+        !insumo.fechaVencimiento && scanned.fechaVencimiento ? false : insumo.sinVencimiento,
+      numeroRegistroSAG:
+        (!insumo.numeroRegistroSAG || insumo.numeroRegistroSAG === 'SAG') && scanned.numeroRegistroSAG
+          ? scanned.numeroRegistroSAG
+          : insumo.numeroRegistroSAG,
+      ingredienteActivo:
+        !insumo.ingredienteActivo && scanned.ingredienteActivo
+          ? scanned.ingredienteActivo
+          : insumo.ingredienteActivo,
       alertaStockOculta: nuevoStock > (insumo.stockMinimo || 0) ? false : insumo.alertaStockOculta,
-    });
+    };
+    onUpdateInsumo(updated);
     setRetroUpdateMessage(
-      `✓ Stock actualizado por QR: +${amount} ${insumo.unidad} en ${insumo.nombreComercial} (Nuevo stock: ${nuevoStock} ${insumo.unidad}).`
+      `✓ Stock actualizado por escáner: +${cleanAdded} ${insumo.unidad} en ${insumo.nombreComercial} (Nuevo stock: ${nuevoStock} ${insumo.unidad}).`
     );
+    return {
+      updatedInsumo: updated,
+      previousStock,
+      addedAmount: cleanAdded,
+    };
+  };
+
+  const handleAutoUpdateFromQr = (
+    insumoId: string,
+    patch: {
+      stockActual?: number;
+      unidad?: FitoUnidad;
+      lote?: string;
+      fechaVencimiento?: string;
+      codigoQR?: string;
+    }
+  ) => {
+    const existing = inventario.find((i) => i.id === insumoId);
+    if (!existing) return;
+    const nextStock =
+      typeof patch.stockActual === 'number' && Number.isFinite(patch.stockActual)
+        ? roundAgroDecimal(Math.max(0, patch.stockActual), 4)
+        : existing.stockActual;
+    const nextVenc =
+      patch.fechaVencimiento !== undefined
+        ? patch.fechaVencimiento.trim() || undefined
+        : existing.fechaVencimiento;
+
+    onUpdateInsumo({
+      ...existing,
+      stockActual: nextStock,
+      unidad: patch.unidad || existing.unidad,
+      lote: patch.lote !== undefined ? patch.lote.trim() || existing.lote : existing.lote,
+      fechaVencimiento: nextVenc,
+      sinVencimiento: !nextVenc,
+      codigoQR: patch.codigoQR ? mergeCodigoQr(existing.codigoQR, patch.codigoQR) : existing.codigoQR,
+      alertaStockOculta:
+        nextStock > (existing.stockMinimo || 0) ? false : existing.alertaStockOculta,
+    });
+  };
+
+  const handleAutoUndoCreateFromQr = (insumoId: string) => {
+    onDeleteInsumo(insumoId);
+    setRetroUpdateMessage('Ingreso automático por escáner deshecho.');
   };
 
   const handleEditExistingFromQr = (insumo: InsumoInventario, scanned: ParsedAgroQrData) => {
     handleOpenEdit(insumo);
     setFormFito((prev) => ({
       ...prev,
-      codigoQR: scanned.codigoQR || prev.codigoQR,
+      codigoQR: mergeCodigoQr(prev.codigoQR, scanned.codigoQR) || '',
       lote: scanned.lote || prev.lote,
       fechaVencimiento: prev.fechaVencimiento || scanned.fechaVencimiento || '',
     }));
@@ -2555,12 +2791,15 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         </div>
       )}
 
-      {/* MODAL: Escáner QR de Productos Fitosanitarios */}
+      {/* MODAL: Escáner Universal QR / Códigos de Barras de Productos Fitosanitarios */}
       <QrScannerModal
         isOpen={isQrModalOpen}
         onClose={() => setIsQrModalOpen(false)}
         inventario={fitosanitarios}
-        onQuickReplenish={handleQuickReplenishFromQr}
+        onAutoCreateInsumo={handleAutoCreateFromQr}
+        onAutoReplenishInsumo={handleAutoReplenishFromQr}
+        onAutoUpdateInsumo={handleAutoUpdateFromQr}
+        onAutoUndoCreate={handleAutoUndoCreateFromQr}
         onCreateNewFromQr={handleCreateNewFromQr}
         onEditExistingFromQr={handleEditExistingFromQr}
       />
