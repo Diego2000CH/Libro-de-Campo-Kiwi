@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import * as webpush from 'web-push';
 import { eq } from 'drizzle-orm';
-import { db } from '../db/index.ts';
+import { db, isSqlConfigured, withSqlRetry } from '../db/index.ts';
 import { orchardSnapshots } from '../db/schema.ts';
 import { parseUvForecastResponse } from '../utils/uvAlertas.ts';
 
@@ -214,48 +214,50 @@ async function runDailyUvPushTick() {
     }
 
     // 2. Cargar targets persistidos en Cloud SQL (orchardSnapshots)
-    let sqlSnapshotIds = new Map<string, { id: number; stateJson: Record<string, unknown> }>();
-    try {
-      const rows = await db.select().from(orchardSnapshots);
-      for (const row of rows) {
-        const stateJson = (row.stateJson || {}) as Record<string, any>;
-        const uvCfg = stateJson.alertaUvConfig;
-        if (!uvCfg || uvCfg.habilitada === false || uvCfg.pushCelularHabilitado === false) {
-          continue;
+    const sqlSnapshotIds = new Map<string, { id: number; stateJson: Record<string, unknown> }>();
+    if (isSqlConfigured()) {
+      try {
+        const rows = await withSqlRetry(() => db.select().from(orchardSnapshots));
+        for (const row of rows) {
+          const stateJson = (row.stateJson || {}) as Record<string, any>;
+          const uvCfg = stateJson.alertaUvConfig;
+          if (!uvCfg || uvCfg.habilitada === false || uvCfg.pushCelularHabilitado === false) {
+            continue;
+          }
+          const subs = Array.isArray(uvCfg.pushSubscriptions) ? uvCfg.pushSubscriptions : [];
+          if (subs.length === 0) continue;
+
+          const key = `sql_${row.userId}`;
+          sqlSnapshotIds.set(key, { id: row.id, stateJson });
+
+          const lat =
+            uvCfg.usarUbicacionClima === false && typeof uvCfg.latitudPersonalizada === 'number'
+              ? uvCfg.latitudPersonalizada
+              : typeof row.latitud === 'number'
+              ? row.latitud
+              : -39.628593;
+          const lng =
+            uvCfg.usarUbicacionClima === false && typeof uvCfg.longitudPersonalizada === 'number'
+              ? uvCfg.longitudPersonalizada
+              : typeof row.longitud === 'number'
+              ? row.longitud
+              : -72.461085;
+
+          targetsByKey.set(key, {
+            uid: key,
+            fundoNombre: row.nombreFundo || 'Mi Huerto de Kiwis',
+            lat,
+            lng,
+            ubicacionNombre: uvCfg.ubicacionNombre || row.nombreFundo || 'Predio Georreferenciado',
+            horaEnvio: typeof uvCfg.horaEnvio === 'string' && uvCfg.horaEnvio ? uvCfg.horaEnvio : '08:00',
+            umbralMinimoUv: Number(uvCfg.umbralMinimoUv) || 0,
+            ultimaAlertaPushFecha: uvCfg.ultimaAlertaPushFecha || uvCfg.ultimaAlertaFecha,
+            subscriptions: subs,
+          });
         }
-        const subs = Array.isArray(uvCfg.pushSubscriptions) ? uvCfg.pushSubscriptions : [];
-        if (subs.length === 0) continue;
-
-        const key = `sql_${row.userId}`;
-        sqlSnapshotIds.set(key, { id: row.id, stateJson });
-
-        const lat =
-          uvCfg.usarUbicacionClima === false && typeof uvCfg.latitudPersonalizada === 'number'
-            ? uvCfg.latitudPersonalizada
-            : typeof row.latitud === 'number'
-            ? row.latitud
-            : -39.628593;
-        const lng =
-          uvCfg.usarUbicacionClima === false && typeof uvCfg.longitudPersonalizada === 'number'
-            ? uvCfg.longitudPersonalizada
-            : typeof row.longitud === 'number'
-            ? row.longitud
-            : -72.461085;
-
-        targetsByKey.set(key, {
-          uid: key,
-          fundoNombre: row.nombreFundo || 'Mi Huerto de Kiwis',
-          lat,
-          lng,
-          ubicacionNombre: uvCfg.ubicacionNombre || row.nombreFundo || 'Predio Georreferenciado',
-          horaEnvio: typeof uvCfg.horaEnvio === 'string' && uvCfg.horaEnvio ? uvCfg.horaEnvio : '08:00',
-          umbralMinimoUv: Number(uvCfg.umbralMinimoUv) || 0,
-          ultimaAlertaPushFecha: uvCfg.ultimaAlertaPushFecha || uvCfg.ultimaAlertaFecha,
-          subscriptions: subs,
-        });
+      } catch {
+        // Si Cloud SQL no está configurado localmente o está dormido, continuar con targets en memoria
       }
-    } catch {
-      // Si Cloud SQL no está configurado localmente, continuar con targets en memoria
     }
 
     for (const [key, target] of targetsByKey.entries()) {

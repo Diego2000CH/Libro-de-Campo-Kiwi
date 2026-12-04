@@ -435,6 +435,12 @@ export default function App() {
 
   const translateFirebaseAuthError = (err: unknown): string => {
     const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      return host
+        ? `El dominio "${host}" aún no está autorizado en Firebase Auth. Agrégalo en Firebase Console → Authentication → Settings → Authorized domains (o confirma la actualización de Firebase aquí).`
+        : 'Este dominio aún no está autorizado en Firebase Authentication (Authorized domains).';
+    }
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
       return 'Se cerró la ventana de Google antes de completar el ingreso.';
     }
@@ -1022,56 +1028,6 @@ export default function App() {
       .catch(() => false);
     return jsonBinOk ? 'synced' : 'error';
   };
-
-  // Auto-sincronización periódica con estación meteorológica local (si está habilitada)
-  useEffect(() => {
-    const cfg = explotacion.estacionMeteoConfig;
-    if (!cfg?.habilitada || !cfg?.autoSincronizar || !cfg.codigoEstacion) return;
-    const cleanCode = cfg.codigoEstacion.trim();
-    if (!/^[a-zA-Z0-9_-]{3,48}$/.test(cleanCode)) return;
-
-    let cancelled = false;
-    const pollStation = async () => {
-      try {
-        const res = await fetch('/api/weather-station/sync', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            stationCode: cleanCode,
-            provider: cfg.proveedor,
-            stationName: cfg.estacionNombre,
-          }),
-        });
-        if (!res.ok || cancelled) return;
-        const data = await res.json();
-        if (data?.reading?.clima && !cancelled) {
-          setClima((prev) => ({
-            ...prev,
-            ...data.reading.clima,
-            indiceUvActual: data.reading.clima.indiceUvActual ?? prev.indiceUvActual,
-            indiceUvMaximo: prev.indiceUvMaximo,
-            nivelRiesgoUv: prev.nivelRiesgoUv,
-            horaPicoUv: prev.horaPicoUv,
-          }));
-        }
-      } catch {
-        // Silencioso en segundo plano
-      }
-    };
-
-    void pollStation();
-    const intervalId = window.setInterval(pollStation, 180000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(intervalId);
-    };
-  }, [
-    explotacion.estacionMeteoConfig?.habilitada,
-    explotacion.estacionMeteoConfig?.autoSincronizar,
-    explotacion.estacionMeteoConfig?.codigoEstacion,
-    explotacion.estacionMeteoConfig?.proveedor,
-    explotacion.estacionMeteoConfig?.estacionNombre,
-  ]);
 
   // 2. GUARDADO AUTOMÁTICO EN LA NUBE (Debounce de 800ms)
   const isFirstSyncRef = useRef(true);

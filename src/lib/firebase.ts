@@ -6,26 +6,59 @@ import {
   getFirestore,
   initializeFirestore,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import appletFirebaseConfig from '../../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
+function cleanEnv(value: string | undefined): string {
+  return (value || '').trim();
+}
 
-// CRITICAL: Include firebaseConfig.firestoreDatabaseId for Enterprise Firestore.
+const envProjectId = cleanEnv(import.meta.env.VITE_FIREBASE_PROJECT_ID);
+const envApiKey = cleanEnv(import.meta.env.VITE_FIREBASE_API_KEY);
+const envAuthDomain = cleanEnv(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN);
+const envStorageBucket = cleanEnv(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET);
+const envMessagingSenderId = cleanEnv(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID);
+const envAppId = cleanEnv(import.meta.env.VITE_FIREBASE_APP_ID);
+const envDatabaseId = cleanEnv(import.meta.env.VITE_FIREBASE_DATABASE_ID);
+
+const useCustomEnvConfig = Boolean(envProjectId && envApiKey);
+
+const resolvedFirebaseConfig = useCustomEnvConfig
+  ? {
+      projectId: envProjectId,
+      apiKey: envApiKey,
+      authDomain: envAuthDomain || `${envProjectId}.firebaseapp.com`,
+      storageBucket: envStorageBucket || `${envProjectId}.firebasestorage.app`,
+      messagingSenderId: envMessagingSenderId,
+      appId: envAppId,
+      firestoreDatabaseId: envDatabaseId || '(default)',
+    }
+  : appletFirebaseConfig;
+
+const app = initializeApp({
+  apiKey: resolvedFirebaseConfig.apiKey,
+  authDomain: resolvedFirebaseConfig.authDomain,
+  projectId: resolvedFirebaseConfig.projectId,
+  storageBucket: resolvedFirebaseConfig.storageBucket,
+  messagingSenderId: resolvedFirebaseConfig.messagingSenderId,
+  appId: resolvedFirebaseConfig.appId,
+});
+
+const resolvedDatabaseId = (resolvedFirebaseConfig.firestoreDatabaseId || '').trim();
+const useNamedDatabase = Boolean(resolvedDatabaseId && resolvedDatabaseId !== '(default)');
+
+// CRITICAL: Include firestoreDatabaseId when targeting named/Enterprise databases.
 // Use experimentalForceLongPolling so WebChannel streaming does not fail behind proxies, iframes, or iOS Safari.
 export const db = (() => {
   try {
-    return initializeFirestore(
-      app,
-      {
-        experimentalForceLongPolling: true,
-      },
-      firebaseConfig.firestoreDatabaseId
-    );
+    return useNamedDatabase
+      ? initializeFirestore(app, { experimentalForceLongPolling: true }, resolvedDatabaseId)
+      : initializeFirestore(app, { experimentalForceLongPolling: true });
   } catch {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    return useNamedDatabase ? getFirestore(app, resolvedDatabaseId) : getFirestore(app);
   }
 })();
 
+export const activeFirebaseProjectId = resolvedFirebaseConfig.projectId;
 export const auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
 

@@ -3,6 +3,14 @@ import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 
 function resolveProjectId(): string | undefined {
+  const fromEnv = (
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.VITE_FIREBASE_PROJECT_ID ||
+    process.env.GOOGLE_CLOUD_PROJECT ||
+    ''
+  ).trim();
+  if (fromEnv) return fromEnv;
+
   try {
     const raw = fs.readFileSync(
       new URL('../../firebase-applet-config.json', import.meta.url),
@@ -11,9 +19,9 @@ function resolveProjectId(): string | undefined {
     const parsed = JSON.parse(raw) as { projectId?: string };
     if (parsed?.projectId) return parsed.projectId;
   } catch {
-    // Fallback to environment variable if config file is unavailable
+    // Fallback handled above
   }
-  return process.env.FIREBASE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT;
+  return undefined;
 }
 
 if (!getApps().length) {
