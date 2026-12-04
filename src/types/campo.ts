@@ -80,6 +80,18 @@ export interface ExplotacionAgricola {
   };
 }
 
+export interface MicroclimaAnualZona {
+  anio: number;
+  humedadPct?: number; // Humedad promedio / suelo calibrada (%)
+  tempMaxMediaC?: number; // Temperatura máxima promedio (°C)
+  tempPromedioC?: number; // Temperatura media (°C)
+  tempMinMediaC?: number; // Temperatura mínima promedio (°C)
+  riesgoApozamiento?: 'bajo' | 'medio' | 'alto';
+  riesgoEstresTermico?: 'bajo' | 'medio' | 'alto';
+  notas?: string;
+  fechaRegistro?: string;
+}
+
 export interface Parcela {
   id: string;
   nombre: string;
@@ -105,6 +117,7 @@ export interface Parcela {
   lng?: number;
   sectoresRiego?: (number | string)[]; // Soporte para más de un sector de riego destinado a un solo cuartel
   coordenadasPoligono: { lat: number; lng: number }[];
+  microclimaAnual?: MicroclimaAnualZona[];
   notas?: string;
 }
 
@@ -129,6 +142,8 @@ export type TipoLugarPredio =
   | 'oficina'
   | 'casa_patronal'
   | 'cuartel'
+  | 'zona_humeda'
+  | 'zona_calurosa'
   | 'otro';
 
 export interface LugarPredio {
@@ -140,6 +155,8 @@ export interface LugarPredio {
   lng: number;
   superficieHa?: number; // Para barbechos u otras zonas
   colorHex?: string;
+  coordenadasPoligono?: { lat: number; lng: number }[];
+  microclimaAnual?: MicroclimaAnualZona[];
 }
 
 export type MetodoRiego =

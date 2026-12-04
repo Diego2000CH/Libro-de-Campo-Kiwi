@@ -2623,6 +2623,12 @@ export default function App() {
           <ParcelasView
             parcelas={parcelas}
             lugares={lugares}
+            turnosRiego={turnosRiego}
+            registrosTermicos={registrosTermicos}
+            controlesHelada={controlesHelada}
+            eventualidades={eventualidades}
+            labores={labores}
+            climaActual={clima}
             mapsApiKey={mapsApiKey}
             mapsKeyLoading={mapsKeyLoading}
             mapsKeyError={mapsKeyError}

@@ -10,7 +10,34 @@ import {
   APILoadingStatus,
   MapMouseEvent,
 } from '@vis.gl/react-google-maps';
-import { Parcela, LugarPredio, TipoLugarPredio, SectorRiego, EstadoFenologicoCatalogo } from '../types/campo';
+import {
+  Parcela,
+  LugarPredio,
+  TipoLugarPredio,
+  SectorRiego,
+  EstadoFenologicoCatalogo,
+  TurnoRiego,
+  RegistroTermicoHuerto,
+  ControlHeladaRegistro,
+  EventualidadHuerto,
+  RegistroLabor,
+  ClimaCondiciones,
+  MicroclimaAnualZona,
+} from '../types/campo';
+import {
+  calcularMicroclimaAnual,
+  compararAniosMicroclima,
+  ComparativaZonaAnual,
+  ModoMapaMicroclima,
+  obtenerAniosMicroclima,
+  ZonaMicroclimaEvaluada,
+} from '../utils/microclimaMapa';
+import {
+  MicroclimaCalibracionModal,
+  MicroclimaComparativaSection,
+  MicroclimaMapLegendOverlay,
+  MicroclimaToolbar,
+} from './MicroclimaComparativaPanel';
 import { getStoredSectoresRiego, saveStoredSectoresRiego } from '../utils/storage';
 import {
   BBCH_SUGERENCIAS,
@@ -45,6 +72,12 @@ import {
 interface ParcelasViewProps {
   parcelas: Parcela[];
   lugares: LugarPredio[];
+  turnosRiego?: TurnoRiego[];
+  registrosTermicos?: RegistroTermicoHuerto[];
+  controlesHelada?: ControlHeladaRegistro[];
+  eventualidades?: EventualidadHuerto[];
+  labores?: RegistroLabor[];
+  climaActual?: ClimaCondiciones;
   mapsApiKey?: string;
   mapsKeyLoading?: boolean;
   mapsKeyError?: string | null;
@@ -240,6 +273,8 @@ const CATEGORIAS_LUGARES: { tipo: TipoLugarPredio; label: string; emoji: string;
   { tipo: 'punto_limpio', label: 'Punto Limpio / Triple Lavado SAG', emoji: '♻️', color: '#16a34a' },
   { tipo: 'comedor', label: 'Comedor y Servicios de Faena', emoji: '🍽️', color: '#e11d48' },
   { tipo: 'estacion_meteo', label: 'Estación Meteorológica', emoji: '🌦️', color: '#2563eb' },
+  { tipo: 'zona_humeda', label: 'Zona Húmeda / Bajo / Vertiente', emoji: '💧', color: '#0284c7' },
+  { tipo: 'zona_calurosa', label: 'Zona Calurosa / Exposición Norte', emoji: '🔥', color: '#ea580c' },
   { tipo: 'otro', label: 'Punto Personalizado', emoji: '📍', color: '#dc2626' }
 ];
 
@@ -610,7 +645,26 @@ const CuartelAdvancedMarker: React.FC<{
   onStartEditPolygon: (parcela: Parcela) => void;
   showInfo: boolean;
   canEdit?: boolean;
-}> = ({ parcela, sectoresDisponibles, isSelected, onSelect, onCloseInfo, onStartEditPolygon, showInfo, canEdit = true }) => {
+  microclimaActivo?: boolean;
+  modoMicroclima?: ModoMapaMicroclima;
+  zonaMicroclima?: ZonaMicroclimaEvaluada;
+  comparativaZona?: ComparativaZonaAnual;
+  onCalibrarMicroclima?: (zona: ZonaMicroclimaEvaluada) => void;
+}> = ({
+  parcela,
+  sectoresDisponibles,
+  isSelected,
+  onSelect,
+  onCloseInfo,
+  onStartEditPolygon,
+  showInfo,
+  canEdit = true,
+  microclimaActivo = false,
+  modoMicroclima = 'humedad',
+  zonaMicroclima,
+  comparativaZona,
+  onCalibrarMicroclima,
+}) => {
   const [markerRef, marker] = useAdvancedMarkerRef();
   const validPolyPoints = Array.isArray(parcela.coordenadasPoligono)
     ? parcela.coordenadasPoligono.filter((pt) => isValidLatLng(pt?.lat, pt?.lng))
@@ -635,23 +689,61 @@ const CuartelAdvancedMarker: React.FC<{
       ? formatSectorLabel(parcela.sectorRiegoNumero, sectoresDisponibles)
       : 'Sin sector asignado';
 
+  const activeColor =
+    microclimaActivo && zonaMicroclima
+      ? zonaMicroclima.colorActivoHex
+      : parcela.colorHex || '#059669';
+  const activeOpacity =
+    microclimaActivo && zonaMicroclima
+      ? isSelected
+        ? Math.min(0.7, zonaMicroclima.fillOpacity + 0.16)
+        : zonaMicroclima.fillOpacity
+      : isSelected
+      ? 0.42
+      : hasPolygon
+      ? 0.26
+      : 0.24;
+
+  const badgeIcon = microclimaActivo
+    ? modoMicroclima === 'humedad'
+      ? '💧'
+      : modoMicroclima === 'calor'
+      ? '🔥'
+      : '⚖️'
+    : '🥝';
+
+  const badgeMetricSuffix =
+    microclimaActivo && zonaMicroclima
+      ? modoMicroclima === 'humedad'
+        ? zonaMicroclima.humedadEstimadaPct !== null
+          ? ` · ${zonaMicroclima.humedadEstimadaPct}%`
+          : ' · s/d'
+        : modoMicroclima === 'calor'
+        ? zonaMicroclima.tempMaxMediaC !== null
+          ? ` · ${zonaMicroclima.tempMaxMediaC}°C`
+          : zonaMicroclima.indiceCalor !== null
+          ? ` · ${zonaMicroclima.indiceCalor}/100`
+          : ' · s/d'
+        : ` · H${zonaMicroclima.indiceHumedad ?? '—'}/C${zonaMicroclima.indiceCalor ?? '—'}`
+      : '';
+
   return (
     <>
       {hasPolygon ? (
         <OrchardPolygonOverlay
           paths={validPolyPoints}
-          color={parcela.colorHex || '#059669'}
-          fillOpacity={isSelected ? 0.42 : 0.26}
-          strokeWeight={isSelected ? 3 : 2}
+          color={activeColor}
+          fillOpacity={activeOpacity}
+          strokeWeight={isSelected ? 3.5 : microclimaActivo ? 2.5 : 2}
           onClick={onSelect}
         />
       ) : (
         <OrchardRadiusCircle
           center={markerPos}
           radius={radioM}
-          color={parcela.colorHex || '#059669'}
-          fillOpacity={isSelected ? 0.42 : 0.24}
-          strokeWeight={isSelected ? 3 : 1.8}
+          color={activeColor}
+          fillOpacity={activeOpacity}
+          strokeWeight={isSelected ? 3.5 : microclimaActivo ? 2.5 : 1.8}
           onClick={onSelect}
         />
       )}
@@ -662,16 +754,19 @@ const CuartelAdvancedMarker: React.FC<{
         title={`${parcela.codigoCuartel} · ${parcela.nombre}`}
       >
         <div
-          style={{ backgroundColor: parcela.colorHex || '#059669' }}
+          style={{ backgroundColor: activeColor }}
           className="px-2 py-0.5 rounded-full text-white font-black text-[11px] shadow-md border-2 border-white whitespace-nowrap inline-flex items-center gap-1 cursor-pointer"
         >
-          <span>🥝</span>
-          <span>{parcela.codigoCuartel || parcela.nombre}</span>
+          <span>{badgeIcon}</span>
+          <span>
+            {parcela.codigoCuartel || parcela.nombre}
+            {badgeMetricSuffix}
+          </span>
         </div>
       </AdvancedMarker>
 
       {showInfo && marker && (
-        <InfoWindow anchor={marker} onCloseClick={onCloseInfo} maxWidth={280}>
+        <InfoWindow anchor={marker} onCloseClick={onCloseInfo} maxWidth={300}>
           <div className="text-xs text-stone-800 space-y-1.5 p-0.5">
             <div className="font-black text-sm text-emerald-950">
               🥝 {parcela.codigoCuartel} · {parcela.nombre}
@@ -700,6 +795,49 @@ const CuartelAdvancedMarker: React.FC<{
             <div>
               <strong>Estado:</strong> {parcela.estadoActual}
             </div>
+
+            {microclimaActivo && zonaMicroclima && (
+              <div className="p-2 rounded-lg bg-stone-100 border border-stone-200 space-y-1">
+                <div className="font-bold text-stone-900 flex items-center justify-between gap-2">
+                  <span>Microclima Año {zonaMicroclima.anio}</span>
+                  <span className="text-[10px] font-mono text-stone-600">
+                    {zonaMicroclima.fuenteResumen}
+                  </span>
+                </div>
+                <div>
+                  <strong>Humedad:</strong> {zonaMicroclima.categoriaHumedad} (
+                  {zonaMicroclima.indiceHumedad ?? '—'}/100 · Riego{' '}
+                  {zonaMicroclima.riegoM3Ha.toLocaleString('es-CL')} m³/ha)
+                </div>
+                <div>
+                  <strong>Calor:</strong> {zonaMicroclima.categoriaCalor} (
+                  {zonaMicroclima.indiceCalor ?? '—'}/100
+                  {zonaMicroclima.tempMaxMediaC !== null ? ` · ${zonaMicroclima.tempMaxMediaC}°C máx` : ''})
+                </div>
+                {comparativaZona?.comparado && (
+                  <div className="text-[11px] text-stone-700 font-semibold">
+                    vs {comparativaZona.comparado.anio}: Hum{' '}
+                    {comparativaZona.deltaIndiceHumedad !== null
+                      ? `${comparativaZona.deltaIndiceHumedad > 0 ? '+' : ''}${comparativaZona.deltaIndiceHumedad}`
+                      : '—'}{' '}
+                    · Cal{' '}
+                    {comparativaZona.deltaIndiceCalor !== null
+                      ? `${comparativaZona.deltaIndiceCalor > 0 ? '+' : ''}${comparativaZona.deltaIndiceCalor}`
+                      : '—'}
+                  </div>
+                )}
+                {canEdit && onCalibrarMicroclima && (
+                  <button
+                    type="button"
+                    onClick={() => onCalibrarMicroclima(zonaMicroclima)}
+                    className="mt-1 px-2 py-1 bg-stone-900 hover:bg-stone-800 text-white rounded text-[10px] font-bold cursor-pointer"
+                  >
+                    Calibrar {zonaMicroclima.anio}
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="pt-1.5 border-t border-stone-200 flex items-center justify-between gap-2">
               <span className="text-[10px] text-stone-500">
                 📍 {markerPos.lat.toFixed(5)}, {markerPos.lng.toFixed(5)}
@@ -727,26 +865,58 @@ const LugarAdvancedMarker: React.FC<{
   showInfo: boolean;
   onSelect: () => void;
   onCloseInfo: () => void;
-}> = ({ lugar, catInfo, showInfo, onSelect, onCloseInfo }) => {
+  canEdit?: boolean;
+  zonaMicroclima?: ZonaMicroclimaEvaluada;
+  onCalibrarMicroclima?: (zona: ZonaMicroclimaEvaluada) => void;
+  onStartEditLugarPolygon?: (lugar: LugarPredio) => void;
+}> = ({
+  lugar,
+  catInfo,
+  showInfo,
+  onSelect,
+  onCloseInfo,
+  canEdit = true,
+  zonaMicroclima,
+  onCalibrarMicroclima,
+  onStartEditLugarPolygon,
+}) => {
   const [markerRef, marker] = useAdvancedMarkerRef();
-  if (!isValidLatLng(lugar.lat, lugar.lng)) return null;
-  const color = lugar.colorHex || catInfo.color;
+  const validPoly = Array.isArray(lugar.coordenadasPoligono)
+    ? lugar.coordenadasPoligono.filter((pt) => isValidLatLng(pt?.lat, pt?.lng))
+    : [];
+  const hasPolygon = validPoly.length >= 3;
+  const polyCenter = hasPolygon ? calcularCentroidePoligono(validPoly) : null;
+  const markerPos =
+    polyCenter ||
+    (isValidLatLng(lugar.lat, lugar.lng) ? { lat: lugar.lat, lng: lugar.lng } : null);
+  if (!markerPos) return null;
+
+  const color = zonaMicroclima ? zonaMicroclima.colorActivoHex : lugar.colorHex || catInfo.color;
+  const isMicroZone = lugar.tipo === 'zona_humeda' || lugar.tipo === 'zona_calurosa';
 
   return (
     <>
-      {lugar.superficieHa && lugar.superficieHa > 0 ? (
+      {hasPolygon ? (
+        <OrchardPolygonOverlay
+          paths={validPoly}
+          color={color}
+          fillOpacity={zonaMicroclima ? zonaMicroclima.fillOpacity : 0.34}
+          strokeWeight={2.5}
+          onClick={onSelect}
+        />
+      ) : lugar.superficieHa && lugar.superficieHa > 0 ? (
         <OrchardRadiusCircle
-          center={{ lat: lugar.lat, lng: lugar.lng }}
+          center={markerPos}
           radius={calcularRadioMetros(lugar.superficieHa)}
           color={color}
-          fillOpacity={0.28}
+          fillOpacity={zonaMicroclima ? zonaMicroclima.fillOpacity : 0.28}
           strokeWeight={2}
           onClick={onSelect}
         />
       ) : null}
       <AdvancedMarker
         ref={markerRef}
-        position={{ lat: lugar.lat, lng: lugar.lng }}
+        position={markerPos}
         onClick={onSelect}
         title={lugar.nombre}
       >
@@ -760,8 +930,8 @@ const LugarAdvancedMarker: React.FC<{
       </AdvancedMarker>
 
       {showInfo && marker && (
-        <InfoWindow anchor={marker} onCloseClick={onCloseInfo} maxWidth={250}>
-          <div className="text-xs text-stone-800 space-y-1 p-0.5">
+        <InfoWindow anchor={marker} onCloseClick={onCloseInfo} maxWidth={270}>
+          <div className="text-xs text-stone-800 space-y-1.5 p-0.5">
             <div className="font-black text-sm" style={{ color }}>
               {catInfo.emoji} {lugar.nombre}
             </div>
@@ -773,8 +943,47 @@ const LugarAdvancedMarker: React.FC<{
               </div>
             ) : null}
             <div className="text-stone-600">{lugar.descripcion || 'Sin descripción'}</div>
+
+            {zonaMicroclima && (
+              <div className="p-2 rounded-lg bg-stone-100 border border-stone-200 space-y-1">
+                <div className="font-bold text-stone-900">
+                  Microclima {zonaMicroclima.anio}
+                </div>
+                <div>
+                  <strong>Humedad:</strong> {zonaMicroclima.humedadEstimadaPct ?? '—'}% ·{' '}
+                  <strong>Calor:</strong>{' '}
+                  {zonaMicroclima.tempMaxMediaC !== null
+                    ? `${zonaMicroclima.tempMaxMediaC}°C`
+                    : `${zonaMicroclima.indiceCalor ?? '—'}/100`}
+                </div>
+              </div>
+            )}
+
+            {isMicroZone && canEdit && (
+              <div className="flex items-center gap-1.5 pt-1">
+                {zonaMicroclima && onCalibrarMicroclima && (
+                  <button
+                    type="button"
+                    onClick={() => onCalibrarMicroclima(zonaMicroclima)}
+                    className="px-2 py-1 bg-stone-900 text-white rounded text-[10px] font-bold cursor-pointer"
+                  >
+                    Calibrar Año
+                  </button>
+                )}
+                {onStartEditLugarPolygon && (
+                  <button
+                    type="button"
+                    onClick={() => onStartEditLugarPolygon(lugar)}
+                    className="px-2 py-1 bg-sky-700 text-white rounded text-[10px] font-bold cursor-pointer"
+                  >
+                    ✏️ {hasPolygon ? 'Editar Contorno' : 'Trazar Polígono'}
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="text-[10px] text-stone-400 pt-1">
-              📍 {lugar.lat.toFixed(5)}, {lugar.lng.toFixed(5)}
+              📍 {markerPos.lat.toFixed(5)}, {markerPos.lng.toFixed(5)}
             </div>
           </div>
         </InfoWindow>
@@ -786,6 +995,12 @@ const LugarAdvancedMarker: React.FC<{
 export const ParcelasView: React.FC<ParcelasViewProps> = ({
   parcelas,
   lugares,
+  turnosRiego = [],
+  registrosTermicos = [],
+  controlesHelada = [],
+  eventualidades = [],
+  labores = [],
+  climaActual,
   mapsApiKey,
   mapsKeyLoading = false,
   mapsKeyError = null,
@@ -837,13 +1052,129 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
   const [filtroCapa, setFiltroCapa] = useState<'todos' | 'cuarteles' | 'barbecho' | 'infraestructura' | 'riego'>('todos');
   const [focusTarget, setFocusTarget] = useState<{ lat: number; lng: number; ts: number } | null>(null);
 
+  // Capa Microclimática por Año (Zonas Húmedas / Calurosas + Comparativas)
+  const [capaMicroclimaActiva, setCapaMicroclimaActiva] = useState<boolean>(false);
+  const [modoMicroclima, setModoMicroclima] = useState<ModoMapaMicroclima>('humedad');
+  const [customAniosMicroclima, setCustomAniosMicroclima] = useState<number[]>([]);
+  const [anioMicroclima, setAnioMicroclima] = useState<number>(() => new Date().getFullYear());
+  const [anioCompararMicroclima, setAnioCompararMicroclima] = useState<number | null>(
+    () => new Date().getFullYear() - 1
+  );
+  const [calibrandoZona, setCalibrandoZona] = useState<ZonaMicroclimaEvaluada | null>(null);
+  const [isAddAnioModalOpen, setIsAddAnioModalOpen] = useState(false);
+  const [nuevoAnioInput, setNuevoAnioInput] = useState<string>(String(new Date().getFullYear() - 3));
+
+  const aniosDisponibles = useMemo(() => {
+    const base = obtenerAniosMicroclima({
+      parcelas,
+      lugares,
+      turnosRiego,
+      registrosTermicos,
+      controlesHelada,
+      eventualidades,
+      labores,
+    });
+    return Array.from(new Set([...base, ...customAniosMicroclima, anioMicroclima])).sort(
+      (a, b) => b - a
+    );
+  }, [
+    parcelas,
+    lugares,
+    turnosRiego,
+    registrosTermicos,
+    controlesHelada,
+    eventualidades,
+    labores,
+    customAniosMicroclima,
+    anioMicroclima,
+  ]);
+
+  const resumenMicroclimaBase = useMemo(
+    () =>
+      calcularMicroclimaAnual({
+        anio: anioMicroclima,
+        modo: modoMicroclima,
+        parcelas,
+        lugares,
+        turnosRiego,
+        registrosTermicos,
+        controlesHelada,
+        eventualidades,
+        labores,
+        climaActual,
+      }),
+    [
+      anioMicroclima,
+      modoMicroclima,
+      parcelas,
+      lugares,
+      turnosRiego,
+      registrosTermicos,
+      controlesHelada,
+      eventualidades,
+      labores,
+      climaActual,
+    ]
+  );
+
+  const resumenMicroclimaComparar = useMemo(() => {
+    if (!anioCompararMicroclima || anioCompararMicroclima === anioMicroclima) return null;
+    return calcularMicroclimaAnual({
+      anio: anioCompararMicroclima,
+      modo: modoMicroclima,
+      parcelas,
+      lugares,
+      turnosRiego,
+      registrosTermicos,
+      controlesHelada,
+      eventualidades,
+      labores,
+      climaActual,
+    });
+  }, [
+    anioCompararMicroclima,
+    anioMicroclima,
+    modoMicroclima,
+    parcelas,
+    lugares,
+    turnosRiego,
+    registrosTermicos,
+    controlesHelada,
+    eventualidades,
+    labores,
+    climaActual,
+  ]);
+
+  const comparativasMicroclima = useMemo(
+    () => compararAniosMicroclima(resumenMicroclimaBase, resumenMicroclimaComparar),
+    [resumenMicroclimaBase, resumenMicroclimaComparar]
+  );
+
+  const zonasMicroclimaPorId = useMemo(() => {
+    const dict: Record<string, ZonaMicroclimaEvaluada> = {};
+    resumenMicroclimaBase.zonas.forEach((z) => {
+      dict[z.id] = z;
+    });
+    return dict;
+  }, [resumenMicroclimaBase]);
+
+  const comparativasPorId = useMemo(() => {
+    const dict: Record<string, ComparativaZonaAnual> = {};
+    comparativasMicroclima.forEach((c) => {
+      dict[c.id] = c;
+    });
+    return dict;
+  }, [comparativasMicroclima]);
+
   // Coordenadas del último clic en el mapa
   const [clickedCoords, setClickedCoords] = useState<{ lat: number; lng: number } | null>(null);
 
   // Modo interactivo de dibujo / edición de polígonos irregulares en el mapa
   const [polygonEditorMode, setPolygonEditorMode] = useState<{
-    kind: 'new' | 'edit' | 'modal_edit';
+    kind: 'new' | 'edit' | 'modal_edit' | 'new_micro_zone' | 'edit_lugar_poly';
     parcelaId?: string;
+    lugarId?: string;
+    zoneTipo?: 'zona_humeda' | 'zona_calurosa';
     colorHex: string;
     nombreLabel: string;
   } | null>(null);
@@ -1087,11 +1418,109 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
     );
   };
 
+  // Iniciar Trazado de Sub-Zona Húmeda o Calurosa en el Mapa
+  const handleStartDemarcarZona = (
+    zoneTipo: 'zona_humeda' | 'zona_calurosa',
+    initialPoint?: { lat: number; lng: number }
+  ) => {
+    const color = zoneTipo === 'zona_humeda' ? '#0284c7' : '#ea580c';
+    const existingCount = lugares.filter((l) => l.tipo === zoneTipo).length + 1;
+    setActiveInfoId(null);
+    setClickedCoords(null);
+    setCapaMicroclimaActiva(true);
+    setModoMicroclima(zoneTipo === 'zona_humeda' ? 'humedad' : 'calor');
+    setSyncAreaWithPolygon(true);
+    setDraftPolygonPoints(initialPoint ? [initialPoint] : []);
+    setPolygonEditorMode({
+      kind: 'new_micro_zone',
+      zoneTipo,
+      colorHex: color,
+      nombreLabel:
+        zoneTipo === 'zona_humeda'
+          ? `Zona Húmeda ${existingCount}`
+          : `Zona Calurosa ${existingCount}`,
+    });
+  };
+
+  // Editar contorno de una sub-zona / lugar existente
+  const handleStartEditLugarPolygon = (lugar: LugarPredio) => {
+    setIsEditLugarOpen(false);
+    setIsAddLugarOpen(false);
+    setActiveInfoId(null);
+    setClickedCoords(null);
+    setSyncAreaWithPolygon(true);
+    const existingPoly =
+      Array.isArray(lugar.coordenadasPoligono) && lugar.coordenadasPoligono.length >= 3
+        ? lugar.coordenadasPoligono
+        : [];
+    setDraftPolygonPoints(existingPoly);
+    setPolygonEditorMode({
+      kind: 'edit_lugar_poly',
+      lugarId: lugar.id,
+      colorHex: lugar.colorHex || (lugar.tipo === 'zona_humeda' ? '#0284c7' : '#ea580c'),
+      nombreLabel: lugar.nombre,
+    });
+    const center =
+      (existingPoly.length >= 3 ? calcularCentroidePoligono(existingPoly) : null) ||
+      (isValidLatLng(lugar.lat, lugar.lng) ? { lat: lugar.lat, lng: lugar.lng } : null);
+    if (center) centrarMapa(center.lat, center.lng);
+  };
+
   // Guardar Polígono Trazado o Editado
   const handleConfirmPolygonEditor = () => {
     if (!polygonEditorMode || draftPolygonPoints.length < 3) return;
     const centroid = calcularCentroidePoligono(draftPolygonPoints) || orchardOrigin;
     const measuredHa = Number((calcularAreaPoligonoM2(draftPolygonPoints) / 10000).toFixed(2));
+
+    if (polygonEditorMode.kind === 'new_micro_zone') {
+      const zoneTipo = polygonEditorMode.zoneTipo || 'zona_humeda';
+      const isHum = zoneTipo === 'zona_humeda';
+      setEditingLugar(null);
+      setGpsFeedback(null);
+      setLugarForm({
+        id: `lug-${Date.now()}`,
+        nombre: polygonEditorMode.nombreLabel,
+        tipo: zoneTipo,
+        descripcion: isHum
+          ? `Sector húmedo / bajo demarcado (${anioMicroclima})`
+          : `Sector caluroso / alta exposición demarcado (${anioMicroclima})`,
+        lat: centroid.lat,
+        lng: centroid.lng,
+        superficieHa: measuredHa > 0 ? measuredHa : 0.4,
+        colorHex: polygonEditorMode.colorHex,
+        coordenadasPoligono: draftPolygonPoints,
+        microclimaAnual: [
+          {
+            anio: anioMicroclima,
+            humedadPct: isHum ? 85 : 34,
+            tempMaxMediaC: isHum ? 24.5 : 32.5,
+            riesgoApozamiento: isHum ? 'alto' : 'bajo',
+            riesgoEstresTermico: isHum ? 'bajo' : 'alto',
+            fechaRegistro: new Date().toISOString().split('T')[0],
+          },
+        ],
+      });
+      setPolygonEditorMode(null);
+      setDraftPolygonPoints([]);
+      setIsAddLugarOpen(true);
+      return;
+    }
+
+    if (polygonEditorMode.kind === 'edit_lugar_poly' && polygonEditorMode.lugarId) {
+      const target = lugares.find((l) => l.id === polygonEditorMode.lugarId);
+      if (target && onUpdateLugar) {
+        onUpdateLugar({
+          ...target,
+          coordenadasPoligono: draftPolygonPoints,
+          lat: centroid.lat,
+          lng: centroid.lng,
+          superficieHa: syncAreaWithPolygon && measuredHa > 0 ? measuredHa : target.superficieHa,
+        });
+      }
+      setPolygonEditorMode(null);
+      setDraftPolygonPoints([]);
+      return;
+    }
 
     if (polygonEditorMode.kind === 'new') {
       const nextNum = parcelas.length + 1;
@@ -1159,6 +1588,71 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
   const handleCancelPolygonEditor = () => {
     setPolygonEditorMode(null);
     setDraftPolygonPoints([]);
+  };
+
+  // Guardar calibración anual de microclima (en Cuartel o Zona Demarcada)
+  const handleSaveCalibracionMicroclima = (
+    zonaId: string,
+    origen: 'cuartel' | 'zona_demarcada',
+    registro: MicroclimaAnualZona
+  ) => {
+    const upsertAnual = (list: MicroclimaAnualZona[] | undefined): MicroclimaAnualZona[] => {
+      const prev = Array.isArray(list) ? list : [];
+      const idx = prev.findIndex((item) => Number(item.anio) === Number(registro.anio));
+      if (idx >= 0) {
+        return prev.map((item, i) => (i === idx ? { ...item, ...registro } : item));
+      }
+      return [...prev, registro];
+    };
+
+    if (origen === 'cuartel') {
+      const target = parcelas.find((p) => p.id === zonaId);
+      if (target) {
+        onUpdateParcela({
+          ...target,
+          microclimaAnual: upsertAnual(target.microclimaAnual),
+        });
+      }
+    } else {
+      const targetLug = lugares.find((l) => l.id === zonaId);
+      if (targetLug && onUpdateLugar) {
+        onUpdateLugar({
+          ...targetLug,
+          microclimaAnual: upsertAnual(targetLug.microclimaAnual),
+        });
+      }
+    }
+
+    setAnioMicroclima(registro.anio);
+    setCustomAniosMicroclima((prev) => (prev.includes(registro.anio) ? prev : [...prev, registro.anio]));
+    setCalibrandoZona(null);
+  };
+
+  const handleVerZonaEnMapa = (zonaId: string, origen: 'cuartel' | 'zona_demarcada') => {
+    if (origen === 'cuartel') {
+      const p = parcelas.find((x) => x.id === zonaId);
+      if (!p) return;
+      setSelectedParcelaId(p.id);
+      setActiveInfoId(p.id);
+      const polyCenter =
+        Array.isArray(p.coordenadasPoligono) && p.coordenadasPoligono.length >= 3
+          ? calcularCentroidePoligono(p.coordenadasPoligono)
+          : null;
+      const center =
+        polyCenter ||
+        (isValidLatLng(p.lat, p.lng) ? { lat: Number(p.lat), lng: Number(p.lng) } : null);
+      if (center) centrarMapa(center.lat, center.lng);
+    } else {
+      const l = lugares.find((x) => x.id === zonaId);
+      if (!l) return;
+      setActiveInfoId(l.id);
+      const polyCenter =
+        Array.isArray(l.coordenadasPoligono) && l.coordenadasPoligono.length >= 3
+          ? calcularCentroidePoligono(l.coordenadasPoligono)
+          : null;
+      const center = polyCenter || (isValidLatLng(l.lat, l.lng) ? { lat: l.lat, lng: l.lng } : null);
+      if (center) centrarMapa(center.lat, center.lng);
+    }
   };
 
   // Abrir Modal para Crear Cuartel
@@ -1643,6 +2137,22 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
           </div>
         </div>
 
+        {/* Barra de Mapa Climático por Año (Activable / Desactivable) */}
+        <MicroclimaToolbar
+          activa={capaMicroclimaActiva}
+          onToggleActiva={() => setCapaMicroclimaActiva((prev) => !prev)}
+          modo={modoMicroclima}
+          onChangeModo={setModoMicroclima}
+          anio={anioMicroclima}
+          aniosDisponibles={aniosDisponibles}
+          onChangeAnio={setAnioMicroclima}
+          anioComparar={anioCompararMicroclima}
+          onChangeAnioComparar={setAnioCompararMicroclima}
+          canEdit={canEdit}
+          onStartDemarcarZona={(tipo) => handleStartDemarcarZona(tipo)}
+          onOpenAgregarAnio={() => setIsAddAnioModalOpen(true)}
+        />
+
         {/* Visualizador del Mapa Oficial Google Maps Platform */}
         <div className="relative w-full h-[520px] bg-stone-900">
           {mapsApiKey ? (
@@ -1687,6 +2197,11 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
                         isSelected={selectedParcelaId === p.id}
                         showInfo={activeInfoId === p.id}
                         canEdit={canEdit}
+                        microclimaActivo={capaMicroclimaActiva}
+                        modoMicroclima={modoMicroclima}
+                        zonaMicroclima={zonasMicroclimaPorId[p.id]}
+                        comparativaZona={comparativasPorId[p.id]}
+                        onCalibrarMicroclima={(z) => setCalibrandoZona(z)}
                         onSelect={() => {
                           if (polygonEditorMode) return;
                           setSelectedParcelaId(p.id);
@@ -1706,9 +2221,17 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
                   />
                 )}
 
-                {/* 2. Puntos Importantes del Predio */}
+                {/* 2. Puntos Importantes del Predio & Zonas Climáticas Demarcadas */}
                 {lugCoords
                   .filter((lug) => {
+                    if (polygonEditorMode?.kind === 'edit_lugar_poly' && polygonEditorMode.lugarId === lug.id) {
+                      return false;
+                    }
+                    const isMicroZone = lug.tipo === 'zona_humeda' || lug.tipo === 'zona_calurosa';
+                    if (isMicroZone) {
+                      // Solo mostrar las subzonas climáticas cuando el mapa climático esté activo
+                      return capaMicroclimaActiva;
+                    }
                     if (filtroCapa === 'cuarteles') return false;
                     if (filtroCapa === 'barbecho') return lug.tipo === 'barbecho';
                     if (filtroCapa === 'infraestructura') {
@@ -1726,12 +2249,19 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
                       emoji: '📍',
                       color: lug.colorHex || '#dc2626',
                     };
+                    const isMicroZone = lug.tipo === 'zona_humeda' || lug.tipo === 'zona_calurosa';
                     return (
                       <LugarAdvancedMarker
                         key={lug.id}
                         lugar={lug}
                         catInfo={catInfo}
                         showInfo={activeInfoId === lug.id}
+                        canEdit={canEdit}
+                        zonaMicroclima={
+                          capaMicroclimaActiva && isMicroZone ? zonasMicroclimaPorId[lug.id] : undefined
+                        }
+                        onCalibrarMicroclima={(z) => setCalibrandoZona(z)}
+                        onStartEditLugarPolygon={handleStartEditLugarPolygon}
                         onSelect={() => {
                           if (!polygonEditorMode) setActiveInfoId(lug.id);
                         }}
@@ -1788,6 +2318,17 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
             </div>
           )}
 
+          {/* Leyenda Flotante del Mapa Climático cuando está activo */}
+          {capaMicroclimaActiva && !polygonEditorMode && !clickedCoords && (
+            <div className="absolute bottom-3 left-3 z-20 pointer-events-none">
+              <MicroclimaMapLegendOverlay
+                modo={modoMicroclima}
+                anio={anioMicroclima}
+                anioComparar={anioCompararMicroclima}
+              />
+            </div>
+          )}
+
           {/* Panel Flotante de Dibujo / Edición Dinámica de Polígono */}
           {polygonEditorMode && (
             <div className="absolute bottom-3 left-3 right-3 z-30 bg-stone-900/95 dark:bg-black/75 text-white p-3.5 rounded-2xl border border-emerald-500/50 shadow-2xl backdrop-blur-md space-y-2.5 text-xs">
@@ -1802,7 +2343,7 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
                   <div>
                     <div className="font-black text-sm flex items-center gap-2 flex-wrap">
                       <span>
-                        {polygonEditorMode.kind === 'new'
+                        {polygonEditorMode.kind === 'new' || polygonEditorMode.kind === 'new_micro_zone'
                           ? `Trazando Polígono: ${polygonEditorMode.nombreLabel}`
                           : `Editando Contorno: ${polygonEditorMode.nombreLabel}`}
                       </span>
@@ -1816,7 +2357,7 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
                   </div>
                 </div>
 
-                {polygonEditorMode.kind === 'edit' && (
+                {(polygonEditorMode.kind === 'edit' || polygonEditorMode.kind === 'edit_lugar_poly') && (
                   <label className="flex items-center gap-1.5 text-[11px] text-emerald-200 font-semibold shrink-0 cursor-pointer bg-stone-800/80 px-2.5 py-1.5 rounded-lg border border-stone-700">
                     <input
                       type="checkbox"
@@ -1879,6 +2420,8 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
                     <span>
                       {polygonEditorMode.kind === 'new'
                         ? 'Finalizar y Crear Cuartel'
+                        : polygonEditorMode.kind === 'new_micro_zone'
+                        ? 'Finalizar y Guardar Zona'
                         : 'Guardar Polígono'}
                     </span>
                   </button>
@@ -1907,6 +2450,20 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
                   className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold cursor-pointer transition-colors"
                 >
                   ✏️ Iniciar Polígono Desde Aquí
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStartDemarcarZona('zona_humeda', clickedCoords)}
+                  className="px-3 py-1.5 bg-sky-700 hover:bg-sky-600 text-white rounded-lg text-xs font-bold cursor-pointer transition-colors"
+                >
+                  💧 Demarcar Zona Húmeda
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStartDemarcarZona('zona_calurosa', clickedCoords)}
+                  className="px-3 py-1.5 bg-orange-700 hover:bg-orange-600 text-white rounded-lg text-xs font-bold cursor-pointer transition-colors"
+                >
+                  🔥 Demarcar Zona Calurosa
                 </button>
                 <button
                   type="button"
@@ -1949,10 +2506,23 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
             <span>🚜 Taller</span>
           </div>
           <span className="text-[10px] text-stone-400">
-            Usa «Trazar Polígono de Cuartel» para marcar la forma exacta de terrenos irregulares.
+            Usa «Trazar Polígono de Cuartel» o activa «Mapa Húmedo / Caluroso» para demarcar zonas por año.
           </span>
         </div>
       </div>
+
+      {/* PANEL COMPARATIVO DE ZONAS HÚMEDAS Y CALUROSAS POR AÑO */}
+      {capaMicroclimaActiva && (
+        <MicroclimaComparativaSection
+          resumenBase={resumenMicroclimaBase}
+          resumenComparar={resumenMicroclimaComparar}
+          comparativas={comparativasMicroclima}
+          modo={modoMicroclima}
+          canEdit={canEdit}
+          onCalibrarZona={(z) => setCalibrandoZona(z)}
+          onVerZonaEnMapa={handleVerZonaEnMapa}
+        />
+      )}
 
       {/* LISTA DE PUNTOS IMPORTANTES DEL PREDIO (Lugares) */}
       <div className="p-5 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs space-y-4">
@@ -3360,6 +3930,74 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* MODAL CALIBRACIÓN MICROCLIMA ANUAL */}
+      {calibrandoZona && (
+        <MicroclimaCalibracionModal
+          zona={calibrandoZona}
+          anioInicial={anioMicroclima}
+          onClose={() => setCalibrandoZona(null)}
+          onSave={handleSaveCalibracionMicroclima}
+        />
+      )}
+
+      {/* MODAL AGREGAR AÑO HISTÓRICO / FUTURO AL MAPA CLIMÁTICO */}
+      {isAddAnioModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-stone-900/60 dark:bg-black/75 backdrop-blur-xs">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const yr = Math.round(Number(nuevoAnioInput));
+              if (Number.isFinite(yr) && yr >= 1990 && yr <= 2100) {
+                setCustomAniosMicroclima((prev) => (prev.includes(yr) ? prev : [...prev, yr]));
+                setAnioMicroclima(yr);
+                setIsAddAnioModalOpen(false);
+              }
+            }}
+            className="bg-white dark:bg-stone-900 rounded-2xl shadow-xl w-full max-w-xs border border-stone-200 dark:border-stone-800 p-5 space-y-3 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-sm text-stone-900 dark:text-stone-100">
+                Agregar Año al Comparador
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsAddAnioModalOpen(false)}
+                className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-[11px] text-stone-500 dark:text-stone-400">
+              Ingresa un año histórico o temporada para visualizar y registrar sus zonas húmedas o calurosas.
+            </p>
+            <input
+              type="number"
+              min={1990}
+              max={2100}
+              value={nuevoAnioInput}
+              onChange={(e) => setNuevoAnioInput(e.target.value)}
+              className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold dark:text-stone-100"
+              required
+            />
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setIsAddAnioModalOpen(false)}
+                className="px-3 py-1.5 border border-stone-300 dark:border-stone-700 rounded-lg font-semibold text-stone-700 dark:text-stone-300 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-600 text-white font-bold rounded-lg cursor-pointer"
+              >
+                Agregar Año
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
