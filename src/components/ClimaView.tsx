@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   ClimaCondiciones,
+  CondicionHorasFrio,
   EventualidadHuerto,
   ExplotacionAgricola,
   Parcela,
+  RegistroTermicoHuerto,
   TipoEventualidad
 } from '../types/campo';
 import {
@@ -53,6 +55,7 @@ import {
   getDefaultSeasonalKc,
   resolveClimaKc,
 } from '../utils/evapotranspiracion';
+import { TablaTelemetriaClimaticaPanel } from './TablaTelemetriaClimaticaPanel';
 
 interface ClimaViewProps {
   clima: ClimaCondiciones;
@@ -71,6 +74,8 @@ interface ClimaViewProps {
   onDeleteEventualidad?: (id: string) => void;
   canEdit?: boolean;
   onNavigateControlHeladas?: () => void;
+  horasFrio?: CondicionHorasFrio;
+  registrosTermicos?: RegistroTermicoHuerto[];
 }
 
 const TIPOS_EVENTUALIDAD: TipoEventualidad[] = [
@@ -158,7 +163,9 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
   onUpdateEventualidad,
   onDeleteEventualidad,
   canEdit = true,
-  onNavigateControlHeladas
+  onNavigateControlHeladas,
+  horasFrio,
+  registrosTermicos = [],
 }) => {
   const [localClima, setLocalClima] = useState<ClimaCondiciones>(climaProp);
   const clima = canEdit ? climaProp : localClima;
@@ -1538,6 +1545,19 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* TABLA HISTÓRICA DE DÍAS ANTERIORES, TELEMETRÍA HORARIA/DIARIA Y EXPORTACIÓN EXCEL */}
+      <TablaTelemetriaClimaticaPanel
+        lat={coords.lat}
+        lng={coords.lng}
+        ubicacionNombre={ubicacionNombre}
+        horasFrio={horasFrio}
+        registrosTermicos={registrosTermicos}
+        kcOverride={kcActual}
+        defaultModo="horario"
+        defaultPreset="ayer"
+        titulo="Tabla de Datos Climáticos y Días Anteriores"
+      />
 
       {/* BITÁCORA ANUAL DE EVENTUALIDADES CLIMÁTICAS (HELADAS, GRANIZO, TEMPORALES) */}
       <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs overflow-hidden">

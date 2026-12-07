@@ -2793,6 +2793,7 @@ export default function App() {
             onDeleteEstadoFenologicoCustom={handleDeleteEstadoFenologicoCustom}
             activeUserName={activeUser?.nombre}
             canEdit={canEditTab(activeUser, 'fenologia')}
+            explotacion={explotacion}
           />
         )}
 
@@ -2905,6 +2906,8 @@ export default function App() {
             )}
             canEdit={canEditTab(activeUser, 'clima')}
             onNavigateControlHeladas={() => setActiveTab('heladas')}
+            horasFrio={horasFrio}
+            registrosTermicos={registrosTermicos}
           />
         )}
 

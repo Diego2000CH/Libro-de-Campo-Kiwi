@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ClimaCondiciones,
   CondicionHorasFrio,
   EstadoFenologicoCatalogo,
+  ExplotacionAgricola,
   Parcela,
   PeriodicidadRegistroTermico,
   RegistroPolinizacion,
@@ -20,6 +21,7 @@ import {
   sumarRegistrosTermicos,
 } from '../utils/agroClimaCalculos';
 import {
+  addDaysISO,
   getChileTodayISO,
   recalcularRegistrosAutoParaVentanas,
 } from '../utils/autoTermicaHuerto';
@@ -32,10 +34,14 @@ import {
   parseEstadoFenologicoTexto,
   resolveEstadoEtapa,
 } from '../utils/fenologiaHelper';
+import { resolveOrchardGeoLocation } from '../utils/uvAlertas';
+import { resolveClimaKc } from '../utils/evapotranspiracion';
 import { GraficosTermicosHuerto } from './GraficosTermicosHuerto';
+import { TablaTelemetriaClimaticaPanel } from './TablaTelemetriaClimaticaPanel';
 import {
   Calendar,
   CheckCircle2,
+  Clock,
   CloudSun,
   Flame,
   Pencil,
@@ -77,6 +83,7 @@ interface HorasFrioFenologiaViewProps {
   onDeletePolinizacion: (id: string) => void;
   activeUserName?: string;
   canEdit?: boolean;
+  explotacion?: ExplotacionAgricola;
 }
 
 export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
@@ -105,13 +112,18 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
   onUpdatePolinizacion,
   onDeletePolinizacion,
   canEdit = true,
+  explotacion,
 }) => {
   const [subTab, setSubTab] = useState<'horas_frio' | 'fenologia' | 'polinizacion'>('horas_frio');
   const [isEditHFOpen, setIsEditHFOpen] = useState(false);
   const [isRegTermicoOpen, setIsRegTermicoOpen] = useState(false);
   const [editingRegId, setEditingRegId] = useState<string | null>(null);
   const [filtroTablaTermica, setFiltroTablaTermica] = useState<'todos' | PeriodicidadRegistroTermico>('todos');
+  const [fechaFiltroDesde, setFechaFiltroDesde] = useState<string>('');
+  const [fechaFiltroHasta, setFechaFiltroHasta] = useState<string>('');
   const [mostrarTodosRegistros, setMostrarTodosRegistros] = useState(false);
+  const [telemetryFocusDate, setTelemetryFocusDate] = useState<{ date: string; ts: number } | null>(null);
+  const telemetrySectionRef = useRef<HTMLDivElement | null>(null);
 
   const [isNewFenologiaOpen, setIsNewFenologiaOpen] = useState(false);
   const [editingFenId, setEditingFenId] = useState<string | null>(null);
@@ -135,6 +147,24 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
   );
 
   const todayISO = () => getChileTodayISO();
+
+  const orchardGeo = useMemo(
+    () => resolveOrchardGeoLocation(explotacion, parcelas),
+    [explotacion, parcelas]
+  );
+
+  const kcActualClima = useMemo(
+    () => (clima ? resolveClimaKc(clima).kc : undefined),
+    [clima]
+  );
+
+  const handleVerHoraAHoraDia = (fechaIso: string) => {
+    if (!fechaIso) return;
+    setTelemetryFocusDate({ date: fechaIso, ts: Date.now() });
+    setTimeout(() => {
+      telemetrySectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
 
   const totalHa = parcelas.reduce((acc, p) => acc + (p.superficieHa || 0), 0);
 
@@ -739,13 +769,20 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
   const registrosFiltrados = useMemo(() => {
     return registrosTermicos
       .filter((r) => filtroTablaTermica === 'todos' || r.periodicidad === filtroTablaTermica)
+      .filter((r) => {
+        const rIni = r.fechaInicio || '';
+        const rFin = r.fechaFin || r.fechaInicio || '';
+        if (fechaFiltroDesde && rFin && rFin < fechaFiltroDesde) return false;
+        if (fechaFiltroHasta && rIni && rIni > fechaFiltroHasta) return false;
+        return true;
+      })
       .slice()
       .sort(
         (a, b) =>
           (b.fechaInicio || '').localeCompare(a.fechaInicio || '') ||
           (b.fechaFin || b.fechaInicio || '').localeCompare(a.fechaFin || a.fechaInicio || '')
       );
-  }, [registrosTermicos, filtroTablaTermica]);
+  }, [registrosTermicos, filtroTablaTermica, fechaFiltroDesde, fechaFiltroHasta]);
 
   const formatFechaBonita = (iso?: string) => {
     if (!iso) return '—';
@@ -1036,38 +1073,121 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
 
           {/* Tabla de Registros Térmicos (Siempre Editables) */}
           <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs overflow-hidden">
-            <div className="p-4 border-b border-stone-200 dark:border-stone-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="font-extrabold text-sm text-stone-900 dark:text-stone-100">
-                  Bitácora de Horas Frío y Grados Día ({registrosFiltrados.length} registros)
-                </h3>
-                <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                  Todos los registros diarios, semanales y mensuales se pueden editar o corregir en cualquier momento.
-                </p>
+            <div className="p-4 border-b border-stone-200 dark:border-stone-800 flex flex-col gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-extrabold text-sm text-stone-900 dark:text-stone-100">
+                    Bitácora de Horas Frío y Grados Día ({registrosFiltrados.length} registros)
+                  </h3>
+                  <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                    Filtra días anteriores, revisa el acumulado diario o presiona «Hora a Hora» para ver todas las variables meteorológicas de esa jornada.
+                  </p>
+                </div>
+
+                <div className="inline-flex bg-stone-100 dark:bg-stone-800 p-1 rounded-xl border border-stone-200 dark:border-stone-800 text-[11px] font-bold self-start sm:self-auto">
+                  {(
+                    [
+                      { id: 'todos', label: 'Todos' },
+                      { id: 'diario', label: 'Diarios' },
+                      { id: 'semanal', label: 'Semanales' },
+                      { id: 'mensual', label: 'Mensuales' },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setFiltroTablaTermica(f.id)}
+                      className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
+                        filtroTablaTermica === f.id
+                          ? 'bg-emerald-800 text-white shadow-2xs'
+                          : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              <div className="inline-flex bg-stone-100 dark:bg-stone-800 p-1 rounded-xl border border-stone-200 dark:border-stone-800 text-[11px] font-bold">
-                {(
-                  [
-                    { id: 'todos', label: 'Todos' },
-                    { id: 'diario', label: 'Diarios' },
-                    { id: 'semanal', label: 'Semanales' },
-                    { id: 'mensual', label: 'Mensuales' },
-                  ] as const
-                ).map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setFiltroTablaTermica(f.id)}
-                    className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
-                      filtroTablaTermica === f.id
-                        ? 'bg-emerald-800 text-white shadow-2xs'
-                        : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
+              {/* Filtros rápidos de días anteriores y rango personalizado */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-100 dark:border-stone-800/80 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-bold text-stone-500 dark:text-stone-400 mr-0.5">Días anteriores:</span>
+                  {[
+                    {
+                      label: 'Ayer',
+                      apply: () => {
+                        const ayer = addDaysISO(todayISO(), -1);
+                        setFechaFiltroDesde(ayer);
+                        setFechaFiltroHasta(ayer);
+                      },
+                    },
+                    {
+                      label: 'Últimos 7 días',
+                      apply: () => {
+                        const hoy = todayISO();
+                        setFechaFiltroDesde(addDaysISO(hoy, -6));
+                        setFechaFiltroHasta(hoy);
+                      },
+                    },
+                    {
+                      label: 'Últimos 30 días',
+                      apply: () => {
+                        const hoy = todayISO();
+                        setFechaFiltroDesde(addDaysISO(hoy, -29));
+                        setFechaFiltroHasta(hoy);
+                      },
+                    },
+                    {
+                      label: 'Toda la bitácora',
+                      apply: () => {
+                        setFechaFiltroDesde('');
+                        setFechaFiltroHasta('');
+                      },
+                    },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={preset.apply}
+                      className="px-2.5 py-1 rounded-lg bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-700 dark:text-stone-200 font-semibold border border-stone-200 dark:border-stone-700 cursor-pointer transition-colors"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <label className="text-stone-500 dark:text-stone-400 font-semibold">Desde</label>
+                  <input
+                    type="date"
+                    value={fechaFiltroDesde}
+                    onChange={(e) => setFechaFiltroDesde(e.target.value)}
+                    className="px-2 py-1 rounded-lg bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 font-mono text-[11px]"
+                    aria-label="Filtrar bitácora desde fecha"
+                  />
+                  <label className="text-stone-500 dark:text-stone-400 font-semibold">Hasta</label>
+                  <input
+                    type="date"
+                    value={fechaFiltroHasta}
+                    onChange={(e) => setFechaFiltroHasta(e.target.value)}
+                    className="px-2 py-1 rounded-lg bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 font-mono text-[11px]"
+                    aria-label="Filtrar bitácora hasta fecha"
+                  />
+                  {(fechaFiltroDesde || fechaFiltroHasta) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFechaFiltroDesde('');
+                        setFechaFiltroHasta('');
+                      }}
+                      className="p-1 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 cursor-pointer"
+                      title="Limpiar filtro de fechas"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -1096,7 +1216,7 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
                       <th className="px-4 py-3 text-right">Grados Día (°D)</th>
                       <th className="px-4 py-3">Ventanas</th>
                       <th className="px-4 py-3">Notas / Fuente</th>
-                      {canEdit && <th className="px-4 py-3 text-right">Acciones</th>}
+                      <th className="px-4 py-3 text-right">Acciones</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
@@ -1169,47 +1289,60 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
                             )}
                             <span className="line-clamp-2">{reg.observaciones || '—'}</span>
                           </td>
-                          {canEdit && (
-                            <td className="px-4 py-3 text-right">
-                              <div className="inline-flex items-center gap-1">
+                          <td className="px-4 py-3 text-right">
+                            <div className="inline-flex items-center gap-1">
+                              {reg.fechaInicio && (
                                 <button
                                   type="button"
-                                  onClick={() => handleOpenEditRegTermico(reg)}
-                                  className="p-1.5 text-stone-500 dark:text-stone-400 hover:text-emerald-800 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 rounded-lg cursor-pointer"
-                                  title="Editar registro"
+                                  onClick={() => handleVerHoraAHoraDia(reg.fechaInicio)}
+                                  className="px-2 py-1 text-[10px] font-bold text-blue-800 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/60 border border-blue-200 dark:border-blue-800 rounded-lg inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                  title={`Ver detalle hora a hora de ${reg.fechaInicio}`}
                                 >
-                                  <Pencil className="w-3.5 h-3.5" />
+                                  <Clock className="w-3 h-3" />
+                                  <span>Hora a Hora</span>
                                 </button>
-                                {confirmDeleteKey === delKey ? (
-                                  <div className="inline-flex items-center gap-1 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/80 rounded-lg px-1.5 py-0.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeleteRegTermico(reg.id)}
-                                      className="px-2 py-0.5 bg-rose-700 hover:bg-rose-800 text-white font-bold rounded text-[10px] cursor-pointer"
-                                    >
-                                      Eliminar
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmDeleteKey(null)}
-                                      className="px-1.5 py-0.5 text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100 font-semibold text-[10px] cursor-pointer"
-                                    >
-                                      No
-                                    </button>
-                                  </div>
-                                ) : (
+                              )}
+                              {canEdit && (
+                                <>
                                   <button
                                     type="button"
-                                    onClick={() => setConfirmDeleteKey(delKey)}
-                                    className="p-1.5 text-stone-400 hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-lg cursor-pointer"
-                                    title="Eliminar registro"
+                                    onClick={() => handleOpenEditRegTermico(reg)}
+                                    className="p-1.5 text-stone-500 dark:text-stone-400 hover:text-emerald-800 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 rounded-lg cursor-pointer"
+                                    title="Editar registro"
                                   >
-                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <Pencil className="w-3.5 h-3.5" />
                                   </button>
-                                )}
-                              </div>
-                            </td>
-                          )}
+                                  {confirmDeleteKey === delKey ? (
+                                    <div className="inline-flex items-center gap-1 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/80 rounded-lg px-1.5 py-0.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteRegTermico(reg.id)}
+                                        className="px-2 py-0.5 bg-rose-700 hover:bg-rose-800 text-white font-bold rounded text-[10px] cursor-pointer"
+                                      >
+                                        Eliminar
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteKey(null)}
+                                        className="px-1.5 py-0.5 text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100 font-semibold text-[10px] cursor-pointer"
+                                      >
+                                        No
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteKey(delKey)}
+                                      className="p-1.5 text-stone-400 hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-lg cursor-pointer"
+                                      title="Eliminar registro"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          </td>
                         </tr>
                       );
                     })}
@@ -1235,6 +1368,22 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
                 )}
               </div>
             )}
+          </div>
+
+          {/* Detalle Horario y Diario de Días Anteriores (Telemetría Completa + Exportar Excel) */}
+          <div ref={telemetrySectionRef} className="scroll-mt-4">
+            <TablaTelemetriaClimaticaPanel
+              lat={orchardGeo.lat}
+              lng={orchardGeo.lng}
+              ubicacionNombre={orchardGeo.nombre || 'Huerto'}
+              horasFrio={safeHF}
+              registrosTermicos={registrosTermicos}
+              kcOverride={kcActualClima}
+              defaultModo="horario"
+              defaultPreset="ayer"
+              focusDateRequest={telemetryFocusDate}
+              titulo="Detalle Horario y Diario de Días Anteriores (Frío, °D y Telemetría)"
+            />
           </div>
 
           {/* Escala de Etapas Kiwi Hayward por Grados Día + Etapas Adicionales */}
