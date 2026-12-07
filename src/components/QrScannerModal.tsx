@@ -621,6 +621,24 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
         return;
       }
 
+      if (
+        data?.permissionDenied ||
+        resp.status === 403 ||
+        /PERMISSION_DENIED|ACCESS_DENIED|API_KEY_INVALID|API_KEY_SERVICE_BLOCKED/i.test(
+          `${String(data?.error || '')} ${String(data?.details || '')}`
+        )
+      ) {
+        setPhotoError(
+          'Permiso denegado en la API de análisis visual (PERMISSION_DENIED en generativelanguage.googleapis.com). Revisa la clave GEMINI_API_KEY en Settings → Secrets (asegúrate de que esté habilitada para Gemini API y sin restricciones de dominio HTTP). Mientras tanto, busca el producto abajo en el Registro Oficial SAG Chile.'
+        );
+        setParsedResult({
+          ...baseParsed,
+          resolvedBy: 'no_identificado',
+          needsServerLookup: false,
+        });
+        return;
+      }
+
       if (!resp.ok) {
         setServerRetryKind('photo');
         setPhotoError(
@@ -770,7 +788,17 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       const data = await resp.json().catch(() => ({}));
       if (mySession !== scanSessionRef.current) return;
 
-      if (data?.busy) {
+      if (
+        data?.permissionDenied ||
+        resp.status === 403 ||
+        /PERMISSION_DENIED|ACCESS_DENIED|API_KEY_INVALID|API_KEY_SERVICE_BLOCKED/i.test(
+          `${String(data?.error || '')} ${String(data?.details || '')}`
+        )
+      ) {
+        setPhotoError(
+          'Permiso denegado al consultar la IA externa (PERMISSION_DENIED en generativelanguage.googleapis.com). Revisa la clave GEMINI_API_KEY en Settings → Secrets. Mientras tanto, puedes buscar el producto abajo en el Registro Oficial SAG Chile.'
+        );
+      } else if (data?.busy) {
         setServerRetryKind('qr');
       }
 

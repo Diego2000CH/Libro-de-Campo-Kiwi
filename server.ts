@@ -28,6 +28,7 @@ import {
 } from './src/lib/pushServer.ts';
 import {
   identificarProductoPorFotoWithGemini,
+  isPermissionOrKeyError,
   lookupIngredienteActivoWithGemini,
   resolveQrAgroWithGemini,
   type ServerQrResolveResult,
@@ -598,6 +599,14 @@ async function startServer() {
       });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Error consultando ingrediente activo';
+      if (isPermissionOrKeyError(error)) {
+        return res.status(403).json({
+          ok: false,
+          permissionDenied: true,
+          error: 'GEMINI_PERMISSION_DENIED',
+          details: message,
+        });
+      }
       if (
         message === 'GEMINI_API_KEY_NOT_CONFIGURED' ||
         message.includes('503') ||
@@ -1033,12 +1042,29 @@ async function startServer() {
       // 1. Verificar primero en el registro oficial SAG por N° SAG o nombre candidato
       let sagMatch = await findSagMatchFlexible(nombreHint || '', numeroRegistroSAG);
 
-      // 2. Si el código contiene URL pública segura, seguir redirecciones públicas y extraer título/metadatos
+      // 2. Si el código contiene URL pública segura, seguir redirecciones públicas y extraer título/metadatos + slug de URL
       let pageMeta: { pageTitle?: string; pageSnippet?: string; finalUrl?: string } = {};
       if (rawUrl && !sagMatch) {
         pageMeta = await peekPublicUrlMetadata(rawUrl);
         if (pageMeta.pageTitle) {
           sagMatch = await findSagMatchFlexible(pageMeta.pageTitle, numeroRegistroSAG);
+        }
+        if (!sagMatch) {
+          try {
+            const parsedUrlObj = new URL(pageMeta.finalUrl || rawUrl);
+            const pathParts = parsedUrlObj.pathname
+              .split('/')
+              .map((s) => decodeURIComponent(s).trim())
+              .filter(Boolean);
+            const lastSlug = (pathParts[pathParts.length - 1] || '')
+              .replace(/\.(html?|php|aspx|pdf)$/i, '')
+              .replace(/[-_]+/g, ' ');
+            if (lastSlug.length >= 3) {
+              sagMatch = await findSagMatchFlexible(lastSlug, numeroRegistroSAG);
+            }
+          } catch {
+            // URL no parseable como slug
+          }
         }
       }
 
@@ -1198,6 +1224,14 @@ async function startServer() {
       });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Error resolviendo código QR';
+      if (isPermissionOrKeyError(error)) {
+        return res.status(403).json({
+          ok: false,
+          permissionDenied: true,
+          error: 'GEMINI_PERMISSION_DENIED',
+          details: message,
+        });
+      }
       res.status(500).json({ ok: false, error: message });
     }
   });
@@ -1367,6 +1401,14 @@ async function startServer() {
         error instanceof Error ? error.message : 'Error analizando foto del producto';
       if (message === 'GEMINI_API_KEY_NOT_CONFIGURED') {
         return res.json({ ok: false, missingKey: true, fallback: true, error: message });
+      }
+      if (isPermissionOrKeyError(error)) {
+        return res.status(403).json({
+          ok: false,
+          permissionDenied: true,
+          error: 'GEMINI_PERMISSION_DENIED',
+          details: message,
+        });
       }
       if (
         message.includes('503') ||

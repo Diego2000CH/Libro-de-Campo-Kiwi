@@ -15,12 +15,14 @@ export interface ServerIngredienteLookupResult {
 const lookupCache = new Map<string, ServerIngredienteLookupResult>();
 
 let aiClient: GoogleGenAI | null = null;
+let aiClientKey = '';
 let googleSearchCooldownUntilMs = 0;
 
 function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
   if (!apiKey) return null;
-  if (!aiClient) {
+  if (!aiClient || aiClientKey !== apiKey) {
+    aiClientKey = apiKey;
     aiClient = new GoogleGenAI({
       apiKey,
       httpOptions: {
@@ -49,6 +51,20 @@ export function isQuotaOrRateLimitError(err: unknown): boolean {
     msg.includes('resource_exhausted') ||
     msg.includes('quota') ||
     msg.includes('rate limit')
+  );
+}
+
+export function isPermissionOrKeyError(err: unknown): boolean {
+  const msg = getErrorMessage(err).toLowerCase();
+  return (
+    msg.includes('permission_denied') ||
+    msg.includes('access_denied') ||
+    msg.includes('api_key_invalid') ||
+    msg.includes('api_key_service_blocked') ||
+    msg.includes('api key not valid') ||
+    msg.includes('"code":403') ||
+    msg.includes('status: 403') ||
+    msg.includes('"code":401')
   );
 }
 
@@ -193,6 +209,9 @@ REGLAS CRÍTICAS ANTI-FALSOS-POSITIVOS (MUY ESTRICTAS):
       })
     );
   } catch (err) {
+    if (isPermissionOrKeyError(err)) {
+      throw err;
+    }
     if (Date.now() >= googleSearchCooldownUntilMs) {
       try {
         const groundedRes = await ai.models.generateContent({
@@ -617,8 +636,12 @@ REGLAS:
       })
     );
   } catch (err) {
-    // Si falla el esquema estructurado por formato de respuesta (no por saturación), intentar sin responseSchema
-    if (!isTransientModelBusyError(err) && !isQuotaOrRateLimitError(err)) {
+    // Si falla el esquema estructurado por formato de respuesta (no por saturación ni permisos), intentar sin responseSchema
+    if (
+      !isTransientModelBusyError(err) &&
+      !isQuotaOrRateLimitError(err) &&
+      !isPermissionOrKeyError(err)
+    ) {
       rawResponse = await generateWithBackoff(() =>
         ai.models.generateContent({
           model: 'gemini-4-hydrogen',
