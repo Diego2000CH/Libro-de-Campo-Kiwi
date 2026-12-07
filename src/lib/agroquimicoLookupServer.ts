@@ -17,12 +17,15 @@ const lookupCache = new Map<string, ServerIngredienteLookupResult>();
 let aiClient: GoogleGenAI | null = null;
 let aiClientKey = '';
 let googleSearchCooldownUntilMs = 0;
+const dailyQuotaCooldownUntilByModel = new Map<string, number>();
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
   if (!apiKey) return null;
   if (!aiClient || aiClientKey !== apiKey) {
     aiClientKey = apiKey;
+    dailyQuotaCooldownUntilByModel.clear();
+    googleSearchCooldownUntilMs = 0;
     aiClient = new GoogleGenAI({
       apiKey,
       httpOptions: {
@@ -51,6 +54,18 @@ export function isQuotaOrRateLimitError(err: unknown): boolean {
     msg.includes('resource_exhausted') ||
     msg.includes('quota') ||
     msg.includes('rate limit')
+  );
+}
+
+export function isDailyQuotaExceededError(err: unknown): boolean {
+  const msg = getErrorMessage(err).toLowerCase();
+  if (!isQuotaOrRateLimitError(err)) return false;
+  return (
+    msg.includes('generaterequestsperday') ||
+    msg.includes('per day') ||
+    msg.includes('freetier') ||
+    msg.includes('free_tier') ||
+    msg.includes('quota exceeded for metric')
   );
 }
 
@@ -87,25 +102,46 @@ async function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const GEMINI_MODEL_PRIORITY = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+
 async function generateWithBackoff(
-  fn: () => Promise<{ text?: string }>,
-  maxAttempts = 3
+  fn: (model: string) => Promise<{ text?: string }>,
+  models: readonly string[] = GEMINI_MODEL_PRIORITY
 ): Promise<string> {
+  const now = Date.now();
+  const eligible = models.filter((m) => (dailyQuotaCooldownUntilByModel.get(m) ?? 0) <= now);
+  const candidates = eligible.length > 0 ? eligible : [...models];
+
   let lastErr: unknown;
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    try {
-      const res = await fn();
-      return (res.text ?? '{}').trim();
-    } catch (err) {
-      lastErr = err;
-      const shouldRetry = isTransientModelBusyError(err) || isQuotaOrRateLimitError(err);
-      if (!shouldRetry || attempt >= maxAttempts) {
-        throw err;
+  let dailyQuotaErr: unknown;
+  for (const model of candidates) {
+    const maxAttempts = 2;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        const res = await fn(model);
+        return (res.text ?? '{}').trim();
+      } catch (err) {
+        lastErr = err;
+        if (isPermissionOrKeyError(err)) {
+          throw err;
+        }
+        // Si es cuota diaria agotada (429 FreeTier/RPD), marcar cooldown 15 min y pasar al siguiente modelo
+        if (isDailyQuotaExceededError(err)) {
+          dailyQuotaErr = err;
+          dailyQuotaCooldownUntilByModel.set(model, Date.now() + 15 * 60 * 1000);
+          break;
+        }
+        const shouldRetrySameModel =
+          (isTransientModelBusyError(err) || isQuotaOrRateLimitError(err)) && attempt < maxAttempts;
+        if (shouldRetrySameModel) {
+          await sleep(650);
+          continue;
+        }
+        break;
       }
-      await sleep(attempt === 1 ? 750 : 1800);
     }
   }
-  throw lastErr;
+  throw lastErr ?? dailyQuotaErr;
 }
 
 function extractJsonObject(raw: string): Record<string, unknown> {
@@ -177,9 +213,9 @@ REGLAS CRÍTICAS ANTI-FALSOS-POSITIVOS (MUY ESTRICTAS):
 
   let rawText = '{}';
   try {
-    rawText = await generateWithBackoff(() =>
+    rawText = await generateWithBackoff((model) =>
       ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model,
         contents: prompt,
         config: {
           responseMimeType: 'application/json',
@@ -209,7 +245,7 @@ REGLAS CRÍTICAS ANTI-FALSOS-POSITIVOS (MUY ESTRICTAS):
       })
     );
   } catch (err) {
-    if (isPermissionOrKeyError(err)) {
+    if (isPermissionOrKeyError(err) || isDailyQuotaExceededError(err)) {
       throw err;
     }
     if (Date.now() >= googleSearchCooldownUntilMs) {
@@ -520,11 +556,11 @@ REGLAS ESTRICTAS:
 
   let rawResponse = '';
 
-  // 1. Resolución directa rápida con gemini-4-hydrogen JSON estructurado
+  // 1. Resolución directa rápida con fallback entre modelos Gemini
   try {
-    rawResponse = await generateWithBackoff(() =>
+    rawResponse = await generateWithBackoff((model) =>
       ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model,
         contents: prompt,
         config: {
           responseMimeType: 'application/json',
@@ -533,7 +569,10 @@ REGLAS ESTRICTAS:
       })
     );
   } catch (err) {
-    if (isTransientModelBusyError(err) || isQuotaOrRateLimitError(err)) {
+    if (isQuotaOrRateLimitError(err)) {
+      throw err;
+    }
+    if (isTransientModelBusyError(err)) {
       return { identificado: false, busy: true };
     }
     throw err;
@@ -544,12 +583,13 @@ REGLAS ESTRICTAS:
   // 2. Solo si no se pudo identificar (ej. GTIN numérico opaco) y search no está en cooldown, intentar Google Search
   if (!resObj.identificado && Date.now() >= googleSearchCooldownUntilMs) {
     try {
-      const grounded = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: { tools: [{ googleSearch: {} }] },
-      });
-      const groundedText = (grounded.text ?? '').trim();
+      const groundedText = await generateWithBackoff((model) =>
+        ai.models.generateContent({
+          model,
+          contents: prompt,
+          config: { tools: [{ googleSearch: {} }] },
+        })
+      );
       if (groundedText) {
         const groundedObj = parseQrOrPhotoPayload(groundedText);
         if (groundedObj.identificado && groundedObj.nombreComercial) {
@@ -625,9 +665,9 @@ REGLAS:
 
   let rawResponse = '{}';
   try {
-    rawResponse = await generateWithBackoff(() =>
+    rawResponse = await generateWithBackoff((model) =>
       ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model,
         contents: { parts: [imagePart, textPart] },
         config: {
           responseMimeType: 'application/json',
@@ -636,15 +676,15 @@ REGLAS:
       })
     );
   } catch (err) {
-    // Si falla el esquema estructurado por formato de respuesta (no por saturación ni permisos), intentar sin responseSchema
+    // Si falla el esquema estructurado por formato de respuesta (no por saturación, cuota ni permisos), intentar sin responseSchema
     if (
       !isTransientModelBusyError(err) &&
       !isQuotaOrRateLimitError(err) &&
       !isPermissionOrKeyError(err)
     ) {
-      rawResponse = await generateWithBackoff(() =>
+      rawResponse = await generateWithBackoff((model) =>
         ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
+          model,
           contents: { parts: [imagePart, textPart] },
         })
       );

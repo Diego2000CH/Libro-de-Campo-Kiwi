@@ -257,6 +257,8 @@ function exportCanvasAsJpegDataUrl(
   out.height = h;
   const ctx = out.getContext('2d');
   if (!ctx) return sourceCanvas.toDataURL('image/jpeg', 0.82);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, w, h);
   ctx.drawImage(sourceCanvas, 0, 0, w, h);
   let dataUrl = out.toDataURL('image/jpeg', quality);
   if (dataUrl.length > 4_000_000) {
@@ -598,7 +600,19 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
 
       if (data?.missingKey) {
         setPhotoError(
-          'El servidor no tiene configurada la clave de análisis visual. Puedes buscar el producto abajo en el Registro SAG Chile.'
+          'El servidor no tiene configurada la clave de IA visual y no se logró leer texto suficiente en la foto. Acerca la etiqueta o busca el producto abajo en el Registro SAG Chile.'
+        );
+        setParsedResult({
+          ...baseParsed,
+          resolvedBy: 'no_identificado',
+          needsServerLookup: false,
+        });
+        return;
+      }
+
+      if (data?.quotaExceeded) {
+        setPhotoError(
+          'Se alcanzó el límite diario gratuito de la IA visual (cuota 429) y no se pudo leer automáticamente el envase. Revisa o actualiza a una clave con facturación en Settings → Secrets, o enfoca bien de frente el nombre comercial / N° SAG para detectarlo por lectura directa.'
         );
         setParsedResult({
           ...baseParsed,
@@ -611,7 +625,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       if (data?.busy || data?.retryable) {
         setServerRetryKind('photo');
         setPhotoError(
-          'El servicio de lectura visual está temporalmente saturado. Presiona "Reintentar Lectura de Foto" en un par de segundos.'
+          'El servicio de lectura visual está temporalmente saturado. Presiona "Reintentar Lectura de Foto" en un par de segundos o busca el producto abajo en el Registro SAG.'
         );
         setParsedResult({
           ...baseParsed,
@@ -689,7 +703,12 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
         autorizadoKiwiDetalle: data.autorizadoKiwiDetalle,
         lote: data.lote || undefined,
         fechaVencimiento: data.fechaVencimiento || undefined,
-        resolvedBy: data.fuente === 'sag_oficial' ? 'sag_oficial' : 'web_ia',
+        resolvedBy:
+          data.fuente === 'sag_oficial' || data.fuente === 'ocr_sag'
+            ? 'sag_oficial'
+            : data.fuente === 'ocr_catalogo'
+            ? 'catalogo_local'
+            : 'web_ia',
         needsServerLookup: false,
       };
 
@@ -796,7 +815,11 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
         )
       ) {
         setPhotoError(
-          'Permiso denegado al consultar la IA externa (PERMISSION_DENIED en generativelanguage.googleapis.com). Revisa la clave GEMINI_API_KEY en Settings → Secrets. Mientras tanto, puedes buscar el producto abajo en el Registro Oficial SAG Chile.'
+          'Permiso denegado en la API de IA externa (PERMISSION_DENIED). Revisa la clave GEMINI_API_KEY en Settings → Secrets. Mientras tanto, puedes buscar el producto abajo en el Registro Oficial SAG Chile.'
+        );
+      } else if (data?.quotaExceeded) {
+        setPhotoError(
+          'Se alcanzó el límite diario gratuito del servicio de IA para consultar códigos externos. Puedes actualizar tu clave en Settings → Secrets o seleccionar el producto abajo en el Registro SAG.'
         );
       } else if (data?.busy) {
         setServerRetryKind('qr');
@@ -807,6 +830,8 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
         resolvedBy: data?.resolved
           ? data.fuente === 'sag_oficial'
             ? 'sag_oficial'
+            : data.fuente === 'catalogo_local'
+            ? 'catalogo_local'
             : 'web_ia'
           : 'no_identificado',
         needsServerLookup: false,
@@ -946,8 +971,16 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       }
 
       if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
+        const video = videoRef.current;
+        video.srcObject = stream;
+        try {
+          await Promise.race([
+            video.play(),
+            new Promise((resolve) => setTimeout(resolve, 1200)),
+          ]);
+        } catch {
+          // Algunos navegadores móviles resuelven el stream con muted + playsInline sin esperar promesa de play()
+        }
       }
       setCameraActive(true);
 
@@ -1485,7 +1518,9 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                   playsInline
                   muted
                   autoPlay
-                  className={`w-full h-full object-cover ${cameraActive ? 'block' : 'hidden'}`}
+                  className={`w-full h-full object-cover transition-opacity duration-150 ${
+                    cameraActive ? 'opacity-100' : 'opacity-0 pointer-events-none absolute inset-0'
+                  }`}
                 />
                 {cameraActive && (
                   <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
@@ -1993,7 +2028,31 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                     </div>
                   </div>
 
-                  {!capturedPhotoThumb && (
+                  {capturedPhotoThumb ? (
+                    <div className="flex flex-wrap gap-2">
+                      <label className="px-3 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>Tomar Nueva Foto</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          onChange={(ev) => void handlePhotoUpload(ev, true)}
+                          className="hidden"
+                        />
+                      </label>
+                      <label className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                        <ImageUp className="w-3.5 h-3.5" />
+                        <span>Subir Otra Foto</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(ev) => void handlePhotoUpload(ev, true)}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                  ) : (
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"

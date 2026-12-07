@@ -825,3 +825,234 @@ export async function findBestSagMatch(
 
   return null;
 }
+
+const OCR_STOP_WORDS = new Set([
+  'fungicida',
+  'insecticida',
+  'herbicida',
+  'acaricida',
+  'bactericida',
+  'coadyuvante',
+  'bioestimulante',
+  'fertilizante',
+  'fitorregulador',
+  'plaguicida',
+  'agricola',
+  'uso',
+  'registro',
+  'reg',
+  'sag',
+  'chile',
+  'contenido',
+  'neto',
+  'litro',
+  'litros',
+  'kilo',
+  'kilos',
+  'gramo',
+  'gramos',
+  'ccs',
+  'mls',
+  'producto',
+  'envase',
+  'etiqueta',
+  'peligro',
+  'cuidado',
+  'atencion',
+  'precaucion',
+  'advertencia',
+  'mantener',
+  'fuera',
+  'alcance',
+  'ninos',
+  'antes',
+  'leer',
+  'instrucciones',
+  'dosis',
+  'lote',
+  'vencimiento',
+  'elaboracion',
+  'fabricado',
+  'importado',
+  'distribuido',
+  'titular',
+  'para',
+  'con',
+  'sin',
+  'del',
+  'las',
+  'los',
+  'por',
+  'una',
+  'uno',
+  'que',
+  'agua',
+  'ingrediente',
+  'activo',
+  'composicion',
+  'formulacion',
+  'suspension',
+  'concentrada',
+  'concentrado',
+  'emulsionable',
+  'granulos',
+  'dispersables',
+  'polvo',
+  'mojable',
+  'solucion',
+  'acuosa',
+  'syngenta',
+  'bayer',
+  'basf',
+  'anasac',
+  'copeval',
+  'corteva',
+  'adama',
+  'upl',
+  'fmc',
+  'agroconn',
+]);
+
+function levenshteinBounded(a: string, b: string, maxDist = 2): number {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
+  const dp = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    let prev = dp[0];
+    dp[0] = i;
+    let rowMin = dp[0];
+    for (let j = 1; j <= b.length; j += 1) {
+      const tmp = dp[j];
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+      prev = tmp;
+      if (dp[j] < rowMin) rowMin = dp[j];
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+  }
+  return dp[b.length];
+}
+
+export async function findBestSagMatchFromOcrText(
+  ocrText: string
+): Promise<SagProductoOficial | null> {
+  await ensureSagRegistryLoaded();
+  if (memoryEntries.length === 0) return null;
+
+  const raw = String(ocrText || '').trim();
+  if (raw.length < 3) return null;
+
+  // 1. Buscar N° de Registro SAG explícito en el texto OCR (ej. "REG. SAG N° 2357", "SAG 2470-O")
+  const sagNumMatches = [
+    ...raw.matchAll(
+      /(?:reg(?:istro)?\.?\s*sag|autorizaci[oó]n\s*sag|sag)\s*(?:n[°ºo.]?|#|:|-)?\s*([fF]-?\s*\d{2,6}|\d{3,5}(?:-[oO0\d]{1,3})?)/gi
+    ),
+  ];
+  for (const m of sagNumMatches) {
+    const rawCandidate = (m[1] || '').replace(/\s+/g, '');
+    const regCandidate = normalizeText(rawCandidate);
+    const regAlt = normalizeText(rawCandidate.replace(/-0$/i, '-o'));
+    if (regCandidate.length >= 3) {
+      const exactReg = memoryEntries.find(
+        (e) => e.normRegistro === regCandidate || e.normRegistro === regAlt
+      );
+      if (exactReg) return exactReg.raw;
+    }
+  }
+
+  // 2. Normalizar texto OCR y extraer tokens significativos (incluyendo correcciones comunes 0<->O, 1<->I, 5<->S)
+  const normOcr = normalizeText(raw);
+  if (!normOcr || normOcr.length < 3) return null;
+
+  const baseTokens = normOcr
+    .split(' ')
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 3 && !OCR_STOP_WORDS.has(t) && !/^\d+$/.test(t));
+
+  const deconfuseOcrToken = (t: string): string =>
+    t.replace(/0/g, 'o').replace(/1/g, 'i').replace(/5/g, 's');
+
+  const ocrTokens = Array.from(
+    new Set([
+      ...baseTokens,
+      ...baseTokens
+        .map(deconfuseOcrToken)
+        .filter((t) => t.length >= 4 && !OCR_STOP_WORDS.has(t) && !/^\d+$/.test(t)),
+    ])
+  );
+  if (ocrTokens.length === 0) return null;
+
+  const paddedOcr = ` ${normOcr} `;
+  let bestEntry: NormalizedSagEntry | null = null;
+  let bestScore = 0;
+
+  for (const entry of memoryEntries) {
+    let score = 0;
+
+    // Coincidencia exacta de nombre comercial completo en el texto OCR
+    if (entry.normNombre.length >= 4 && paddedOcr.includes(` ${entry.normNombre} `)) {
+      score = 1200 + entry.normNombre.length * 10;
+    } else if (
+      entry.strippedNombre.length >= 4 &&
+      paddedOcr.includes(` ${entry.strippedNombre} `)
+    ) {
+      score = 950 + entry.strippedNombre.length * 10;
+    } else {
+      // Coincidencia por tokens de marca (ej. ["switch"] o ["moon", "privilege"] o ["serenade"])
+      const brandTokens = (entry.strippedNombre || entry.normNombre)
+        .split(' ')
+        .filter((t) => t.length >= 3 && !/^\d+$/.test(t));
+
+      if (brandTokens.length > 0) {
+        let matchedCount = 0;
+        let fuzzyPenalty = 0;
+        for (const bt of brandTokens) {
+          if (ocrTokens.includes(bt)) {
+            matchedCount += 1;
+          } else if (bt.length >= 5) {
+            const close = ocrTokens.some((ot) => levenshteinBounded(bt, ot, 1) <= 1);
+            if (close) {
+              matchedCount += 1;
+              fuzzyPenalty += 120;
+            }
+          }
+        }
+
+        if (matchedCount === brandTokens.length) {
+          const primaryLen = brandTokens[0].length;
+          // Evitar falsos positivos de palabras genéricas cortas (ej. "pro", "bio")
+          if (brandTokens.length >= 2 || primaryLen >= 5 || !OCR_STOP_WORDS.has(brandTokens[0])) {
+            score = 680 + matchedCount * 90 + primaryLen * 12 - fuzzyPenalty;
+          }
+        } else if (brandTokens.length >= 2 && matchedCount >= 1) {
+          const firstMatched =
+            ocrTokens.includes(brandTokens[0]) &&
+            brandTokens[0].length >= 5 &&
+            !OCR_STOP_WORDS.has(brandTokens[0]);
+          if (firstMatched) {
+            score = 520 + brandTokens[0].length * 10;
+          }
+        }
+      }
+    }
+
+    // Bonus si también aparece parte de la sustancia activa o titular en el texto OCR
+    if (score > 0 && entry.normSustancias) {
+      const subTokens = entry.normSustancias
+        .split(' ')
+        .filter((t) => t.length >= 5 && !OCR_STOP_WORDS.has(t));
+      const bonusHits = subTokens.filter((st) => ocrTokens.includes(st)).length;
+      if (bonusHits > 0) {
+        score += Math.min(250, bonusHits * 80);
+      }
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestEntry = entry;
+    }
+  }
+
+  return bestScore >= 620 && bestEntry ? bestEntry.raw : null;
+}
+

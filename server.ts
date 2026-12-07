@@ -28,14 +28,22 @@ import {
 } from './src/lib/pushServer.ts';
 import {
   identificarProductoPorFotoWithGemini,
+  isDailyQuotaExceededError,
   isPermissionOrKeyError,
+  isQuotaOrRateLimitError,
   lookupIngredienteActivoWithGemini,
   resolveQrAgroWithGemini,
   type ServerQrResolveResult,
 } from './src/lib/agroquimicoLookupServer.ts';
 import {
+  identificarProductoPorOcrFallback,
+  matchCatalogoChileFromOcr,
+  prewarmOcrWorker,
+} from './src/lib/ocrAgroFallbackServer.ts';
+import {
   ensureSagRegistryLoaded,
   findBestSagMatch,
+  findBestSagMatchFromOcrText,
   inferAutorizacionKiwiChile,
   searchSagProducts,
   syncSagRegistry,
@@ -607,11 +615,18 @@ async function startServer() {
           details: message,
         });
       }
+      if (isQuotaOrRateLimitError(error)) {
+        return res.json({
+          ok: false,
+          quotaExceeded: true,
+          fallback: true,
+          error: message,
+        });
+      }
       if (
         message === 'GEMINI_API_KEY_NOT_CONFIGURED' ||
         message.includes('503') ||
-        message.includes('UNAVAILABLE') ||
-        message.includes('429')
+        message.includes('UNAVAILABLE')
       ) {
         return res.json({ ok: false, fallback: true, error: message });
       }
@@ -723,10 +738,12 @@ async function startServer() {
         }
       }
 
-      if (geminiQueue.length > 0 && (process.env.GEMINI_API_KEY || '').trim()) {
-        const concurrency = 4;
-        for (let i = 0; i < geminiQueue.length; i += concurrency) {
-          const slice = geminiQueue.slice(i, i + concurrency);
+      const allowGeminiBatch = req.body?.allowGemini === true;
+      if (allowGeminiBatch && geminiQueue.length > 0 && (process.env.GEMINI_API_KEY || '').trim()) {
+        const limitedQueue = geminiQueue.slice(0, 3);
+        const concurrency = 2;
+        for (let i = 0; i < limitedQueue.length; i += concurrency) {
+          const slice = limitedQueue.slice(i, i + concurrency);
           await Promise.all(
             slice.map(async (item) => {
               const key = String(item.key).trim();
@@ -1039,8 +1056,11 @@ async function startServer() {
           ? rawText.slice(0, 1000)
           : undefined;
 
-      // 1. Verificar primero en el registro oficial SAG por N° SAG o nombre candidato
+      // 1. Verificar primero en el registro oficial SAG por N° SAG, nombre candidato o texto bruto del código
       let sagMatch = await findSagMatchFlexible(nombreHint || '', numeroRegistroSAG);
+      if (!sagMatch) {
+        sagMatch = await findBestSagMatchFromOcrText(rawText);
+      }
 
       // 2. Si el código contiene URL pública segura, seguir redirecciones públicas y extraer título/metadatos + slug de URL
       let pageMeta: { pageTitle?: string; pageSnippet?: string; finalUrl?: string } = {};
@@ -1048,6 +1068,11 @@ async function startServer() {
         pageMeta = await peekPublicUrlMetadata(rawUrl);
         if (pageMeta.pageTitle) {
           sagMatch = await findSagMatchFlexible(pageMeta.pageTitle, numeroRegistroSAG);
+        }
+        if (!sagMatch && (pageMeta.pageTitle || pageMeta.pageSnippet)) {
+          sagMatch = await findBestSagMatchFromOcrText(
+            `${pageMeta.pageTitle || ''} ${pageMeta.pageSnippet || ''}`
+          );
         }
         if (!sagMatch) {
           try {
@@ -1070,34 +1095,6 @@ async function startServer() {
 
       // Si encontramos el producto directamente en SAG oficial y ya trae todo su perfil:
       if (sagMatch) {
-        let kiwiFinal = {
-          autorizadoKiwi: sagMatch.autorizadoKiwi,
-          estadoAutorizacionKiwi: sagMatch.estadoAutorizacionKiwi,
-          autorizadoKiwiDetalle: sagMatch.autorizadoKiwiDetalle,
-        };
-
-        if (
-          sagMatch.estadoAutorizacionKiwi === 'revisar_etiqueta' &&
-          (process.env.GEMINI_API_KEY || '').trim()
-        ) {
-          try {
-            const aiCheck = await lookupIngredienteActivoWithGemini({
-              nombreComercial: sagMatch.nombreComercial,
-              categoria: sagMatch.categoriaSugerida,
-              ingredienteConocido: sagMatch.ingredienteActivoFormateado,
-            });
-            kiwiFinal = reconcileKiwiStatus(
-              sagMatch.sustanciasActivas,
-              sagMatch.nombreComercial,
-              sagMatch.esOrganico,
-              sagMatch.categoriaSugerida,
-              aiCheck
-            );
-          } catch {
-            // Mantener estado de etiqueta SAG
-          }
-        }
-
         return res.json({
           ok: true,
           resolved: true,
@@ -1109,9 +1106,45 @@ async function startServer() {
           fabricanteSugerido: sagMatch.titular,
           carenciaDias: sagMatch.carenciaDias,
           reingresoHoras: sagMatch.reingresoHoras,
-          autorizadoKiwi: kiwiFinal.autorizadoKiwi,
-          estadoAutorizacionKiwi: kiwiFinal.estadoAutorizacionKiwi,
-          autorizadoKiwiDetalle: kiwiFinal.autorizadoKiwiDetalle,
+          autorizadoKiwi: sagMatch.autorizadoKiwi,
+          estadoAutorizacionKiwi: sagMatch.estadoAutorizacionKiwi,
+          autorizadoKiwiDetalle: sagMatch.autorizadoKiwiDetalle,
+          gtin,
+        });
+      }
+
+      // 2b. Verificar coincidencia directa en Catálogo Agronómico Chile (fertilizantes, enmiendas, coadyuvantes)
+      const localCat = matchCatalogoChileFromOcr(
+        [nombreHint, pageMeta.pageTitle, rawText].filter(Boolean).join(' ')
+      );
+      if (localCat) {
+        const c = localCat.entry;
+        const displayNombre = c.aliases[0].replace(/\b\w/g, (ch) => ch.toUpperCase());
+        const kiwiCat = reconcileKiwiStatus(
+          c.ingredienteActivo || c.composicionFertilizante || '',
+          displayNombre,
+          false,
+          c.categoria,
+          {
+            autorizadoKiwi: c.autorizadoKiwi,
+            estadoAutorizacionKiwi: c.estadoAutorizacionKiwi,
+            autorizadoKiwiDetalle: c.autorizadoKiwiDetalle,
+          }
+        );
+        return res.json({
+          ok: true,
+          resolved: true,
+          fuente: 'catalogo_local',
+          nombreComercial: displayNombre,
+          ingredienteActivo: c.ingredienteActivo,
+          composicionFertilizante: c.composicionFertilizante,
+          categoriaSugerida: c.categoria,
+          fabricanteSugerido: c.fabricante,
+          carenciaDias: c.carenciaDias,
+          reingresoHoras: c.reingresoHoras,
+          autorizadoKiwi: kiwiCat.autorizadoKiwi,
+          estadoAutorizacionKiwi: kiwiCat.estadoAutorizacionKiwi,
+          autorizadoKiwiDetalle: kiwiCat.autorizadoKiwiDetalle,
           gtin,
         });
       }
@@ -1232,6 +1265,15 @@ async function startServer() {
           details: message,
         });
       }
+      if (isQuotaOrRateLimitError(error)) {
+        return res.json({
+          ok: true,
+          resolved: false,
+          quotaExceeded: true,
+          fuente: 'no_identificado',
+          details: message,
+        });
+      }
       res.status(500).json({ ok: false, error: message });
     }
   });
@@ -1265,75 +1307,102 @@ async function startServer() {
         });
       }
 
-      if (!(process.env.GEMINI_API_KEY || '').trim()) {
-        return res.json({
-          ok: false,
-          missingKey: true,
-          fallback: true,
-          error: 'GEMINI_API_KEY_NOT_CONFIGURED',
-        });
-      }
-
-      const aiPhoto = await identificarProductoPorFotoWithGemini({
+      const hasGeminiKey = Boolean((process.env.GEMINI_API_KEY || '').trim());
+      // Iniciar OCR local + SAG en paralelo para no bloquear si Gemini tiene 429/503 o tarda demasiado
+      const ocrPromise = identificarProductoPorOcrFallback({
         base64Data,
         mimeType,
-      });
+      }).catch(() => null);
 
-      if (!aiPhoto.identificado || !aiPhoto.nombreComercial) {
-        return res.json({
-          ok: true,
-          resolved: false,
-          fuente: 'no_identificado',
-        });
+      let aiPhoto: ServerQrResolveResult | null = null;
+      let geminiError: unknown = null;
+
+      if (hasGeminiKey) {
+        let earlyAbortTimer: ReturnType<typeof setTimeout> | null = null;
+        try {
+          const geminiPromise = identificarProductoPorFotoWithGemini({
+            base64Data,
+            mimeType,
+          });
+          const earlyAbortOnOcr = new Promise<null>((resolve) => {
+            void ocrPromise.then((ocrRes) => {
+              if (!ocrRes?.identificado) return;
+              earlyAbortTimer = setTimeout(() => resolve(null), 5500);
+            });
+          });
+          aiPhoto = await Promise.race([geminiPromise, earlyAbortOnOcr]);
+          if (aiPhoto === null) {
+            void geminiPromise.catch(() => undefined);
+          }
+        } catch (err) {
+          geminiError = err;
+        } finally {
+          if (earlyAbortTimer) clearTimeout(earlyAbortTimer);
+        }
       }
 
-      // Reconciliar contra el listado oficial vigente del SAG Chile
-      const sagMatch = await findSagMatchFlexible(
-        aiPhoto.nombreComercial,
-        aiPhoto.numeroRegistroSAG
-      );
+      if (aiPhoto?.identificado && aiPhoto.nombreComercial) {
+        // Reconciliar contra el listado oficial vigente del SAG Chile
+        const sagMatch = await findSagMatchFlexible(
+          aiPhoto.nombreComercial,
+          aiPhoto.numeroRegistroSAG
+        );
 
-      if (sagMatch) {
-        let kiwiFinal = {
-          autorizadoKiwi: sagMatch.autorizadoKiwi,
-          estadoAutorizacionKiwi: sagMatch.estadoAutorizacionKiwi,
-          autorizadoKiwiDetalle: sagMatch.autorizadoKiwiDetalle,
-        };
+        if (sagMatch) {
+          const kiwiFinal = reconcileKiwiStatus(
+            sagMatch.sustanciasActivas,
+            sagMatch.nombreComercial,
+            sagMatch.esOrganico,
+            sagMatch.categoriaSugerida || aiPhoto.categoriaSugerida,
+            aiPhoto
+          );
 
-        if (sagMatch.estadoAutorizacionKiwi === 'revisar_etiqueta') {
-          try {
-            const aiCheck = await lookupIngredienteActivoWithGemini({
-              nombreComercial: sagMatch.nombreComercial,
-              categoria: sagMatch.categoriaSugerida || aiPhoto.categoriaSugerida,
-              ingredienteConocido: sagMatch.ingredienteActivoFormateado,
-            });
-            kiwiFinal = reconcileKiwiStatus(
-              sagMatch.sustanciasActivas,
-              sagMatch.nombreComercial,
-              sagMatch.esOrganico,
-              sagMatch.categoriaSugerida || aiPhoto.categoriaSugerida,
-              aiCheck
-            );
-          } catch {
-            // Conservar estado SAG
-          }
+          return res.json({
+            ok: true,
+            resolved: true,
+            fuente: 'sag_oficial',
+            nombreComercial: sagMatch.nombreComercial,
+            numeroRegistroSAG: sagMatch.numeroRegistroFormateado,
+            ingredienteActivo: sagMatch.ingredienteActivoFormateado,
+            composicionFertilizante: aiPhoto.composicionFertilizante,
+            categoriaSugerida: sagMatch.categoriaSugerida || aiPhoto.categoriaSugerida,
+            fabricanteSugerido: sagMatch.titular || aiPhoto.fabricanteSugerido,
+            dosisRecomendadaHa: aiPhoto.dosisRecomendadaHa,
+            unidadSugerida: aiPhoto.unidadSugerida,
+            cantidadSugerida: aiPhoto.cantidadSugerida,
+            carenciaDias: sagMatch.carenciaDias ?? aiPhoto.carenciaDias,
+            reingresoHoras: sagMatch.reingresoHoras ?? aiPhoto.reingresoHoras,
+            autorizadoKiwi: kiwiFinal.autorizadoKiwi,
+            estadoAutorizacionKiwi: kiwiFinal.estadoAutorizacionKiwi,
+            autorizadoKiwiDetalle: kiwiFinal.autorizadoKiwiDetalle,
+            lote: aiPhoto.lote,
+            fechaVencimiento: aiPhoto.fechaVencimiento,
+          });
         }
+
+        const kiwiFinal = reconcileKiwiStatus(
+          aiPhoto.ingredienteActivo || aiPhoto.composicionFertilizante || '',
+          aiPhoto.nombreComercial,
+          false,
+          aiPhoto.categoriaSugerida,
+          aiPhoto
+        );
 
         return res.json({
           ok: true,
           resolved: true,
-          fuente: 'sag_oficial',
-          nombreComercial: sagMatch.nombreComercial,
-          numeroRegistroSAG: sagMatch.numeroRegistroFormateado,
-          ingredienteActivo: sagMatch.ingredienteActivoFormateado,
+          fuente: 'foto_ia',
+          nombreComercial: aiPhoto.nombreComercial,
+          numeroRegistroSAG: aiPhoto.numeroRegistroSAG,
+          ingredienteActivo: aiPhoto.ingredienteActivo,
           composicionFertilizante: aiPhoto.composicionFertilizante,
-          categoriaSugerida: sagMatch.categoriaSugerida || aiPhoto.categoriaSugerida,
-          fabricanteSugerido: sagMatch.titular || aiPhoto.fabricanteSugerido,
+          categoriaSugerida: aiPhoto.categoriaSugerida,
+          fabricanteSugerido: aiPhoto.fabricanteSugerido,
           dosisRecomendadaHa: aiPhoto.dosisRecomendadaHa,
           unidadSugerida: aiPhoto.unidadSugerida,
           cantidadSugerida: aiPhoto.cantidadSugerida,
-          carenciaDias: sagMatch.carenciaDias ?? aiPhoto.carenciaDias,
-          reingresoHoras: sagMatch.reingresoHoras ?? aiPhoto.reingresoHoras,
+          carenciaDias: aiPhoto.carenciaDias,
+          reingresoHoras: aiPhoto.reingresoHoras,
           autorizadoKiwi: kiwiFinal.autorizadoKiwi,
           estadoAutorizacionKiwi: kiwiFinal.estadoAutorizacionKiwi,
           autorizadoKiwiDetalle: kiwiFinal.autorizadoKiwiDetalle,
@@ -1342,59 +1411,88 @@ async function startServer() {
         });
       }
 
-      // Si no está en la planilla de plaguicidas SAG (p.ej. fertilizante o bioestimulante) y faltan datos, enriquecer
-      let enrichedFallback: ServerQrResolveResult = aiPhoto;
-      if (!aiPhoto.ingredienteActivo && !aiPhoto.composicionFertilizante) {
-        try {
-          const extra = await lookupIngredienteActivoWithGemini({
-            nombreComercial: aiPhoto.nombreComercial,
-            categoria: aiPhoto.categoriaSugerida,
+      // Respaldo OCR local + Registro Oficial SAG Chile / Catálogo Chile cuando IA no está disponible, tardó o falló
+      try {
+        const ocrFallback = await ocrPromise;
+
+        if (ocrFallback?.identificado && ocrFallback.sagMatch) {
+          const s = ocrFallback.sagMatch;
+          return res.json({
+            ok: true,
+            resolved: true,
+            fuente: 'ocr_sag',
+            nombreComercial: s.nombreComercial,
+            numeroRegistroSAG: s.numeroRegistroFormateado,
+            ingredienteActivo: s.ingredienteActivoFormateado,
+            categoriaSugerida: s.categoriaSugerida,
+            fabricanteSugerido: s.titular,
+            unidadSugerida: ocrFallback.packaging.unidadSugerida,
+            cantidadSugerida: ocrFallback.packaging.cantidadSugerida,
+            carenciaDias: s.carenciaDias,
+            reingresoHoras: s.reingresoHoras,
+            autorizadoKiwi: s.autorizadoKiwi,
+            estadoAutorizacionKiwi: s.estadoAutorizacionKiwi,
+            autorizadoKiwiDetalle: s.autorizadoKiwiDetalle,
+            lote: ocrFallback.lotExp.lote,
+            fechaVencimiento: ocrFallback.lotExp.fechaVencimiento,
           });
-          enrichedFallback = {
-            ...aiPhoto,
-            ingredienteActivo: extra.ingredienteActivo || aiPhoto.ingredienteActivo,
-            composicionFertilizante: extra.composicionFertilizante || aiPhoto.composicionFertilizante,
-            categoriaSugerida: aiPhoto.categoriaSugerida || extra.categoriaSugerida,
-            fabricanteSugerido: aiPhoto.fabricanteSugerido || extra.fabricanteSugerido,
-            carenciaDias: aiPhoto.carenciaDias ?? extra.carenciaDias,
-            reingresoHoras: aiPhoto.reingresoHoras ?? extra.reingresoHoras,
-            autorizadoKiwi: aiPhoto.autorizadoKiwi ?? extra.autorizadoKiwi,
-            estadoAutorizacionKiwi: aiPhoto.estadoAutorizacionKiwi || extra.estadoAutorizacionKiwi,
-            autorizadoKiwiDetalle: aiPhoto.autorizadoKiwiDetalle || extra.autorizadoKiwiDetalle,
-          };
-        } catch {
-          // Conservar lectura directa de la foto
         }
+
+        if (ocrFallback?.identificado && ocrFallback.catalogoMatch) {
+          const c = ocrFallback.catalogoMatch.entry;
+          const displayNombre = c.aliases[0].replace(/\b\w/g, (ch) => ch.toUpperCase());
+          const kiwiCat = reconcileKiwiStatus(
+            c.ingredienteActivo || c.composicionFertilizante || '',
+            displayNombre,
+            false,
+            c.categoria,
+            {
+              autorizadoKiwi: c.autorizadoKiwi,
+              estadoAutorizacionKiwi: c.estadoAutorizacionKiwi,
+              autorizadoKiwiDetalle: c.autorizadoKiwiDetalle,
+            }
+          );
+          return res.json({
+            ok: true,
+            resolved: true,
+            fuente: 'ocr_catalogo',
+            nombreComercial: displayNombre,
+            ingredienteActivo: c.ingredienteActivo,
+            composicionFertilizante: c.composicionFertilizante,
+            categoriaSugerida: c.categoria,
+            fabricanteSugerido: c.fabricante,
+            unidadSugerida: ocrFallback.packaging.unidadSugerida,
+            cantidadSugerida: ocrFallback.packaging.cantidadSugerida,
+            carenciaDias: c.carenciaDias,
+            reingresoHoras: c.reingresoHoras,
+            autorizadoKiwi: kiwiCat.autorizadoKiwi,
+            estadoAutorizacionKiwi: kiwiCat.estadoAutorizacionKiwi,
+            autorizadoKiwiDetalle: kiwiCat.autorizadoKiwiDetalle,
+            lote: ocrFallback.lotExp.lote,
+            fechaVencimiento: ocrFallback.lotExp.fechaVencimiento,
+          });
+        }
+      } catch (ocrErr) {
+        console.warn('OCR local fallback error:', ocrErr);
       }
 
-      const kiwiFinal = reconcileKiwiStatus(
-        enrichedFallback.ingredienteActivo || enrichedFallback.composicionFertilizante || '',
-        enrichedFallback.nombreComercial || aiPhoto.nombreComercial,
-        false,
-        enrichedFallback.categoriaSugerida,
-        enrichedFallback
-      );
+      if (!hasGeminiKey) {
+        return res.json({
+          ok: false,
+          missingKey: true,
+          fallback: true,
+          error: 'GEMINI_API_KEY_NOT_CONFIGURED',
+        });
+      }
+
+      if (geminiError) {
+        throw geminiError;
+      }
 
       return res.json({
         ok: true,
-        resolved: true,
-        fuente: 'foto_ia',
-        nombreComercial: enrichedFallback.nombreComercial,
-        numeroRegistroSAG: enrichedFallback.numeroRegistroSAG,
-        ingredienteActivo: enrichedFallback.ingredienteActivo,
-        composicionFertilizante: enrichedFallback.composicionFertilizante,
-        categoriaSugerida: enrichedFallback.categoriaSugerida,
-        fabricanteSugerido: enrichedFallback.fabricanteSugerido,
-        dosisRecomendadaHa: enrichedFallback.dosisRecomendadaHa,
-        unidadSugerida: enrichedFallback.unidadSugerida,
-        cantidadSugerida: enrichedFallback.cantidadSugerida,
-        carenciaDias: enrichedFallback.carenciaDias,
-        reingresoHoras: enrichedFallback.reingresoHoras,
-        autorizadoKiwi: kiwiFinal.autorizadoKiwi,
-        estadoAutorizacionKiwi: kiwiFinal.estadoAutorizacionKiwi,
-        autorizadoKiwiDetalle: kiwiFinal.autorizadoKiwiDetalle,
-        lote: enrichedFallback.lote,
-        fechaVencimiento: enrichedFallback.fechaVencimiento,
+        resolved: false,
+        fuente: 'no_identificado',
       });
     } catch (error: unknown) {
       const message =
@@ -1410,11 +1508,17 @@ async function startServer() {
           details: message,
         });
       }
+      if (isQuotaOrRateLimitError(error)) {
+        return res.json({
+          ok: false,
+          quotaExceeded: true,
+          retryable: isDailyQuotaExceededError(error) ? false : true,
+          error: message,
+        });
+      }
       if (
         message.includes('503') ||
-        message.includes('UNAVAILABLE') ||
-        message.includes('429') ||
-        message.includes('RESOURCE_EXHAUSTED')
+        message.includes('UNAVAILABLE')
       ) {
         return res.json({ ok: false, busy: true, retryable: true, error: message });
       }
@@ -1521,6 +1625,7 @@ async function startServer() {
         console.log(`SAG Registry ready: ${st.totalProductos} productos vigentes (${st.archivoSag})`);
       }
     });
+    void prewarmOcrWorker();
   });
 }
 

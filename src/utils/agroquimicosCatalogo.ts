@@ -2173,7 +2173,10 @@ export async function enrichRecordsViaServerBatch(
     const res = await fetch('/api/agroquimicos/enrich-batch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items: Array.from(itemsMap.values()) }),
+      body: JSON.stringify({
+        items: Array.from(itemsMap.values()),
+        allowGemini: Boolean(forceRefreshAll),
+      }),
     });
     if (!res.ok) return offlinePass;
     const json = await res.json();
