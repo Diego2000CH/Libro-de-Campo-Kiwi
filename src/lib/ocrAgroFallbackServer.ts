@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { createWorker, type Worker } from 'tesseract.js';
+import { createWorker, PSM, type Worker } from 'tesseract.js';
 import type { ServerQrResolveResult } from './agroquimicoLookupServer.ts';
 import { findBestSagMatchFromOcrText } from './sagRegistryServer.ts';
 import { CATALOGO_AGROQUIMICOS_CHILE } from '../utils/agroquimicosCatalogo.ts';
@@ -134,14 +134,26 @@ export function matchCatalogoChileFromOcr(ocrText: string) {
   return best;
 }
 
-async function recognizeSinglePass(imgBuf: Buffer, rotateRadians?: number): Promise<string> {
+async function recognizeSinglePass(
+  imgBuf: Buffer,
+  options?: { rotateRadians?: number; psm?: PSM }
+): Promise<string> {
   return enqueueOcrTask(async () => {
     const worker = await getOcrWorker();
+    const targetPsm = options?.psm ?? PSM.AUTO;
+    try {
+      await worker.setParameters({ tessedit_pageseg_mode: targetPsm });
+    } catch {
+      // Ignore PSM param fallback errors
+    }
     const timeoutPromise = new Promise<string>((resolve) =>
-      setTimeout(() => resolve(''), 12000)
+      setTimeout(() => resolve(''), 10000)
     );
     const recognizePromise = worker
-      .recognize(imgBuf, rotateRadians ? { rotateRadians } : undefined)
+      .recognize(
+        imgBuf,
+        options?.rotateRadians ? { rotateRadians: options.rotateRadians } : undefined
+      )
       .then((res) => (res?.data?.text || '').trim())
       .catch(() => '');
     return Promise.race([recognizePromise, timeoutPromise]);
@@ -160,6 +172,7 @@ export async function runLocalOcrTextExtraction(params: {
 export async function identificarProductoPorOcrFallback(params: {
   base64Data: string;
   mimeType: string;
+  auxBase64Images?: string[];
 }): Promise<{
   identificado: boolean;
   ocrText: string;
@@ -212,14 +225,46 @@ export async function identificarProductoPorOcrFallback(params: {
     return null;
   };
 
-  // Pase 1: orientación normal (horizontal)
-  const uprightText = await recognizeSinglePass(imgBuf);
+  // Pase 0: Recorte central / alto contraste generado en el dispositivo (ideal para envases con fondo complejo)
+  const auxBufs = (params.auxBase64Images || [])
+    .slice(0, 2)
+    .map((b64) => Buffer.from(b64, 'base64'))
+    .filter((b) => b.length > 100);
+
+  for (const auxBuf of auxBufs) {
+    const auxAutoText = await recognizeSinglePass(auxBuf, { psm: PSM.AUTO });
+    const auxAutoMatch = await evaluateText(auxAutoText);
+    if (auxAutoMatch) return auxAutoMatch;
+
+    const auxSparseText = await recognizeSinglePass(auxBuf, { psm: PSM.SPARSE_TEXT });
+    const auxSparseMatch = await evaluateText(auxSparseText);
+    if (auxSparseMatch) return auxSparseMatch;
+  }
+
+  // Pase 1: Fotografía completa orientación normal (AUTO + SPARSE_TEXT para botellas curvas)
+  const uprightText = await recognizeSinglePass(imgBuf, { psm: PSM.AUTO });
   const uprightMatch = await evaluateText(uprightText);
   if (uprightMatch) return uprightMatch;
 
-  // Pase 2 y 3: envases verticales o fotografías tomadas de lado (-90° y +90°)
+  const sparseText = await recognizeSinglePass(imgBuf, { psm: PSM.SPARSE_TEXT });
+  const sparseMatch = await evaluateText(sparseText);
+  if (sparseMatch) return sparseMatch;
+
+  // Pase 2: Combinar texto de todos los fragmentos leídos por si marca y N° SAG salieron en distintos pases
+  if (bestRawText) {
+    const combinedMatch = await evaluateText(
+      [uprightText, sparseText, bestRawText].filter(Boolean).join('\n')
+    );
+    if (combinedMatch) return combinedMatch;
+  }
+
+  // Pase 3: envases verticales o fotografías tomadas de lado (-90° y +90°)
   for (const angle of [-Math.PI / 2, Math.PI / 2]) {
-    const rotText = await recognizeSinglePass(imgBuf, angle);
+    const rotTarget = auxBufs[0] || imgBuf;
+    const rotText = await recognizeSinglePass(rotTarget, {
+      rotateRadians: angle,
+      psm: PSM.SPARSE_TEXT,
+    });
     const rotMatch = await evaluateText(rotText);
     if (rotMatch) return rotMatch;
   }

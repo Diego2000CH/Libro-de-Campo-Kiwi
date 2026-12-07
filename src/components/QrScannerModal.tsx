@@ -267,6 +267,31 @@ function exportCanvasAsJpegDataUrl(
   return dataUrl;
 }
 
+function buildCenterLabelCropDataUrl(sourceCanvas: HTMLCanvasElement): string | null {
+  const sw = sourceCanvas.width;
+  const sh = sourceCanvas.height;
+  if (sw < 120 || sh < 120) return null;
+  const cw = Math.round(sw * 0.64);
+  const ch = Math.round(sh * 0.72);
+  const sx = Math.round((sw - cw) / 2);
+  const sy = Math.round((sh - ch) / 2);
+
+  const scale = Math.min(2, Math.max(1, 1200 / Math.max(cw, ch)));
+  const out = document.createElement('canvas');
+  out.width = Math.max(1, Math.round(cw * scale));
+  out.height = Math.max(1, Math.round(ch * scale));
+  const ctx = out.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, out.width, out.height);
+  if ('filter' in ctx) {
+    ctx.filter = 'grayscale(1) contrast(1.65) brightness(1.06)';
+  }
+  ctx.drawImage(sourceCanvas, sx, sy, cw, ch, 0, 0, out.width, out.height);
+  const url = out.toDataURL('image/jpeg', 0.88);
+  return url.length <= 2_200_000 ? url : null;
+}
+
 async function drawFileToCanvas(file: File, targetCanvas: HTMLCanvasElement, maxDim = 1600): Promise<boolean> {
   try {
     if (typeof createImageBitmap === 'function') {
@@ -560,9 +585,18 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     }
   };
 
-  const handleIdentifyProductFromImageDataUrl = async (imageDataUrl: string) => {
+  const lastAuxCropUrlsRef = useRef<string[]>([]);
+
+  const handleIdentifyProductFromImageDataUrl = async (
+    imageDataUrl: string,
+    ocrAuxDataUrls?: string[]
+  ) => {
     const mySession = ++scanSessionRef.current;
     lastImageDataUrlRef.current = imageDataUrl;
+    if (ocrAuxDataUrls) {
+      lastAuxCropUrlsRef.current = ocrAuxDataUrls;
+    }
+    const auxToSend = ocrAuxDataUrls ?? lastAuxCropUrlsRef.current;
     stopCamera();
     setPhotoError(null);
     setServerRetryKind(null);
@@ -593,7 +627,10 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       const resp = await fetch('/api/agroquimicos/identificar-foto', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageDataUrl }),
+        body: JSON.stringify({
+          imageDataUrl,
+          ocrAuxDataUrls: auxToSend,
+        }),
       });
       const data = await resp.json().catch(() => ({}));
       if (mySession !== scanSessionRef.current) return;
@@ -643,7 +680,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
         )
       ) {
         setPhotoError(
-          'Permiso denegado en la API de análisis visual (PERMISSION_DENIED en generativelanguage.googleapis.com). Revisa la clave GEMINI_API_KEY en Settings → Secrets (asegúrate de que esté habilitada para Gemini API y sin restricciones de dominio HTTP). Mientras tanto, busca el producto abajo en el Registro Oficial SAG Chile.'
+          'Permiso denegado en la API visual de Google (PERMISSION_DENIED). Si cambiaste la clave GEMINI_API_KEY en Settings → Secrets, vuelve a publicar/actualizar la app; también verifica que la clave no tenga restricciones de dominio ni APIs deshabilitadas. Mientras tanto, puedes acercar más la etiqueta o buscar el producto abajo en el Registro SAG.'
         );
         setParsedResult({
           ...baseParsed,
@@ -1172,7 +1209,8 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     }
 
     const dataUrl = exportCanvasAsJpegDataUrl(canvas, 1600, 0.86);
-    void handleIdentifyProductFromImageDataUrl(dataUrl);
+    const auxCrop = buildCenterLabelCropDataUrl(canvas);
+    void handleIdentifyProductFromImageDataUrl(dataUrl, auxCrop ? [auxCrop] : []);
   };
 
   const handlePhotoUpload = async (
@@ -1201,9 +1239,10 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
         }
       }
 
-      // Analizar etiqueta / envase del producto con IA visual + SAG
+      // Analizar etiqueta / envase del producto con IA visual + OCR local + SAG
       const jpegDataUrl = exportCanvasAsJpegDataUrl(canvas, 1600, 0.86);
-      void handleIdentifyProductFromImageDataUrl(jpegDataUrl);
+      const auxCrop = buildCenterLabelCropDataUrl(canvas);
+      void handleIdentifyProductFromImageDataUrl(jpegDataUrl, auxCrop ? [auxCrop] : []);
     } catch {
       setPhotoError(
         'No se pudo leer ese archivo de imagen. Prueba con una fotografía JPG o PNG nítida del envase.'

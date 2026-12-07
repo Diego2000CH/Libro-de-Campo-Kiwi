@@ -14,19 +14,48 @@ export interface ServerIngredienteLookupResult {
 
 const lookupCache = new Map<string, ServerIngredienteLookupResult>();
 
-let aiClient: GoogleGenAI | null = null;
+type GeminiRouteKind = 'developer' | 'vertex_express';
+
+let cachedDevClient: GoogleGenAI | null = null;
+let cachedVertexClient: GoogleGenAI | null = null;
 let aiClientKey = '';
+let preferredRouteForKey: GeminiRouteKind | null = null;
 let googleSearchCooldownUntilMs = 0;
 const dailyQuotaCooldownUntilByModel = new Map<string, number>();
 
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
-  if (!apiKey) return null;
-  if (!aiClient || aiClientKey !== apiKey) {
+function getConfiguredApiKey(): string {
+  return (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
+}
+
+function resetClientStateIfKeyChanged(apiKey: string): void {
+  if (aiClientKey !== apiKey) {
     aiClientKey = apiKey;
+    cachedDevClient = null;
+    cachedVertexClient = null;
+    preferredRouteForKey = null;
     dailyQuotaCooldownUntilByModel.clear();
     googleSearchCooldownUntilMs = 0;
-    aiClient = new GoogleGenAI({
+  }
+}
+
+function getClientForRoute(apiKey: string, route: GeminiRouteKind): GoogleGenAI {
+  resetClientStateIfKeyChanged(apiKey);
+  if (route === 'vertex_express') {
+    if (!cachedVertexClient) {
+      cachedVertexClient = new GoogleGenAI({
+        vertexai: true,
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+    }
+    return cachedVertexClient;
+  }
+  if (!cachedDevClient) {
+    cachedDevClient = new GoogleGenAI({
       apiKey,
       httpOptions: {
         headers: {
@@ -35,7 +64,7 @@ function getGeminiClient(): GoogleGenAI | null {
       },
     });
   }
-  return aiClient;
+  return cachedDevClient;
 }
 
 function getErrorMessage(err: unknown): string {
@@ -83,6 +112,11 @@ export function isPermissionOrKeyError(err: unknown): boolean {
   );
 }
 
+function isModelNotFoundError(err: unknown): boolean {
+  const msg = getErrorMessage(err).toLowerCase();
+  return msg.includes('not_found') || msg.includes('"code":404') || msg.includes('status: 404');
+}
+
 export function isTransientModelBusyError(err: unknown): boolean {
   const msg = getErrorMessage(err).toLowerCase();
   return (
@@ -103,44 +137,80 @@ async function sleep(ms: number): Promise<void> {
 }
 
 const GEMINI_MODEL_PRIORITY = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+const VERTEX_EXPRESS_MODEL_PRIORITY = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
 
 async function generateWithBackoff(
-  fn: (model: string) => Promise<{ text?: string }>,
-  models: readonly string[] = GEMINI_MODEL_PRIORITY
+  fn: (client: GoogleGenAI, model: string) => Promise<{ text?: string }>
 ): Promise<string> {
-  const now = Date.now();
-  const eligible = models.filter((m) => (dailyQuotaCooldownUntilByModel.get(m) ?? 0) <= now);
-  const candidates = eligible.length > 0 ? eligible : [...models];
+  const apiKey = getConfiguredApiKey();
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY_NOT_CONFIGURED');
+  }
+  resetClientStateIfKeyChanged(apiKey);
+
+  const routesToTry: GeminiRouteKind[] = preferredRouteForKey
+    ? [preferredRouteForKey]
+    : apiKey.startsWith('AQ.')
+    ? ['vertex_express', 'developer']
+    : ['developer'];
 
   let lastErr: unknown;
   let dailyQuotaErr: unknown;
-  for (const model of candidates) {
-    const maxAttempts = 2;
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      try {
-        const res = await fn(model);
-        return (res.text ?? '{}').trim();
-      } catch (err) {
-        lastErr = err;
-        if (isPermissionOrKeyError(err)) {
-          throw err;
-        }
-        // Si es cuota diaria agotada (429 FreeTier/RPD), marcar cooldown 15 min y pasar al siguiente modelo
-        if (isDailyQuotaExceededError(err)) {
-          dailyQuotaErr = err;
-          dailyQuotaCooldownUntilByModel.set(model, Date.now() + 15 * 60 * 1000);
+
+  for (let rIdx = 0; rIdx < routesToTry.length; rIdx += 1) {
+    const route = routesToTry[rIdx];
+    const hasMoreRoutes = rIdx < routesToTry.length - 1;
+    const client = getClientForRoute(apiKey, route);
+    const defaultModels =
+      route === 'vertex_express' ? VERTEX_EXPRESS_MODEL_PRIORITY : GEMINI_MODEL_PRIORITY;
+
+    const now = Date.now();
+    const eligible = defaultModels.filter(
+      (m) => (dailyQuotaCooldownUntilByModel.get(`${route}:${m}`) ?? 0) <= now
+    );
+    const candidates = eligible.length > 0 ? eligible : [...defaultModels];
+
+    let routePermOrNotFound = false;
+    for (const model of candidates) {
+      const maxAttempts = 2;
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+          const res = await fn(client, model);
+          preferredRouteForKey = route;
+          return (res.text ?? '{}').trim();
+        } catch (err) {
+          lastErr = err;
+          if (isPermissionOrKeyError(err)) {
+            routePermOrNotFound = true;
+            if (hasMoreRoutes) break;
+            throw err;
+          }
+          if (isModelNotFoundError(err)) {
+            routePermOrNotFound = true;
+            break;
+          }
+          // Si es cuota diaria agotada (429 FreeTier/RPD), marcar cooldown 15 min y pasar al siguiente modelo
+          if (isDailyQuotaExceededError(err)) {
+            dailyQuotaErr = err;
+            dailyQuotaCooldownUntilByModel.set(`${route}:${model}`, Date.now() + 15 * 60 * 1000);
+            break;
+          }
+          const shouldRetrySameModel =
+            (isTransientModelBusyError(err) || isQuotaOrRateLimitError(err)) &&
+            attempt < maxAttempts;
+          if (shouldRetrySameModel) {
+            await sleep(650);
+            continue;
+          }
           break;
         }
-        const shouldRetrySameModel =
-          (isTransientModelBusyError(err) || isQuotaOrRateLimitError(err)) && attempt < maxAttempts;
-        if (shouldRetrySameModel) {
-          await sleep(650);
-          continue;
-        }
+      }
+      if (routePermOrNotFound && hasMoreRoutes && isPermissionOrKeyError(lastErr)) {
         break;
       }
     }
   }
+
   throw lastErr ?? dailyQuotaErr;
 }
 
@@ -175,8 +245,7 @@ export async function lookupIngredienteActivoWithGemini(params: {
   const cached = lookupCache.get(cacheKey);
   if (cached) return cached;
 
-  const ai = getGeminiClient();
-  if (!ai) {
+  if (!getConfiguredApiKey()) {
     throw new Error('GEMINI_API_KEY_NOT_CONFIGURED');
   }
 
@@ -213,8 +282,8 @@ REGLAS CRÍTICAS ANTI-FALSOS-POSITIVOS (MUY ESTRICTAS):
 
   let rawText = '{}';
   try {
-    rawText = await generateWithBackoff((model) =>
-      ai.models.generateContent({
+    rawText = await generateWithBackoff((client, model) =>
+      client.models.generateContent({
         model,
         contents: prompt,
         config: {
@@ -250,14 +319,15 @@ REGLAS CRÍTICAS ANTI-FALSOS-POSITIVOS (MUY ESTRICTAS):
     }
     if (Date.now() >= googleSearchCooldownUntilMs) {
       try {
-        const groundedRes = await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: prompt,
-          config: {
-            tools: [{ googleSearch: {} }],
-          },
-        });
-        rawText = (groundedRes.text ?? '{}').trim();
+        rawText = await generateWithBackoff((client, model) =>
+          client.models.generateContent({
+            model,
+            contents: prompt,
+            config: {
+              tools: [{ googleSearch: {} }],
+            },
+          })
+        );
       } catch (searchErr) {
         if (isQuotaOrRateLimitError(searchErr)) {
           googleSearchCooldownUntilMs = Date.now() + 30 * 60 * 1000;
@@ -504,8 +574,7 @@ export async function resolveQrAgroWithGemini(params: {
   const cached = qrResolveCache.get(cacheKey);
   if (cached && cached.identificado) return cached;
 
-  const ai = getGeminiClient();
-  if (!ai) {
+  if (!getConfiguredApiKey()) {
     throw new Error('GEMINI_API_KEY_NOT_CONFIGURED');
   }
 
@@ -558,8 +627,8 @@ REGLAS ESTRICTAS:
 
   // 1. Resolución directa rápida con fallback entre modelos Gemini
   try {
-    rawResponse = await generateWithBackoff((model) =>
-      ai.models.generateContent({
+    rawResponse = await generateWithBackoff((client, model) =>
+      client.models.generateContent({
         model,
         contents: prompt,
         config: {
@@ -583,8 +652,8 @@ REGLAS ESTRICTAS:
   // 2. Solo si no se pudo identificar (ej. GTIN numérico opaco) y search no está en cooldown, intentar Google Search
   if (!resObj.identificado && Date.now() >= googleSearchCooldownUntilMs) {
     try {
-      const groundedText = await generateWithBackoff((model) =>
-        ai.models.generateContent({
+      const groundedText = await generateWithBackoff((client, model) =>
+        client.models.generateContent({
           model,
           contents: prompt,
           config: { tools: [{ googleSearch: {} }] },
@@ -613,8 +682,7 @@ export async function identificarProductoPorFotoWithGemini(params: {
   base64Data: string;
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
 }): Promise<ServerQrResolveResult> {
-  const ai = getGeminiClient();
-  if (!ai) {
+  if (!getConfiguredApiKey()) {
     throw new Error('GEMINI_API_KEY_NOT_CONFIGURED');
   }
 
@@ -665,8 +733,8 @@ REGLAS:
 
   let rawResponse = '{}';
   try {
-    rawResponse = await generateWithBackoff((model) =>
-      ai.models.generateContent({
+    rawResponse = await generateWithBackoff((client, model) =>
+      client.models.generateContent({
         model,
         contents: { parts: [imagePart, textPart] },
         config: {
@@ -682,8 +750,8 @@ REGLAS:
       !isQuotaOrRateLimitError(err) &&
       !isPermissionOrKeyError(err)
     ) {
-      rawResponse = await generateWithBackoff((model) =>
-        ai.models.generateContent({
+      rawResponse = await generateWithBackoff((client, model) =>
+        client.models.generateContent({
           model,
           contents: { parts: [imagePart, textPart] },
         })

@@ -1096,6 +1096,69 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     composicionFertilizante: '27-0-0 (13.5% N-NO3 + 13.5% N-NH4) + CaO',
     categoria: 'fertilizante',
   },
+  // Desinfectantes y Sanitizantes Agrícolas (herramientas de poda Psa, equipos, cajas y packing)
+  {
+    aliases: [
+      'amonio cuaternario',
+      'cloruro de benzalconio',
+      'saniquat',
+      'timsen',
+      'bactoquat',
+      'desinfectante amonio',
+    ],
+    ingredienteActivo: 'Amonio Cuaternario (Cloruro de Benzalconio / Didecildimetilamonio)',
+    categoria: 'bactericida',
+    carenciaDias: 0,
+    reingresoHoras: 4,
+    autorizadoKiwi: false,
+    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    autorizadoKiwiDetalle:
+      'Sanitizante/desinfectante agrícola de herramientas de poda (control Psa), maquinaria y envases; verificar etiqueta si es de uso exclusivo en superficies.',
+  },
+  {
+    aliases: ['hipoclorito de sodio', 'cloro agricola', 'hipoclorito'],
+    ingredienteActivo: 'Hipoclorito de Sodio',
+    categoria: 'bactericida',
+    carenciaDias: 0,
+    reingresoHoras: 4,
+    autorizadoKiwi: false,
+    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    autorizadoKiwiDetalle:
+      'Desinfectante agrícola para herramientas, agua de lavado, bins y maquinaria; confirmar concentración y etiqueta para uso requerido.',
+  },
+  {
+    aliases: ['acido peracetico', 'peroxido de hidrogeno', 'jet 5', 'tsunami'],
+    ingredienteActivo: 'Ácido Peracético + Peróxido de Hidrógeno',
+    categoria: 'bactericida',
+    carenciaDias: 0,
+    reingresoHoras: 4,
+    autorizadoKiwi: false,
+    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    autorizadoKiwiDetalle:
+      'Desinfectante agrícola para líneas, herramientas e higiene en huerto/packing; revisar etiqueta para uso específico.',
+  },
+  {
+    aliases: ['kilol', 'citrex', 'biocitro', 'bc 1000', 'bc-1000'],
+    ingredienteActivo: 'Extracto de Semillas Cítricas / Ácido Ascórbico-Cítrico',
+    categoria: 'fungicida_bactericida',
+    carenciaDias: 0,
+    reingresoHoras: 4,
+    autorizadoKiwi: false,
+    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    autorizadoKiwiDetalle:
+      'Bactericida/desinfectante de origen cítrico; confirmar etiqueta oficial SAG vigente para aplicación en Kiwi.',
+  },
+  {
+    aliases: ['sporekill', 'didecil dimetil amonio'],
+    ingredienteActivo: 'Cloruro de Didecildimetilamonio',
+    categoria: 'bactericida',
+    carenciaDias: 0,
+    reingresoHoras: 4,
+    autorizadoKiwi: false,
+    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    autorizadoKiwiDetalle:
+      'Desinfectante agrícola para herramientas, cajas e instalaciones de huerto/packing; verificar etiqueta SAG vigente.',
+  },
 ];
 
 function normalizeText(raw: string): string {

@@ -1307,11 +1307,24 @@ async function startServer() {
         });
       }
 
+      const rawAuxList = Array.isArray(req.body?.ocrAuxDataUrls) ? req.body.ocrAuxDataUrls.slice(0, 2) : [];
+      const auxBase64Images: string[] = [];
+      for (const auxItem of rawAuxList) {
+        if (typeof auxItem !== 'string') continue;
+        const mAux = auxItem.trim().match(/^data:image\/(?:jpeg|jpg|png|webp);base64,([\s\S]+)$/i);
+        if (!mAux) continue;
+        const bAux = mAux[1].replace(/\s+/g, '');
+        if (/^[A-Za-z0-9+/=]+$/.test(bAux) && bAux.length >= 100 && bAux.length <= 3_000_000) {
+          auxBase64Images.push(bAux);
+        }
+      }
+
       const hasGeminiKey = Boolean((process.env.GEMINI_API_KEY || '').trim());
       // Iniciar OCR local + SAG en paralelo para no bloquear si Gemini tiene 429/503 o tarda demasiado
       const ocrPromise = identificarProductoPorOcrFallback({
         base64Data,
         mimeType,
+        auxBase64Images,
       }).catch(() => null);
 
       let aiPhoto: ServerQrResolveResult | null = null;
