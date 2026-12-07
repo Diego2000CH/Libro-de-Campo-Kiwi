@@ -15,6 +15,7 @@ export interface ServerIngredienteLookupResult {
 const lookupCache = new Map<string, ServerIngredienteLookupResult>();
 
 let aiClient: GoogleGenAI | null = null;
+let googleSearchCooldownUntilMs = 0;
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -32,19 +33,78 @@ function getGeminiClient(): GoogleGenAI | null {
   return aiClient;
 }
 
-function extractJsonObject(raw: string): Partial<ServerIngredienteLookupResult> {
+function getErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  try {
+    return JSON.stringify(err);
+  } catch {
+    return String(err || 'Unknown error');
+  }
+}
+
+export function isQuotaOrRateLimitError(err: unknown): boolean {
+  const msg = getErrorMessage(err).toLowerCase();
+  return (
+    msg.includes('429') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('quota') ||
+    msg.includes('rate limit')
+  );
+}
+
+export function isTransientModelBusyError(err: unknown): boolean {
+  const msg = getErrorMessage(err).toLowerCase();
+  return (
+    msg.includes('503') ||
+    msg.includes('unavailable') ||
+    msg.includes('high demand') ||
+    msg.includes('overloaded') ||
+    msg.includes('deadline_exceeded') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout') ||
+    msg.includes('fetch failed') ||
+    msg.includes('500')
+  );
+}
+
+async function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function generateWithBackoff(
+  fn: () => Promise<{ text?: string }>,
+  maxAttempts = 3
+): Promise<string> {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const res = await fn();
+      return (res.text ?? '{}').trim();
+    } catch (err) {
+      lastErr = err;
+      const shouldRetry = isTransientModelBusyError(err) || isQuotaOrRateLimitError(err);
+      if (!shouldRetry || attempt >= maxAttempts) {
+        throw err;
+      }
+      await sleep(attempt === 1 ? 750 : 1800);
+    }
+  }
+  throw lastErr;
+}
+
+function extractJsonObject(raw: string): Record<string, unknown> {
   const trimmed = raw.trim();
   try {
-    return JSON.parse(trimmed) as Partial<ServerIngredienteLookupResult>;
+    return JSON.parse(trimmed) as Record<string, unknown>;
   } catch {
     const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
     if (fenced && fenced[1]) {
-      return JSON.parse(fenced[1].trim()) as Partial<ServerIngredienteLookupResult>;
+      return JSON.parse(fenced[1].trim()) as Record<string, unknown>;
     }
     const start = trimmed.indexOf('{');
     const end = trimmed.lastIndexOf('}');
     if (start >= 0 && end > start) {
-      return JSON.parse(trimmed.slice(start, end + 1)) as Partial<ServerIngredienteLookupResult>;
+      return JSON.parse(trimmed.slice(start, end + 1)) as Record<string, unknown>;
     }
     throw new Error('INVALID_JSON_RESPONSE');
   }
@@ -101,43 +161,62 @@ REGLAS CRÍTICAS ANTI-FALSOS-POSITIVOS (MUY ESTRICTAS):
 
   let rawText = '{}';
   try {
-    const groundedRes = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: prompt,
-      config: {
-        tools: [{ googleSearch: {} }],
-      },
-    });
-    rawText = (groundedRes.text ?? '{}').trim();
-  } catch {
-    const fallbackRes = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: prompt,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            ingredienteActivo: { type: Type.STRING },
-            composicionFertilizante: { type: Type.STRING },
-            categoriaSugerida: { type: Type.STRING },
-            fabricanteSugerido: { type: Type.STRING },
-            carenciaDias: { type: Type.INTEGER },
-            reingresoHoras: { type: Type.INTEGER },
-            autorizadoKiwi: { type: Type.BOOLEAN },
-            estadoAutorizacionKiwi: { type: Type.STRING },
-            autorizadoKiwiDetalle: { type: Type.STRING },
+    rawText = await generateWithBackoff(() =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              ingredienteActivo: { type: Type.STRING },
+              composicionFertilizante: { type: Type.STRING },
+              categoriaSugerida: { type: Type.STRING },
+              fabricanteSugerido: { type: Type.STRING },
+              carenciaDias: { type: Type.INTEGER },
+              reingresoHoras: { type: Type.INTEGER },
+              autorizadoKiwi: { type: Type.BOOLEAN },
+              estadoAutorizacionKiwi: { type: Type.STRING },
+              autorizadoKiwiDetalle: { type: Type.STRING },
+            },
+            required: [
+              'ingredienteActivo',
+              'composicionFertilizante',
+              'categoriaSugerida',
+              'fabricanteSugerido',
+              'estadoAutorizacionKiwi',
+              'autorizadoKiwi',
+            ],
           },
-          required: ['ingredienteActivo'],
         },
-      },
-    });
-    rawText = (fallbackRes.text ?? '{}').trim();
+      })
+    );
+  } catch (err) {
+    if (Date.now() >= googleSearchCooldownUntilMs) {
+      try {
+        const groundedRes = await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: prompt,
+          config: {
+            tools: [{ googleSearch: {} }],
+          },
+        });
+        rawText = (groundedRes.text ?? '{}').trim();
+      } catch (searchErr) {
+        if (isQuotaOrRateLimitError(searchErr)) {
+          googleSearchCooldownUntilMs = Date.now() + 30 * 60 * 1000;
+        }
+        throw err;
+      }
+    } else {
+      throw err;
+    }
   }
 
   let parsed: Partial<ServerIngredienteLookupResult> = {};
   try {
-    parsed = extractJsonObject(rawText);
+    parsed = extractJsonObject(rawText) as Partial<ServerIngredienteLookupResult>;
   } catch {
     parsed = {};
   }
@@ -203,6 +282,7 @@ export interface ServerQrResolveResult {
   autorizadoKiwiDetalle?: string;
   lote?: string;
   fechaVencimiento?: string;
+  busy?: boolean;
 }
 
 const qrResolveCache = new Map<string, ServerQrResolveResult>();
@@ -218,279 +298,86 @@ function normalizeUnidadSugerida(raw?: string): ServerQrResolveResult['unidadSug
   return undefined;
 }
 
-export async function resolveQrAgroWithGemini(params: {
-  rawText: string;
-  formatHint?: string;
-  url?: string;
-  gtin?: string;
-  numeroRegistroSAG?: string;
-  nombreHint?: string;
-  pageTitle?: string;
-  pageSnippet?: string;
-}): Promise<ServerQrResolveResult> {
-  const cleanRaw = params.rawText.trim();
-  const cacheKey = `qr_v1::${cleanRaw.toLowerCase()}::${(params.gtin || '').toLowerCase()}::${(params.pageTitle || '').toLowerCase()}`;
-  const cached = qrResolveCache.get(cacheKey);
-  if (cached) return cached;
-
-  const ai = getGeminiClient();
-  if (!ai) {
-    throw new Error('GEMINI_API_KEY_NOT_CONFIGURED');
+function cleanNombreComercialCandidate(raw: unknown): string {
+  const s = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  const low = s.toLowerCase();
+  if (
+    low === 'desconocido' ||
+    low === 'no identificado' ||
+    low === 'sin nombre' ||
+    low === 'n/a' ||
+    low === 'na' ||
+    low === 'none' ||
+    low === 'null'
+  ) {
+    return '';
   }
-
-  const contextLines = [
-    `Contenido bruto decodificado: "${cleanRaw}"`,
-    params.formatHint ? `Formato de código detectado: ${params.formatHint}` : '',
-    params.gtin ? `GTIN / EAN / Código numérico extraído: ${params.gtin}` : '',
-    params.numeroRegistroSAG ? `Posible N° Registro SAG detectado: ${params.numeroRegistroSAG}` : '',
-    params.url ? `URL contenida en el QR: ${params.url}` : '',
-    params.nombreHint ? `Texto/nombre candidato: ${params.nombreHint}` : '',
-    params.pageTitle ? `Título de la página web destino: ${params.pageTitle}` : '',
-    params.pageSnippet ? `Extracto de la página destino: ${params.pageSnippet.slice(0, 900)}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
-
-  const prompt = `Eres un ingeniero agrónomo experto en insumos agrícolas, fitosanitarios, fertilizantes, códigos EAN/GTIN/GS1, etiquetas SAG de Chile (sag.gob.cl) y distribuidores chilenos (Anasac, Bayer, Syngenta, BASF, Copeval, Martínez y Valdivieso, Tattersall, Corteva, FMC, UPL, Adama, Agroconn).
-
-Se escaneó un código QR o código de barras de un envase que llegó a la bodega de un huerto en Chile:
-${contextLines}
-
-Tu tarea es buscar e identificar EXACTAMENTE qué producto agrícola comercial corresponde a ese código/GTIN/URL/SAG y devolver ÚNICAMENTE un objeto JSON válido con esta estructura:
-{
-  "identificado": boolean,
-  "nombreComercial": "string",
-  "numeroRegistroSAG": "string",
-  "ingredienteActivo": "string",
-  "composicionFertilizante": "string",
-  "categoriaSugerida": "herbicida | fungicida | acaricida | insecticida | coadyuvante | bactericida | bioestimulante | fitorregulador | fungicida_bactericida | elicitor_psa | enmienda | fertilizante | ''",
-  "fabricanteSugerido": "string",
-  "dosisRecomendadaHa": "string",
-  "unidadSugerida": "Kg | Litros | cc | ml | gramos | ''",
-  "cantidadSugerida": number,
-  "carenciaDias": number,
-  "reingresoHoras": number,
-  "autorizadoKiwi": boolean,
-  "estadoAutorizacionKiwi": "autorizado | no_autorizado | revisar_etiqueta | exento",
-  "autorizadoKiwiDetalle": "string",
-  "lote": "string",
-  "fechaVencimiento": "YYYY-MM-DD o YYYY-MM o ''"
+  return s;
 }
 
-REGLAS ESTRICTAS ANTI-INVENCIONES:
-1. Si el código es un EAN/GTIN numérico (por ejemplo 780...) o una URL de fabricante/distribuidor, busca en la web ese código EAN/GTIN, URL o N° SAG para identificar el producto comercial exacto y su presentación (ej. bidón 5 Litros, bolsa 1 Kg).
-2. NUNCA inventes ni adivines un nombre comercial si los resultados de búsqueda no confirman el producto real para ese código o URL. Si no hay coincidencia real verificable en la web o es solo un número de serie interno, devuelve "identificado": false y "nombreComercial": "".
-3. En "cantidadSugerida" indica el volumen o peso del envase si se conoce (ej. 1, 5, 0.5, 250) y en "unidadSugerida" elige exactamente una de: "Kg", "Litros", "cc", "ml", "gramos". Si no conoces la presentación del envase, usa 1.
-4. En "estadoAutorizacionKiwi", usa "autorizado" solo si el cultivo Kiwi está en su etiqueta SAG en Chile, "exento" solo para fertilizantes/enmiendas minerales puras, "no_autorizado" si está prohibido o excluido por LMR de kiwi, o "revisar_etiqueta" si falta confirmación.`;
+const QR_RESOLVE_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    identificado: { type: Type.BOOLEAN },
+    nombreComercial: { type: Type.STRING },
+    numeroRegistroSAG: { type: Type.STRING },
+    ingredienteActivo: { type: Type.STRING },
+    composicionFertilizante: { type: Type.STRING },
+    categoriaSugerida: { type: Type.STRING },
+    fabricanteSugerido: { type: Type.STRING },
+    dosisRecomendadaHa: { type: Type.STRING },
+    unidadSugerida: { type: Type.STRING },
+    cantidadSugerida: { type: Type.NUMBER },
+    carenciaDias: { type: Type.INTEGER },
+    reingresoHoras: { type: Type.INTEGER },
+    autorizadoKiwi: { type: Type.BOOLEAN },
+    estadoAutorizacionKiwi: { type: Type.STRING },
+    autorizadoKiwiDetalle: { type: Type.STRING },
+    lote: { type: Type.STRING },
+    fechaVencimiento: { type: Type.STRING },
+  },
+  required: [
+    'identificado',
+    'nombreComercial',
+    'ingredienteActivo',
+    'composicionFertilizante',
+    'categoriaSugerida',
+    'fabricanteSugerido',
+    'unidadSugerida',
+    'cantidadSugerida',
+  ],
+};
 
-  let rawResponse = '{}';
+function parseQrOrPhotoPayload(rawResponse: string): ServerQrResolveResult {
+  let parsed: Record<string, unknown> = {};
   try {
-    const tools: Array<Record<string, unknown>> = params.url
-      ? [{ googleSearch: {} }, { urlContext: {} }]
-      : [{ googleSearch: {} }];
-    const grounded = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: prompt,
-      config: { tools },
-    });
-    rawResponse = (grounded.text ?? '{}').trim();
-  } catch {
-    try {
-      const fallback = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          tools: [{ googleSearch: {} }],
-        },
-      });
-      rawResponse = (fallback.text ?? '{}').trim();
-    } catch {
-      rawResponse = '{}';
-    }
-  }
-
-  let parsed: Partial<ServerQrResolveResult> & { identificado?: boolean } = {};
-  try {
-    parsed = extractJsonObject(rawResponse) as Partial<ServerQrResolveResult> & {
-      identificado?: boolean;
-    };
+    parsed = extractJsonObject(rawResponse);
   } catch {
     parsed = {};
   }
 
-  const nombre = String(parsed.nombreComercial || '').trim();
+  const nombre = cleanNombreComercialCandidate(parsed.nombreComercial);
   const validStates = ['autorizado', 'no_autorizado', 'revisar_etiqueta', 'exento'] as const;
   const estadoAuth = validStates.includes(parsed.estadoAutorizacionKiwi as any)
     ? (parsed.estadoAutorizacionKiwi as ServerQrResolveResult['estadoAutorizacionKiwi'])
     : undefined;
-  const carenciaNum = typeof parsed.carenciaDias === 'number' ? parsed.carenciaDias : -1;
-  const reingresoNum = typeof parsed.reingresoHoras === 'number' ? parsed.reingresoHoras : -1;
-  const cantNum = typeof parsed.cantidadSugerida === 'number' ? parsed.cantidadSugerida : NaN;
+  const carenciaNum =
+    typeof parsed.carenciaDias === 'number'
+      ? parsed.carenciaDias
+      : Number(parsed.carenciaDias ?? -1);
+  const reingresoNum =
+    typeof parsed.reingresoHoras === 'number'
+      ? parsed.reingresoHoras
+      : Number(parsed.reingresoHoras ?? -1);
+  const cantNum =
+    typeof parsed.cantidadSugerida === 'number'
+      ? parsed.cantidadSugerida
+      : Number(parsed.cantidadSugerida ?? NaN);
 
-  const identificado = Boolean(parsed.identificado && nombre.length >= 2);
-  const resObj: ServerQrResolveResult = {
-    identificado,
-    nombreComercial: identificado ? nombre : undefined,
-    numeroRegistroSAG:
-      identificado && parsed.numeroRegistroSAG
-        ? String(parsed.numeroRegistroSAG).trim()
-        : undefined,
-    ingredienteActivo:
-      identificado && parsed.ingredienteActivo
-        ? String(parsed.ingredienteActivo).trim()
-        : undefined,
-    composicionFertilizante:
-      identificado && parsed.composicionFertilizante
-        ? String(parsed.composicionFertilizante).trim()
-        : undefined,
-    categoriaSugerida:
-      identificado && parsed.categoriaSugerida
-        ? String(parsed.categoriaSugerida).trim()
-        : undefined,
-    fabricanteSugerido:
-      identificado && parsed.fabricanteSugerido
-        ? String(parsed.fabricanteSugerido).trim()
-        : undefined,
-    dosisRecomendadaHa:
-      identificado && parsed.dosisRecomendadaHa
-        ? String(parsed.dosisRecomendadaHa).trim()
-        : undefined,
-    unidadSugerida: identificado ? normalizeUnidadSugerida(parsed.unidadSugerida) : undefined,
-    cantidadSugerida:
-      identificado && Number.isFinite(cantNum) && cantNum > 0 ? cantNum : undefined,
-    carenciaDias: Number.isFinite(carenciaNum) && carenciaNum >= 0 ? carenciaNum : undefined,
-    reingresoHoras: Number.isFinite(reingresoNum) && reingresoNum >= 0 ? reingresoNum : undefined,
-    autorizadoKiwi:
-      estadoAuth === 'autorizado' || estadoAuth === 'exento'
-        ? true
-        : estadoAuth === 'no_autorizado' || estadoAuth === 'revisar_etiqueta'
-        ? false
-        : typeof parsed.autorizadoKiwi === 'boolean'
-        ? parsed.autorizadoKiwi
-        : undefined,
-    estadoAutorizacionKiwi: estadoAuth,
-    autorizadoKiwiDetalle: parsed.autorizadoKiwiDetalle
-      ? String(parsed.autorizadoKiwiDetalle).trim()
-      : undefined,
-    lote: parsed.lote ? String(parsed.lote).trim() : undefined,
-    fechaVencimiento: parsed.fechaVencimiento
-      ? String(parsed.fechaVencimiento).trim()
-      : undefined,
-  };
-
-  qrResolveCache.set(cacheKey, resObj);
-  return resObj;
-}
-
-export async function identificarProductoPorFotoWithGemini(params: {
-  base64Data: string;
-  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
-}): Promise<ServerQrResolveResult> {
-  const ai = getGeminiClient();
-  if (!ai) {
-    throw new Error('GEMINI_API_KEY_NOT_CONFIGURED');
-  }
-
-  const prompt = `Eres un ingeniero agrónomo especialista en insumos agrícolas, fitosanitarios, fertilizantes, enmiendas y etiquetas oficiales del SAG en Chile.
-
-Analiza cuidadosamente esta fotografía de un envase, botella, bidón, saco o etiqueta de un producto agrícola que llegó a bodega.
-Lee todo el texto visible (marca comercial, formulación, concentración, ingrediente activo o fórmula N-P-K, N° de autorización/registro SAG, fabricante/titular, contenido neto en Kg/Litros/cc/ml/gramos, número de lote y fecha de vencimiento si aparecen impresos).
-
-Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
-{
-  "identificado": boolean,
-  "nombreComercial": "string",
-  "numeroRegistroSAG": "string",
-  "ingredienteActivo": "string",
-  "composicionFertilizante": "string",
-  "categoriaSugerida": "herbicida | fungicida | acaricida | insecticida | coadyuvante | bactericida | bioestimulante | fitorregulador | fungicida_bactericida | elicitor_psa | enmienda | fertilizante | ''",
-  "fabricanteSugerido": "string",
-  "dosisRecomendadaHa": "string",
-  "unidadSugerida": "Kg | Litros | cc | ml | gramos | ''",
-  "cantidadSugerida": number,
-  "carenciaDias": number,
-  "reingresoHoras": number,
-  "autorizadoKiwi": boolean,
-  "estadoAutorizacionKiwi": "autorizado | no_autorizado | revisar_etiqueta | exento",
-  "autorizadoKiwiDetalle": "string",
-  "lote": "string",
-  "fechaVencimiento": "YYYY-MM-DD o YYYY-MM o ''"
-}
-
-REGLAS ESTRICTAS:
-1. Usa "identificado": true ÚNICAMENTE si en la foto se distingue claramente un producto agrícola real o su etiqueta con nombre comercial legible. Si la foto está borrosa, no muestra un producto agrícola o no se puede leer la marca, devuelve "identificado": false y "nombreComercial": "".
-2. En "cantidadSugerida" coloca el contenido neto del envase visible (ej. 1, 5, 10, 20, 250, 500) y en "unidadSugerida" elige exactamente una de: "Kg", "Litros", "cc", "ml", "gramos". Si el contenido neto no es visible, usa 1.
-3. Si aparece N° Registro SAG (ej. "2357", "SAG 1842"), devuélvelo como "SAG XXXX".
-4. Si la categoría es "fertilizante", coloca su fórmula N-P-K / nutrientes en "composicionFertilizante".
-5. En "estadoAutorizacionKiwi", usa "autorizado" solo si confirmas etiqueta SAG vigente para Kiwi en Chile, "exento" solo para fertilizantes/enmiendas minerales puras, "no_autorizado" si está prohibido/excluido por LMR de kiwi, o "revisar_etiqueta" si falta confirmación.`;
-
-  let rawResponse = '{}';
-  const imagePart = {
-    inlineData: {
-      mimeType: params.mimeType,
-      data: params.base64Data,
-    },
-  };
-  const textPart = { text: prompt };
-
-  try {
-    const res = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: { parts: [imagePart, textPart] },
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            identificado: { type: Type.BOOLEAN },
-            nombreComercial: { type: Type.STRING },
-            numeroRegistroSAG: { type: Type.STRING },
-            ingredienteActivo: { type: Type.STRING },
-            composicionFertilizante: { type: Type.STRING },
-            categoriaSugerida: { type: Type.STRING },
-            fabricanteSugerido: { type: Type.STRING },
-            dosisRecomendadaHa: { type: Type.STRING },
-            unidadSugerida: { type: Type.STRING },
-            cantidadSugerida: { type: Type.NUMBER },
-            carenciaDias: { type: Type.INTEGER },
-            reingresoHoras: { type: Type.INTEGER },
-            autorizadoKiwi: { type: Type.BOOLEAN },
-            estadoAutorizacionKiwi: { type: Type.STRING },
-            autorizadoKiwiDetalle: { type: Type.STRING },
-            lote: { type: Type.STRING },
-            fechaVencimiento: { type: Type.STRING },
-          },
-          required: ['identificado'],
-        },
-      },
-    });
-    rawResponse = (res.text ?? '{}').trim();
-  } catch {
-    const fallback = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: { parts: [imagePart, textPart] },
-    });
-    rawResponse = (fallback.text ?? '{}').trim();
-  }
-
-  let parsed: Partial<ServerQrResolveResult> & { identificado?: boolean } = {};
-  try {
-    parsed = extractJsonObject(rawResponse) as Partial<ServerQrResolveResult> & {
-      identificado?: boolean;
-    };
-  } catch {
-    parsed = {};
-  }
-
-  const nombre = String(parsed.nombreComercial || '').trim();
-  const validStates = ['autorizado', 'no_autorizado', 'revisar_etiqueta', 'exento'] as const;
-  const estadoAuth = validStates.includes(parsed.estadoAutorizacionKiwi as any)
-    ? (parsed.estadoAutorizacionKiwi as ServerQrResolveResult['estadoAutorizacionKiwi'])
-    : undefined;
-  const carenciaNum = typeof parsed.carenciaDias === 'number' ? parsed.carenciaDias : -1;
-  const reingresoNum = typeof parsed.reingresoHoras === 'number' ? parsed.reingresoHoras : -1;
-  const cantNum = typeof parsed.cantidadSugerida === 'number' ? parsed.cantidadSugerida : NaN;
-  const identificado = Boolean(parsed.identificado && nombre.length >= 2);
+  const identificado = Boolean(
+    nombre.length >= 2 && (parsed.identificado === true || parsed.identificado === undefined)
+  );
 
   return {
     identificado,
@@ -519,7 +406,11 @@ REGLAS ESTRICTAS:
       identificado && parsed.dosisRecomendadaHa
         ? String(parsed.dosisRecomendadaHa).trim()
         : undefined,
-    unidadSugerida: identificado ? normalizeUnidadSugerida(parsed.unidadSugerida) : undefined,
+    unidadSugerida: identificado
+      ? normalizeUnidadSugerida(
+          typeof parsed.unidadSugerida === 'string' ? parsed.unidadSugerida : undefined
+        )
+      : undefined,
     cantidadSugerida:
       identificado && Number.isFinite(cantNum) && cantNum > 0 ? cantNum : undefined,
     carenciaDias: Number.isFinite(carenciaNum) && carenciaNum >= 0 ? carenciaNum : undefined,
@@ -541,4 +432,203 @@ REGLAS ESTRICTAS:
       ? String(parsed.fechaVencimiento).trim()
       : undefined,
   };
+}
+
+export async function resolveQrAgroWithGemini(params: {
+  rawText: string;
+  formatHint?: string;
+  url?: string;
+  gtin?: string;
+  numeroRegistroSAG?: string;
+  nombreHint?: string;
+  pageTitle?: string;
+  pageSnippet?: string;
+}): Promise<ServerQrResolveResult> {
+  const cleanRaw = params.rawText.trim();
+  const cacheKey = `qr_v2::${cleanRaw.toLowerCase()}::${(params.gtin || '').toLowerCase()}::${(params.pageTitle || '').toLowerCase()}`;
+  const cached = qrResolveCache.get(cacheKey);
+  if (cached && cached.identificado) return cached;
+
+  const ai = getGeminiClient();
+  if (!ai) {
+    throw new Error('GEMINI_API_KEY_NOT_CONFIGURED');
+  }
+
+  const contextLines = [
+    `Contenido bruto decodificado: "${cleanRaw}"`,
+    params.formatHint ? `Formato de código detectado: ${params.formatHint}` : '',
+    params.gtin ? `GTIN / EAN / Código numérico extraído: ${params.gtin}` : '',
+    params.numeroRegistroSAG ? `Posible N° Registro SAG detectado: ${params.numeroRegistroSAG}` : '',
+    params.url ? `URL contenida en el QR: ${params.url}` : '',
+    params.nombreHint ? `Texto/nombre candidato: ${params.nombreHint}` : '',
+    params.pageTitle ? `Título de la página web destino: ${params.pageTitle}` : '',
+    params.pageSnippet ? `Extracto de la página destino: ${params.pageSnippet.slice(0, 1200)}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const prompt = `Eres un ingeniero agrónomo experto en insumos agrícolas, fitosanitarios, fertilizantes, códigos EAN/GTIN/GS1, etiquetas SAG de Chile (sag.gob.cl) y distribuidores chilenos (Anasac, Bayer, Syngenta, BASF, Copeval, Martínez y Valdivieso, Tattersall, Corteva, FMC, UPL, Adama, Agroconn, SQM, Yara, Compo Expert).
+
+Se escaneó un código QR o código de barras de un envase que llegó a la bodega de un huerto en Chile:
+${contextLines}
+
+Tu tarea es identificar qué producto agrícola comercial corresponde a ese código/URL/texto/página web y devolver ÚNICAMENTE un objeto JSON válido con esta estructura:
+{
+  "identificado": boolean,
+  "nombreComercial": "string",
+  "numeroRegistroSAG": "string",
+  "ingredienteActivo": "string",
+  "composicionFertilizante": "string",
+  "categoriaSugerida": "herbicida | fungicida | acaricida | insecticida | coadyuvante | bactericida | bioestimulante | fitorregulador | fungicida_bactericida | elicitor_psa | enmienda | fertilizante | ''",
+  "fabricanteSugerido": "string",
+  "dosisRecomendadaHa": "string",
+  "unidadSugerida": "Kg | Litros | cc | ml | gramos | ''",
+  "cantidadSugerida": number,
+  "carenciaDias": number,
+  "reingresoHoras": number,
+  "autorizadoKiwi": boolean,
+  "estadoAutorizacionKiwi": "autorizado | no_autorizado | revisar_etiqueta | exento",
+  "autorizadoKiwiDetalle": "string",
+  "lote": "string",
+  "fechaVencimiento": "YYYY-MM-DD o YYYY-MM o ''"
+}
+
+REGLAS ESTRICTAS:
+1. Si el código contiene una URL, título de página, extracto web, nombre comercial o N° SAG (por ejemplo "switch-625-wg" o título de ficha técnica), extrae el producto comercial exacto y completa su ingrediente activo / composición N-P-K, fabricante, categoría y dosis típica en frutales.
+2. Si es un EAN/GTIN numérico puro o un código GS1, busca o verifica si corresponde con certeza a un insumo agrícola conocido. Si es un número interno/opaco sin ninguna referencia verificable ni página web asociada, NO inventes un nombre: devuelve "identificado": false y "nombreComercial": "".
+3. En "cantidadSugerida" indica el volumen o peso del envase si se conoce (ej. 1, 5, 0.5, 250) y en "unidadSugerida" elige exactamente una de: "Kg", "Litros", "cc", "ml", "gramos". Si no conoces el formato del envase, usa 1.
+4. En "estadoAutorizacionKiwi", usa "autorizado" solo si el cultivo Kiwi está en su etiqueta SAG en Chile, "exento" solo para fertilizantes/enmiendas minerales puras, "no_autorizado" si está prohibido o excluido por LMR de kiwi, o "revisar_etiqueta" si falta confirmación.`;
+
+  let rawResponse = '';
+
+  // 1. Resolución directa rápida con gemini-4-hydrogen JSON estructurado
+  try {
+    rawResponse = await generateWithBackoff(() =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: QR_RESOLVE_RESPONSE_SCHEMA,
+        },
+      })
+    );
+  } catch (err) {
+    if (isTransientModelBusyError(err) || isQuotaOrRateLimitError(err)) {
+      return { identificado: false, busy: true };
+    }
+    throw err;
+  }
+
+  let resObj = parseQrOrPhotoPayload(rawResponse);
+
+  // 2. Solo si no se pudo identificar (ej. GTIN numérico opaco) y search no está en cooldown, intentar Google Search
+  if (!resObj.identificado && Date.now() >= googleSearchCooldownUntilMs) {
+    try {
+      const grounded = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: { tools: [{ googleSearch: {} }] },
+      });
+      const groundedText = (grounded.text ?? '').trim();
+      if (groundedText) {
+        const groundedObj = parseQrOrPhotoPayload(groundedText);
+        if (groundedObj.identificado && groundedObj.nombreComercial) {
+          resObj = groundedObj;
+        }
+      }
+    } catch (err) {
+      if (isQuotaOrRateLimitError(err)) {
+        googleSearchCooldownUntilMs = Date.now() + 30 * 60 * 1000;
+      }
+    }
+  }
+
+  if (resObj.identificado && resObj.nombreComercial) {
+    qrResolveCache.set(cacheKey, resObj);
+  }
+  return resObj;
+}
+
+export async function identificarProductoPorFotoWithGemini(params: {
+  base64Data: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+}): Promise<ServerQrResolveResult> {
+  const ai = getGeminiClient();
+  if (!ai) {
+    throw new Error('GEMINI_API_KEY_NOT_CONFIGURED');
+  }
+
+  const prompt = `Eres un ingeniero agrónomo especialista en insumos agrícolas, fitosanitarios, fertilizantes, bioestimulantes, enmiendas y etiquetas oficiales del SAG en Chile.
+
+Analiza cuidadosamente esta fotografía de un envase, botella, bidón, caja, saco o etiqueta de un producto agrícola.
+Lee todo el texto visible (marca comercial principal, formulación como WG/WP/SC/EC/SL, concentración, ingrediente activo o fórmula N-P-K, N° de registro SAG, fabricante/titular, contenido neto en Kg/Litros/cc/ml/gramos, número de lote y fecha de vencimiento si aparecen).
+
+IMPORTANTE:
+- Aunque en la cara fotografiada solo aparezca el nombre comercial y la marca (sin la letra chica del reverso), IDENTIFICA el producto y completa además tu conocimiento agronómico verificado de ese producto comercial (ingrediente activo o fórmula N-P-K, categoría, fabricante, dosis referencial por ha y estado de autorización para Kiwi en Chile).
+- La etiqueta puede estar de lado, ligeramente inclinada, sobre una superficie curva o con brillo plástico: lee igual con máxima precisión la marca o nombre principal del producto.
+
+Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
+{
+  "identificado": boolean,
+  "nombreComercial": "string",
+  "numeroRegistroSAG": "string",
+  "ingredienteActivo": "string",
+  "composicionFertilizante": "string",
+  "categoriaSugerida": "herbicida | fungicida | acaricida | insecticida | coadyuvante | bactericida | bioestimulante | fitorregulador | fungicida_bactericida | elicitor_psa | enmienda | fertilizante | ''",
+  "fabricanteSugerido": "string",
+  "dosisRecomendadaHa": "string",
+  "unidadSugerida": "Kg | Litros | cc | ml | gramos | ''",
+  "cantidadSugerida": number,
+  "carenciaDias": number,
+  "reingresoHoras": number,
+  "autorizadoKiwi": boolean,
+  "estadoAutorizacionKiwi": "autorizado | no_autorizado | revisar_etiqueta | exento",
+  "autorizadoKiwiDetalle": "string",
+  "lote": "string",
+  "fechaVencimiento": "YYYY-MM-DD o YYYY-MM o ''"
+}
+
+REGLAS:
+1. Usa "identificado": true siempre que en la foto se distinga un producto agrícola, fertilizante, fitosanitario, bioestimulante o envase con marca/nombre comercial legible. Solo usa "identificado": false si la foto no muestra un producto ni texto legible.
+2. En "cantidadSugerida" coloca el contenido neto del envase visible (ej. 1, 5, 10, 20, 250, 500) y en "unidadSugerida" elige exactamente una de: "Kg", "Litros", "cc", "ml", "gramos". Si el contenido neto no es visible en esta cara, usa 1.
+3. Si aparece N° Registro SAG (ej. "2357", "SAG 1842"), devuélvelo como "SAG XXXX".
+4. Si la categoría es "fertilizante", coloca su fórmula N-P-K / nutrientes en "composicionFertilizante".
+5. En "estadoAutorizacionKiwi", usa "autorizado" solo si confirmas etiqueta SAG vigente para Kiwi en Chile, "exento" solo para fertilizantes/enmiendas minerales puras, "no_autorizado" si está prohibido/excluido por LMR de kiwi, o "revisar_etiqueta" si falta confirmación.`;
+
+  const imagePart = {
+    inlineData: {
+      mimeType: params.mimeType,
+      data: params.base64Data,
+    },
+  };
+  const textPart = { text: prompt };
+
+  let rawResponse = '{}';
+  try {
+    rawResponse = await generateWithBackoff(() =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: { parts: [imagePart, textPart] },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: QR_RESOLVE_RESPONSE_SCHEMA,
+        },
+      })
+    );
+  } catch (err) {
+    // Si falla el esquema estructurado por formato de respuesta (no por saturación), intentar sin responseSchema
+    if (!isTransientModelBusyError(err) && !isQuotaOrRateLimitError(err)) {
+      rawResponse = await generateWithBackoff(() =>
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: { parts: [imagePart, textPart] },
+        })
+      );
+    } else {
+      throw err;
+    }
+  }
+
+  return parseQrOrPhotoPayload(rawResponse);
 }

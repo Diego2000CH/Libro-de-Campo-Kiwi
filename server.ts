@@ -30,6 +30,7 @@ import {
   identificarProductoPorFotoWithGemini,
   lookupIngredienteActivoWithGemini,
   resolveQrAgroWithGemini,
+  type ServerQrResolveResult,
 } from './src/lib/agroquimicoLookupServer.ts';
 import {
   ensureSagRegistryLoaded,
@@ -104,7 +105,7 @@ async function startServer() {
   const httpServer = http.createServer(app);
   const PORT = Number(process.env.PORT) || 3000;
 
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '12mb' }));
   app.use(express.urlencoded({ extended: false, limit: '256kb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -860,32 +861,43 @@ async function startServer() {
 
   const peekPublicUrlMetadata = async (
     rawUrl: string
-  ): Promise<{ pageTitle?: string; pageSnippet?: string }> => {
-    const safeUrl = await assertSafePublicUrl(rawUrl);
-    if (!safeUrl) return {};
-
+  ): Promise<{ pageTitle?: string; pageSnippet?: string; finalUrl?: string }> => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4000);
+    const timer = setTimeout(() => controller.abort(), 5500);
     try {
-      const resp = await fetch(safeUrl.toString(), {
-        method: 'GET',
-        redirect: 'manual',
-        signal: controller.signal,
-        headers: {
-          'User-Agent': 'FundoLaCabanaBot/1.0 (+https://sag.gob.cl)',
-          Accept: 'text/html,application/xhtml+xml,text/plain;q=0.8',
-        },
-      });
-      if (!resp.ok) return {};
+      let currentUrlStr = rawUrl;
+      let resp: Response | null = null;
+      for (let hop = 0; hop < 4; hop += 1) {
+        const safeUrl = await assertSafePublicUrl(currentUrlStr);
+        if (!safeUrl) return {};
+        const r = await fetch(safeUrl.toString(), {
+          method: 'GET',
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: {
+            'User-Agent': 'FundoLaCabanaBot/1.0 (+https://sag.gob.cl)',
+            Accept: 'text/html,application/xhtml+xml,text/plain;q=0.8',
+          },
+        });
+        if (r.status >= 300 && r.status < 400) {
+          const loc = r.headers.get('location');
+          if (!loc) return {};
+          currentUrlStr = new URL(loc, safeUrl).toString();
+          continue;
+        }
+        resp = r;
+        break;
+      }
+      if (!resp || !resp.ok) return {};
       const ct = (resp.headers.get('content-type') || '').toLowerCase();
       if (!ct.includes('text/html') && !ct.includes('text/plain') && !ct.includes('application/xhtml')) {
-        return {};
+        return { finalUrl: currentUrlStr };
       }
       const reader = resp.body?.getReader();
-      if (!reader) return {};
+      if (!reader) return { finalUrl: currentUrlStr };
       const chunks: Uint8Array[] = [];
       let total = 0;
-      const MAX_BYTES = 180 * 1024;
+      const MAX_BYTES = 200 * 1024;
       while (total < MAX_BYTES) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -904,12 +916,20 @@ async function startServer() {
         /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']{2,200})["']/i
       );
       const titleM = html.match(/<title[^>]*>([\s\S]{2,200}?)<\/title>/i);
+      const h1M = html.match(/<h1[^>]*>([\s\S]{2,160}?)<\/h1>/i);
       const descM =
         html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']{4,400})["']/i) ||
         html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']{4,400})["']/i);
 
-      const pageTitle = decodeHtmlEntities((ogTitleM?.[1] || titleM?.[1] || '').replace(/\s+/g, ' ').trim());
+      const pageTitle = decodeHtmlEntities(
+        (ogTitleM?.[1] || titleM?.[1] || (h1M?.[1] ? h1M[1].replace(/<[^>]+>/g, ' ') : '') || '')
+          .replace(/\s+/g, ' ')
+          .trim()
+      );
       const descText = decodeHtmlEntities((descM?.[1] || '').replace(/\s+/g, ' ').trim());
+      const h1Text = decodeHtmlEntities(
+        (h1M?.[1] ? h1M[1].replace(/<[^>]+>/g, ' ') : '').replace(/\s+/g, ' ').trim()
+      );
       const bodyText = decodeHtmlEntities(
         html
           .replace(/<script[\s\S]*?<\/script>/gi, ' ')
@@ -917,18 +937,71 @@ async function startServer() {
           .replace(/<[^>]+>/g, ' ')
           .replace(/\s+/g, ' ')
           .trim()
-      ).slice(0, 800);
+      ).slice(0, 900);
 
-      const combinedSnippet = [descText, bodyText].filter(Boolean).join(' · ').slice(0, 950);
+      const combinedSnippet = [h1Text, descText, bodyText].filter(Boolean).join(' · ').slice(0, 1100);
       return {
-        pageTitle: pageTitle || undefined,
+        pageTitle: pageTitle || h1Text || undefined,
         pageSnippet: combinedSnippet || undefined,
+        finalUrl: currentUrlStr,
       };
     } catch {
       return {};
     } finally {
       clearTimeout(timer);
     }
+  };
+
+  const GENERIC_AGRO_TOKENS = new Set([
+    'fungicida',
+    'insecticida',
+    'herbicida',
+    'acaricida',
+    'bactericida',
+    'coadyuvante',
+    'bioestimulante',
+    'fertilizante',
+    'fitorregulador',
+    'ficha',
+    'tecnica',
+    'etiqueta',
+    'producto',
+    'productos',
+    'chile',
+    'syngenta',
+    'bayer',
+    'basf',
+    'anasac',
+    'copeval',
+    'upl',
+    'fmc',
+    'corteva',
+    'adama',
+    'agroconn',
+    'agricola',
+    'sag',
+  ]);
+
+  const findSagMatchFlexible = async (nombreRaw: string, numeroRegistroSAG?: string) => {
+    const direct = await findBestSagMatch(nombreRaw, numeroRegistroSAG);
+    if (direct) return direct;
+
+    const cleanWords = nombreRaw
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9.,]+/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter((w) => w.length >= 3 && !GENERIC_AGRO_TOKENS.has(w) && !/^\d+(?:[.,]\d+)?$/.test(w));
+
+    if (cleanWords.length === 0) return null;
+    for (const candidate of [cleanWords.slice(0, 2).join(' '), cleanWords[0]]) {
+      if (candidate.length < 3) continue;
+      const best = await findBestSagMatch(candidate);
+      if (best) return best;
+    }
+    return null;
   };
 
   app.post('/api/agroquimicos/resolve-qr', async (req, res) => {
@@ -958,14 +1031,14 @@ async function startServer() {
           : undefined;
 
       // 1. Verificar primero en el registro oficial SAG por N° SAG o nombre candidato
-      let sagMatch = await findBestSagMatch(nombreHint || '', numeroRegistroSAG);
+      let sagMatch = await findSagMatchFlexible(nombreHint || '', numeroRegistroSAG);
 
-      // 2. Si el código contiene URL pública segura, extraer título/metadatos reales (sin SSRF)
-      let pageMeta: { pageTitle?: string; pageSnippet?: string } = {};
+      // 2. Si el código contiene URL pública segura, seguir redirecciones públicas y extraer título/metadatos
+      let pageMeta: { pageTitle?: string; pageSnippet?: string; finalUrl?: string } = {};
       if (rawUrl && !sagMatch) {
         pageMeta = await peekPublicUrlMetadata(rawUrl);
         if (pageMeta.pageTitle) {
-          sagMatch = await findBestSagMatch(pageMeta.pageTitle, numeroRegistroSAG);
+          sagMatch = await findSagMatchFlexible(pageMeta.pageTitle, numeroRegistroSAG);
         }
       }
 
@@ -1033,7 +1106,7 @@ async function startServer() {
       const aiRes = await resolveQrAgroWithGemini({
         rawText,
         formatHint,
-        url: rawUrl,
+        url: pageMeta.finalUrl || rawUrl,
         gtin,
         numeroRegistroSAG,
         nombreHint: nombreHint || pageMeta.pageTitle,
@@ -1045,6 +1118,7 @@ async function startServer() {
         return res.json({
           ok: true,
           resolved: false,
+          busy: Boolean(aiRes.busy),
           fuente: 'no_identificado',
           nombreComercial: pageMeta.pageTitle || undefined,
           gtin,
@@ -1055,7 +1129,7 @@ async function startServer() {
       }
 
       // 4. Reconciliar el nombre resuelto desde EAN/URL contra el listado oficial vigente del SAG Chile
-      const sagPostMatch = await findBestSagMatch(
+      const sagPostMatch = await findSagMatchFlexible(
         aiRes.nombreComercial,
         aiRes.numeroRegistroSAG || numeroRegistroSAG
       );
@@ -1133,36 +1207,34 @@ async function startServer() {
       const rawDataUrl =
         typeof req.body?.imageDataUrl === 'string' ? req.body.imageDataUrl.trim() : '';
 
-      const dataUrlMatch = rawDataUrl.match(
-        /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/i
-      );
-      if (!dataUrlMatch) {
+      const headerMatch = rawDataUrl.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([\s\S]+)$/i);
+      if (!headerMatch) {
         return res.status(400).json({
           ok: false,
           error: 'Envía una fotografía válida en formato JPEG, PNG o WebP.',
         });
       }
 
-      const rawMime = dataUrlMatch[1].toLowerCase();
+      const rawMime = headerMatch[1].toLowerCase();
       const mimeType: 'image/jpeg' | 'image/png' | 'image/webp' =
         rawMime === 'image/png'
           ? 'image/png'
           : rawMime === 'image/webp'
           ? 'image/webp'
           : 'image/jpeg';
-      const base64Data = dataUrlMatch[2];
+      const base64Data = headerMatch[2].replace(/\s+/g, '');
 
-      // Limitar tamaño máximo (~2.5 MB binarios => ~3.4 MB base64)
-      if (base64Data.length < 100 || base64Data.length > 3_500_000) {
+      if (!/^[A-Za-z0-9+/=]+$/.test(base64Data) || base64Data.length < 100 || base64Data.length > 8_500_000) {
         return res.status(400).json({
           ok: false,
-          error: 'La imagen excede el tamaño máximo permitido (2.5 MB).',
+          error: 'La imagen está dañada o excede el tamaño máximo permitido (6 MB).',
         });
       }
 
       if (!(process.env.GEMINI_API_KEY || '').trim()) {
         return res.json({
           ok: false,
+          missingKey: true,
           fallback: true,
           error: 'GEMINI_API_KEY_NOT_CONFIGURED',
         });
@@ -1182,7 +1254,7 @@ async function startServer() {
       }
 
       // Reconciliar contra el listado oficial vigente del SAG Chile
-      const sagMatch = await findBestSagMatch(
+      const sagMatch = await findSagMatchFlexible(
         aiPhoto.nombreComercial,
         aiPhoto.numeroRegistroSAG
       );
@@ -1236,45 +1308,73 @@ async function startServer() {
         });
       }
 
+      // Si no está en la planilla de plaguicidas SAG (p.ej. fertilizante o bioestimulante) y faltan datos, enriquecer
+      let enrichedFallback: ServerQrResolveResult = aiPhoto;
+      if (!aiPhoto.ingredienteActivo && !aiPhoto.composicionFertilizante) {
+        try {
+          const extra = await lookupIngredienteActivoWithGemini({
+            nombreComercial: aiPhoto.nombreComercial,
+            categoria: aiPhoto.categoriaSugerida,
+          });
+          enrichedFallback = {
+            ...aiPhoto,
+            ingredienteActivo: extra.ingredienteActivo || aiPhoto.ingredienteActivo,
+            composicionFertilizante: extra.composicionFertilizante || aiPhoto.composicionFertilizante,
+            categoriaSugerida: aiPhoto.categoriaSugerida || extra.categoriaSugerida,
+            fabricanteSugerido: aiPhoto.fabricanteSugerido || extra.fabricanteSugerido,
+            carenciaDias: aiPhoto.carenciaDias ?? extra.carenciaDias,
+            reingresoHoras: aiPhoto.reingresoHoras ?? extra.reingresoHoras,
+            autorizadoKiwi: aiPhoto.autorizadoKiwi ?? extra.autorizadoKiwi,
+            estadoAutorizacionKiwi: aiPhoto.estadoAutorizacionKiwi || extra.estadoAutorizacionKiwi,
+            autorizadoKiwiDetalle: aiPhoto.autorizadoKiwiDetalle || extra.autorizadoKiwiDetalle,
+          };
+        } catch {
+          // Conservar lectura directa de la foto
+        }
+      }
+
       const kiwiFinal = reconcileKiwiStatus(
-        aiPhoto.ingredienteActivo || aiPhoto.composicionFertilizante || '',
-        aiPhoto.nombreComercial,
+        enrichedFallback.ingredienteActivo || enrichedFallback.composicionFertilizante || '',
+        enrichedFallback.nombreComercial || aiPhoto.nombreComercial,
         false,
-        aiPhoto.categoriaSugerida,
-        aiPhoto
+        enrichedFallback.categoriaSugerida,
+        enrichedFallback
       );
 
       return res.json({
         ok: true,
         resolved: true,
         fuente: 'foto_ia',
-        nombreComercial: aiPhoto.nombreComercial,
-        numeroRegistroSAG: aiPhoto.numeroRegistroSAG,
-        ingredienteActivo: aiPhoto.ingredienteActivo,
-        composicionFertilizante: aiPhoto.composicionFertilizante,
-        categoriaSugerida: aiPhoto.categoriaSugerida,
-        fabricanteSugerido: aiPhoto.fabricanteSugerido,
-        dosisRecomendadaHa: aiPhoto.dosisRecomendadaHa,
-        unidadSugerida: aiPhoto.unidadSugerida,
-        cantidadSugerida: aiPhoto.cantidadSugerida,
-        carenciaDias: aiPhoto.carenciaDias,
-        reingresoHoras: aiPhoto.reingresoHoras,
+        nombreComercial: enrichedFallback.nombreComercial,
+        numeroRegistroSAG: enrichedFallback.numeroRegistroSAG,
+        ingredienteActivo: enrichedFallback.ingredienteActivo,
+        composicionFertilizante: enrichedFallback.composicionFertilizante,
+        categoriaSugerida: enrichedFallback.categoriaSugerida,
+        fabricanteSugerido: enrichedFallback.fabricanteSugerido,
+        dosisRecomendadaHa: enrichedFallback.dosisRecomendadaHa,
+        unidadSugerida: enrichedFallback.unidadSugerida,
+        cantidadSugerida: enrichedFallback.cantidadSugerida,
+        carenciaDias: enrichedFallback.carenciaDias,
+        reingresoHoras: enrichedFallback.reingresoHoras,
         autorizadoKiwi: kiwiFinal.autorizadoKiwi,
         estadoAutorizacionKiwi: kiwiFinal.estadoAutorizacionKiwi,
         autorizadoKiwiDetalle: kiwiFinal.autorizadoKiwiDetalle,
-        lote: aiPhoto.lote,
-        fechaVencimiento: aiPhoto.fechaVencimiento,
+        lote: enrichedFallback.lote,
+        fechaVencimiento: enrichedFallback.fechaVencimiento,
       });
     } catch (error: unknown) {
       const message =
         error instanceof Error ? error.message : 'Error analizando foto del producto';
+      if (message === 'GEMINI_API_KEY_NOT_CONFIGURED') {
+        return res.json({ ok: false, missingKey: true, fallback: true, error: message });
+      }
       if (
-        message === 'GEMINI_API_KEY_NOT_CONFIGURED' ||
         message.includes('503') ||
         message.includes('UNAVAILABLE') ||
-        message.includes('429')
+        message.includes('429') ||
+        message.includes('RESOURCE_EXHAUSTED')
       ) {
-        return res.json({ ok: false, fallback: true, error: message });
+        return res.json({ ok: false, busy: true, retryable: true, error: message });
       }
       res.status(500).json({ ok: false, error: message });
     }
