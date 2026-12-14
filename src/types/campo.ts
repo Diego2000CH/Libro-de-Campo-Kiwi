@@ -203,6 +203,9 @@ export type CategoriaFitosanitario =
   | 'fitorregulador' 
   | 'fungicida_bactericida' 
   | 'elicitor_psa' 
+  | 'desinfectante'
+  | 'protector_poda'
+  | 'otro_kiwi'
   | 'enmienda'
   | 'fertilizante';
 
@@ -572,6 +575,58 @@ export interface ItemAuditoriaBPA {
   esPersonalizado?: boolean;
 }
 
+export type SintomaFocoPsa =
+  | 'exudado_rojo'
+  | 'exudado_blanco'
+  | 'cancro_tronco'
+  | 'tizon_floral'
+  | 'muerte_regresiva'
+  | 'mancha_foliar';
+
+export type EstadoFocoPsa = 'activo' | 'en_tratamiento' | 'controlado' | 'erradicado';
+
+export interface FocoPsaRegistro {
+  id: string;
+  fecha: string;
+  parcelaId: string;
+  parcelaNombre: string;
+  hilera: string;
+  plantaNumero: string;
+  sintoma: SintomaFocoPsa;
+  severidad: 'Leve' | 'Moderada' | 'Severa';
+  accionRealizada: string;
+  productoUtilizado?: string;
+  estado: EstadoFocoPsa;
+  responsable?: string;
+  fechaSeguimiento?: string;
+  observaciones?: string;
+}
+
+export type ElementoBioseguridad =
+  | 'Tijeras de poda'
+  | 'Serrucho / Herramienta corte'
+  | 'Tractor / Nebulizador'
+  | 'Calzado / Escala / Bins'
+  | 'Vehículo ingreso'
+  | 'Otro';
+
+export interface RegistroDesinfeccionHuerto {
+  id: string;
+  fecha: string;
+  hora?: string;
+  elemento: ElementoBioseguridad;
+  productoId?: string;
+  productoNombre: string;
+  dilucionConcentracion: string;
+  cuartelOrigen?: string;
+  cuartelDestino?: string;
+  cuadrillaOperador: string;
+  cantidadConsumida?: number;
+  unidad?: string;
+  conformeProtocolo: boolean;
+  observaciones?: string;
+}
+
 export interface PlanillaAuditoriaBPA {
   id: string;
   titulo: string;
@@ -582,6 +637,8 @@ export interface PlanillaAuditoriaBPA {
   auditorResponsable: string;
   notasGenerales?: string;
   items: ItemAuditoriaBPA[];
+  focosPsa?: FocoPsaRegistro[];
+  bioseguridadLogs?: RegistroDesinfeccionHuerto[];
 }
 
 export interface RegistroPolinizacion {

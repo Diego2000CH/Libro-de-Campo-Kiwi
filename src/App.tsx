@@ -2616,6 +2616,8 @@ export default function App() {
             onDismissLowStockAlert={handleDismissLowStockAlert}
             fenologia={fenologia}
             ordenesTrabajo={ordenesTrabajo}
+            focosPsa={planillaBpa.focosPsa || []}
+            bioseguridadLogs={planillaBpa.bioseguridadLogs || []}
           />
         )}
 
@@ -2948,6 +2950,69 @@ export default function App() {
             onOpenNewLaborWithDefaults={handleOpenNewLaborWithDefaults}
             onSaveQuickObservation={handleSaveLabor}
             onDeleteObservation={handleDeleteLabor}
+            focosPsa={planillaBpa.focosPsa || []}
+            bioseguridadLogs={planillaBpa.bioseguridadLogs || []}
+            onSaveFocoPsa={guardTabEdit('monitoreo', (foco) =>
+              setPlanillaBpa((prev) => {
+                const norm = normalizePlanillaBpa(prev);
+                const list = norm.focosPsa || [];
+                const exists = list.some((item) => item.id === foco.id);
+                return {
+                  ...norm,
+                  focosPsa: exists
+                    ? list.map((item) => (item.id === foco.id ? foco : item))
+                    : [foco, ...list],
+                };
+              })
+            )}
+            onDeleteFocoPsa={guardTabEdit('monitoreo', (id) =>
+              setPlanillaBpa((prev) => {
+                const norm = normalizePlanillaBpa(prev);
+                return {
+                  ...norm,
+                  focosPsa: (norm.focosPsa || []).filter((item) => item.id !== id),
+                };
+              })
+            )}
+            onAddBioseguridadLog={guardTabEdit('monitoreo', (log) =>
+              setPlanillaBpa((prev) => {
+                const norm = normalizePlanillaBpa(prev);
+                return {
+                  ...norm,
+                  bioseguridadLogs: [log, ...(norm.bioseguridadLogs || [])],
+                };
+              })
+            )}
+            onDeleteBioseguridadLog={guardTabEdit('monitoreo', (id) =>
+              setPlanillaBpa((prev) => {
+                const norm = normalizePlanillaBpa(prev);
+                return {
+                  ...norm,
+                  bioseguridadLogs: (norm.bioseguridadLogs || []).filter((item) => item.id !== id),
+                };
+              })
+            )}
+            inventario={inventario}
+            onDeductInsumoStock={guardTabEdit('monitoreo', (insumoId, cantidad) => {
+              if (!insumoId || !Number.isFinite(cantidad) || cantidad <= 0) return;
+              setInventario((prev) =>
+                prev.map((item) =>
+                  item.id === insumoId
+                    ? {
+                        ...item,
+                        stockActual: Math.max(0, roundAgroDecimal(item.stockActual - cantidad, 4)),
+                        consumoHistoricoAcumulado: roundAgroDecimal(
+                          (item.consumoHistoricoAcumulado || 0) + cantidad,
+                          4
+                        ),
+                      }
+                    : item
+                )
+              );
+            })}
+            clima={clima}
+            eventualidades={eventualidades}
+            activeUserName={activeUser?.nombre}
           />
         )}
 

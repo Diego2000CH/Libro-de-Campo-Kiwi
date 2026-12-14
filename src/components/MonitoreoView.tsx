@@ -1,5 +1,15 @@
 import React, { useState } from 'react';
-import { ExplotacionAgricola, Parcela, RegistroLabor, TipoLabor } from '../types/campo';
+import {
+  ClimaCondiciones,
+  EventualidadHuerto,
+  ExplotacionAgricola,
+  FocoPsaRegistro,
+  InsumoInventario,
+  Parcela,
+  RegistroDesinfeccionHuerto,
+  RegistroLabor,
+  TipoLabor,
+} from '../types/campo';
 import {
   Bug,
   Plus,
@@ -13,9 +23,11 @@ import {
   ChevronLeft,
   ChevronRight,
   MapPin,
+  ShieldAlert,
 } from 'lucide-react';
 import { compressImageToDataUrl } from '../utils/imageCompress';
 import { exportMonitoreosPDF } from '../utils/pdfExport';
+import { PsaBioseguridadPanel } from './PsaBioseguridadPanel';
 
 interface MonitoreoViewProps {
   labores: RegistroLabor[];
@@ -25,6 +37,17 @@ interface MonitoreoViewProps {
   onSaveQuickObservation: (labor: RegistroLabor) => void;
   onDeleteObservation?: (id: string) => void;
   canEdit?: boolean;
+  focosPsa?: FocoPsaRegistro[];
+  bioseguridadLogs?: RegistroDesinfeccionHuerto[];
+  onSaveFocoPsa?: (foco: FocoPsaRegistro) => void;
+  onDeleteFocoPsa?: (id: string) => void;
+  onAddBioseguridadLog?: (log: RegistroDesinfeccionHuerto) => void;
+  onDeleteBioseguridadLog?: (id: string) => void;
+  inventario?: InsumoInventario[];
+  onDeductInsumoStock?: (insumoId: string, cantidad: number) => void;
+  clima?: ClimaCondiciones;
+  eventualidades?: EventualidadHuerto[];
+  activeUserName?: string;
 }
 
 const OPCIONES_HALLAZGOS = [
@@ -68,7 +91,19 @@ export const MonitoreoView: React.FC<MonitoreoViewProps> = ({
   onSaveQuickObservation,
   onDeleteObservation,
   canEdit = true,
+  focosPsa = [],
+  bioseguridadLogs = [],
+  onSaveFocoPsa,
+  onDeleteFocoPsa,
+  onAddBioseguridadLog,
+  onDeleteBioseguridadLog,
+  inventario = [],
+  onDeductInsumoStock,
+  clima,
+  eventualidades = [],
+  activeUserName = 'Encargado de Huerto',
 }) => {
+  const [activeSection, setActiveSection] = useState<'psa' | 'inspecciones'>('psa');
   const [isQuickObsOpen, setIsQuickObsOpen] = useState(false);
   const [editingLabor, setEditingLabor] = useState<RegistroLabor | null>(null);
   const [laborToDelete, setLaborToDelete] = useState<RegistroLabor | null>(null);
@@ -148,6 +183,7 @@ export const MonitoreoView: React.FC<MonitoreoViewProps> = ({
         const dataUrl = await compressImageToDataUrl(file, 580, 0.45);
         compressed.push(dataUrl);
       }
+      setActiveSection('inspecciones');
       openNewModalWithPhotos(compressed);
     } catch (err) {
       setPhotoError(err instanceof Error ? err.message : 'No se pudo procesar la foto.');
@@ -267,7 +303,7 @@ export const MonitoreoView: React.FC<MonitoreoViewProps> = ({
       nombre: 'Psa (Pseudomonas syringae pv. actinidiae)',
       tipo: 'Bacteria Cuarentenaria SAG',
       sintomas: 'Exudados bacterianos rojizos o blancos en madera, manchas angulares con halo clorótico en hojas y muerte de brotes.',
-      controlSugerido: 'Cobre preventivo (Cuprocol / Mastercop), sellado con pintura poda + fungicida, desinfección de tijeras con alcohol 70% o amonio cuaternario.',
+      controlSugerido: 'Cobre preventivo (Cuprocol / Nordox), sellado de heridas y poda con Podastik Max, desinfección de tijeras con Permanganato de Potasio (KMnO4), amonio cuaternario o alcohol 70%.',
       severidadPredio: 'Protocolo Preventivo'
     },
     {
@@ -342,7 +378,10 @@ export const MonitoreoView: React.FC<MonitoreoViewProps> = ({
               </label>
               <button
                 type="button"
-                onClick={() => openNewModalWithPhotos([])}
+                onClick={() => {
+                  setActiveSection('inspecciones');
+                  openNewModalWithPhotos([]);
+                }}
                 className="px-3.5 py-2 bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Plus className="w-4 h-4" />
@@ -351,6 +390,37 @@ export const MonitoreoView: React.FC<MonitoreoViewProps> = ({
             </>
           )}
         </div>
+      </div>
+
+      {/* Selector de Submódulo: Gestión Específica Psa vs Inspecciones Fotográficas Generales */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setActiveSection('psa')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors border ${
+            activeSection === 'psa'
+              ? 'bg-rose-900 text-white border-rose-900 shadow-xs'
+              : 'bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300 border-stone-200 dark:border-stone-800 hover:bg-stone-50 dark:hover:bg-stone-800'
+          }`}
+        >
+          <ShieldAlert className="w-4 h-4" />
+          <span>
+            Gestión Psa: Focos, Riesgo &amp; Bioseguridad (
+            {focosPsa.filter((f) => f.estado === 'activo' || f.estado === 'en_tratamiento').length} focos vigentes)
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveSection('inspecciones')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors border ${
+            activeSection === 'inspecciones'
+              ? 'bg-emerald-800 text-white border-emerald-800 shadow-xs'
+              : 'bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300 border-stone-200 dark:border-stone-800 hover:bg-stone-50 dark:hover:bg-stone-800'
+          }`}
+        >
+          <Eye className="w-4 h-4" />
+          <span>Inspecciones Fotográficas, Botrytis &amp; Plagas ({monitoreos.length})</span>
+        </button>
       </div>
 
       {photoError && !isQuickObsOpen && (
@@ -366,8 +436,26 @@ export const MonitoreoView: React.FC<MonitoreoViewProps> = ({
         </div>
       )}
 
-      {/* Tarjetas de Plagas Clave de Hayward */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {activeSection === 'psa' ? (
+        <PsaBioseguridadPanel
+          parcelas={parcelas}
+          focosPsa={focosPsa}
+          bioseguridadLogs={bioseguridadLogs}
+          onSaveFocoPsa={(foco) => onSaveFocoPsa?.(foco)}
+          onDeleteFocoPsa={onDeleteFocoPsa}
+          onAddBioseguridadLog={(log) => onAddBioseguridadLog?.(log)}
+          onDeleteBioseguridadLog={onDeleteBioseguridadLog}
+          inventario={inventario}
+          onDeductInsumoStock={onDeductInsumoStock}
+          clima={clima}
+          eventualidades={eventualidades}
+          activeUserName={activeUserName}
+          canEdit={canEdit}
+        />
+      ) : (
+        <>
+          {/* Tarjetas de Plagas Clave de Hayward */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {plagasFrecuentes.map((p) => (
           <div key={p.id} className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-5 shadow-2xs space-y-3 text-xs">
             <div className="flex items-start justify-between gap-2 border-b border-stone-100 dark:border-stone-800 pb-2.5">
@@ -520,6 +608,8 @@ export const MonitoreoView: React.FC<MonitoreoViewProps> = ({
           </div>
         )}
       </div>
+        </>
+      )}
 
       {/* Modal Nueva / Editar Inspección con Fotos */}
       {isQuickObsOpen && (

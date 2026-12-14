@@ -47,7 +47,10 @@ import {
 } from '../utils/uvAlertas';
 import { getBrowserNotificationPermission } from '../utils/notificacionesHelada';
 import { compressImageToDataUrl } from '../utils/imageCompress';
-import { evaluarVentanaPulverizacion } from '../utils/pulverizacionHelper';
+import {
+  type HoraVentanaPulverizacion,
+  parseOpenMeteoHourlyPulverizacion,
+} from '../utils/pulverizacionHelper';
 import {
   ESTACIONES_KC_KIWI,
   calcularETc,
@@ -56,6 +59,7 @@ import {
   resolveClimaKc,
 } from '../utils/evapotranspiracion';
 import { TablaTelemetriaClimaticaPanel } from './TablaTelemetriaClimaticaPanel';
+import { VentanaPulverizacionPanel } from './VentanaPulverizacionPanel';
 
 interface ClimaViewProps {
   clima: ClimaCondiciones;
@@ -209,6 +213,7 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
     return localStorage.getItem('fundo_clima_ultima_sync') || 'En línea';
   });
   const [pronostico7Dias, setPronostico7Dias] = useState<DiaPronostico[]>([]);
+  const [hourlyPulv, setHourlyPulv] = useState<HoraVentanaPulverizacion[]>([]);
   const [errorMensaje, setErrorMensaje] = useState<string | null>(null);
 
   // Modal para edición manual de respaldo
@@ -307,13 +312,14 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
     setIsLoadingClima(true);
     setErrorMensaje(null);
     try {
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,uv_index&hourly=uv_index&daily=temperature_2m_max,temperature_2m_min,et0_fao_evapotranspiration,precipitation_sum,precipitation_probability_max,uv_index_max,weather_code&timezone=auto`;
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,uv_index&hourly=uv_index,temperature_2m,relative_humidity_2m,precipitation,precipitation_probability,wind_speed_10m,wind_gusts_10m&daily=temperature_2m_max,temperature_2m_min,et0_fao_evapotranspiration,precipitation_sum,precipitation_probability_max,uv_index_max,weather_code&timezone=auto`;
       
       const res = await fetch(url);
       if (!res.ok) throw new Error(`Error en servidor meteorológico (${res.status})`);
       const data = await res.json();
       const uvParsed = parseUvForecastResponse(data);
       setUvForecastLive(uvParsed);
+      setHourlyPulv(parseOpenMeteoHourlyPulverizacion(data));
 
       const current = data.current;
       const daily = data.daily;
@@ -1016,56 +1022,14 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
         })()}
       </div>
 
-      {/* Ventana Óptima de Pulverización y Alerta de Deriva (Feature #5) */}
-      {(() => {
-        const evalPulv = evaluarVentanaPulverizacion(clima);
-        return (
-          <div className={`p-5 rounded-2xl border shadow-2xs space-y-4 ${evalPulv.cardClass}`}>
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="space-y-1">
-                <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-stone-700 dark:text-stone-300">
-                  <Wind className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
-                  <span>Ventana Óptima de Pulverización &amp; Alerta de Deriva SAG</span>
-                </div>
-                <h3 className={`text-base font-black ${evalPulv.textClass}`}>
-                  {evalPulv.titulo}
-                </h3>
-                <p className="text-xs text-stone-700 dark:text-stone-300 leading-relaxed">
-                  {evalPulv.resumen} — {evalPulv.recomendacion}
-                </p>
-              </div>
-              <span className={`px-3 py-1 rounded-full text-xs font-black uppercase self-start md:self-center shrink-0 ${evalPulv.badgeClass}`}>
-                Estado: {evalPulv.estado}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {evalPulv.factores.map((f) => (
-                <div key={f.parametro} className="p-3 bg-white/90 dark:bg-stone-900/90 rounded-xl border border-stone-200 dark:border-stone-800 space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-bold uppercase text-stone-500 dark:text-stone-400">{f.parametro}</span>
-                    <span
-                      className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
-                        f.estado === 'No Apta'
-                          ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300'
-                          : f.estado === 'Precaucion'
-                          ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200'
-                          : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
-                      }`}
-                    >
-                      {f.estado}
-                    </span>
-                  </div>
-                  <div className="text-sm font-black text-stone-900 dark:text-stone-100 font-mono tabular-nums">
-                    {f.valorTexto}
-                  </div>
-                  <p className="text-[11px] text-stone-600 dark:text-stone-400 leading-snug">{f.detalle}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        );
-      })()}
+      {/* Ventana Óptima de Pulverización, Delta-T y Riesgo de Lavado por Lluvia 6-12h */}
+      <VentanaPulverizacionPanel
+        clima={clima}
+        lat={coords.lat}
+        lng={coords.lng}
+        horasPreloaded={hourlyPulv}
+        variant="full"
+      />
 
 
 

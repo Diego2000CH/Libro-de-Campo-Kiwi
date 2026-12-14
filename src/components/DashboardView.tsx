@@ -11,7 +11,9 @@ import {
   CondicionHorasFrio,
   RegistroTermicoHuerto,
   SeguimientoFenologico,
-  OrdenTrabajoFitosanitaria
+  OrdenTrabajoFitosanitaria,
+  FocoPsaRegistro,
+  RegistroDesinfeccionHuerto,
 } from '../types/campo';
 import { 
   Compass, 
@@ -52,6 +54,7 @@ import {
 import { obtenerEtapaFenologicaActiva } from '../utils/fenologiaHelper';
 import { getChileTodayISO } from '../utils/autoTermicaHuerto';
 import { clasificarRiesgoUv } from '../utils/uvAlertas';
+import { evaluarVentanaPulverizacion } from '../utils/pulverizacionHelper';
 
 interface DashboardViewProps {
   explotacion: ExplotacionAgricola;
@@ -77,6 +80,8 @@ interface DashboardViewProps {
   onDismissLowStockAlert?: (insumoId: string) => void;
   fenologia?: SeguimientoFenologico[];
   ordenesTrabajo?: OrdenTrabajoFitosanitaria[];
+  focosPsa?: FocoPsaRegistro[];
+  bioseguridadLogs?: RegistroDesinfeccionHuerto[];
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -102,11 +107,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   alertasProactivas = [],
   onDismissLowStockAlert,
   fenologia = [],
-  ordenesTrabajo = []
+  ordenesTrabajo = [],
+  focosPsa = [],
+  bioseguridadLogs = [],
 }) => {
   const canEditFor = (tab: ActiveTab) => (canEditTabFn ? canEditTabFn(tab) : canEdit);
   const canEditLabores = canEditFor('labores');
   const canEditFenologia = canEditFor('fenologia');
+  const focosPsaVigentes = focosPsa.filter(
+    (f) => f.estado === 'activo' || f.estado === 'en_tratamiento'
+  ).length;
+  const ultimaBioseguridad = [...bioseguridadLogs].sort((a, b) =>
+    (b.fecha || '').localeCompare(a.fecha || '')
+  )[0];
+  const evalPulvHoy = evaluarVentanaPulverizacion(clima);
   const totalHectareas = parcelas.reduce((acc, p) => acc + p.superficieHa, 0);
   const lowStockItems = inventario.filter(isInsumoStockBajoActivo);
   const parcelasEnCarencia = parcelas.filter((p) => p.estadoActual === 'En Carencia SAG');
@@ -351,7 +365,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               Stock Insumos Crítico
             </span>
             <div className={`w-8 h-8 rounded-xl flex items-center justify-center ${
-              lowStockItems.length > 0 ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 animate-pulse' : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+              lowStockItems.length > 0 ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300' : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
             }`}>
               <Package className="w-4 h-4" />
             </div>
@@ -523,22 +537,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div
             onClick={() => onNavigateTab('monitoreo')}
             className={`p-3 rounded-xl border transition-colors cursor-pointer ${
-              ordenesConAlertaLmr > 0 || clima?.riesgoPsa === 'Alto' || clima?.riesgoBotrytis === 'Alto'
+              focosPsaVigentes > 0 || ordenesConAlertaLmr > 0 || clima?.riesgoPsa === 'Alto' || clima?.riesgoPsa === 'Crítico' || clima?.riesgoBotrytis === 'Alto'
                 ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 hover:border-amber-500'
                 : 'bg-stone-50 dark:bg-stone-800/70 border-stone-200 dark:border-stone-800 hover:border-emerald-400'
             }`}
           >
             <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-              Presión Sanitaria &amp; LMR
+              Psa, Bioseguridad &amp; LMR
             </div>
             <div className="flex items-baseline gap-1.5 mt-1">
               <span className="text-sm font-black text-stone-900 dark:text-stone-100 truncate">
-                Psa: {clima?.riesgoPsa ?? 'Bajo'} · Botrytis: {clima?.riesgoBotrytis ?? 'Bajo'}
+                {focosPsaVigentes > 0
+                  ? `${focosPsaVigentes} foco(s) Psa vigentes`
+                  : `Psa: ${clima?.riesgoPsa ?? 'Bajo'} · Botrytis: ${clima?.riesgoBotrytis ?? 'Bajo'}`}
               </span>
             </div>
             <div className="text-[10px] text-stone-600 dark:text-stone-400 mt-1 truncate">
               {ordenesConAlertaLmr > 0
-                ? `⚠ ${ordenesConAlertaLmr} orden(es) con alerta LMR cosecha`
+                ? `${ordenesConAlertaLmr} orden(es) con alerta LMR cosecha`
+                : ultimaBioseguridad
+                ? `Últ. desinfección: ${ultimaBioseguridad.fecha}`
                 : `${parcelasEnCarencia.length} cuartel(es) en carencia activa`}
             </div>
           </div>
@@ -647,6 +665,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigateTab('clima')}
+            className={`w-full p-2.5 rounded-xl border text-left text-[11px] flex items-center justify-between gap-2 transition-colors cursor-pointer ${evalPulvHoy.cardClass}`}
+            title="Ver ventana horaria de pulverización, Delta-T y riesgo de lavado"
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Wind className="w-3.5 h-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+              <span className={`font-bold truncate ${evalPulvHoy.textClass}`}>
+                Pulverización: {evalPulvHoy.estado}
+              </span>
+            </div>
+            <span className="font-mono font-black text-stone-800 dark:text-stone-200 tabular-nums shrink-0">
+              ΔT {evalPulvHoy.deltaT.toFixed(1)}°C
+            </span>
+          </button>
 
           <div className="text-[11px] text-stone-500 dark:text-stone-400 flex items-center justify-between gap-2 border-t border-stone-100 dark:border-stone-800 pt-3">
             <span>Viento: {clima?.velocidadVientoKmH ?? 11} km/h ({clima?.direccionViento ?? 'Sur-Oeste'})</span>

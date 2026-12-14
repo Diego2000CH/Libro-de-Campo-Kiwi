@@ -787,8 +787,8 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
                     <Wind className="w-3.5 h-3.5 shrink-0" />
                     {evalPulverizacion.titulo}
                   </span>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${evalPulverizacion.badgeClass}`}>
-                    Viento {(climaActual?.velocidadVientoKmH ?? 0).toFixed(1)} km/h · HR {Math.round(climaActual?.humedadRelativa ?? 60)}%
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold font-mono tabular-nums ${evalPulverizacion.badgeClass}`}>
+                    Viento {(climaActual?.velocidadVientoKmH ?? 0).toFixed(1)} km/h · HR {Math.round(climaActual?.humedadRelativa ?? 60)}% · ΔT {evalPulverizacion.deltaT.toFixed(1)}°C
                   </span>
                 </div>
                 <p className={evalPulverizacion.textClass}>{evalPulverizacion.recomendacion}</p>
@@ -833,7 +833,7 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
                         if (sagSuggestions.length > 0) setShowSagDropdown(true);
                       }}
                       onBlur={() => setTimeout(() => setShowSagDropdown(false), 180)}
-                      placeholder="Ej. Oxicloruro de Cobre / Nordox 75 WG o N° SAG"
+                      placeholder="Ej. Nordox 75 WG / Podastik Max / Permanganato de Potasio o N° SAG"
                       autoComplete="off"
                       className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg text-xs font-medium dark:text-stone-100"
                     />

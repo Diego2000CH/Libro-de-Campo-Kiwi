@@ -1099,6 +1099,73 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
   // Desinfectantes y Sanitizantes Agrícolas (herramientas de poda Psa, equipos, cajas y packing)
   {
     aliases: [
+      'permanganato de potasio',
+      'permanganato potasico',
+      'permanganato',
+      'kmno4',
+    ],
+    ingredienteActivo: 'Permanganato de Potasio (KMnO4) — Desinfectante oxidante de tijeras y herramientas de poda',
+    categoria: 'desinfectante',
+    carenciaDias: 0,
+    reingresoHoras: 0,
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
+    autorizadoKiwiDetalle:
+      'Desinfectante oxidante de uso en herramientas de poda (tijeras, serruchos) para prevención de diseminación de Psa en kiwi (sin residuo en fruta / 0 días de carencia).',
+  },
+  {
+    aliases: [
+      'podastik max',
+      'podastik',
+    ],
+    ingredienteActivo: 'Pasta protectora y sellante de cortes de poda (barrera física + fungicida/cúprico)',
+    categoria: 'protector_poda',
+    carenciaDias: 0,
+    reingresoHoras: 4,
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'autorizado',
+    autorizadoKiwiDetalle:
+      'Pasta sellante protectora de heridas de poda recomendada en kiwis para prevenir ingreso de Psa y hongos de madera.',
+  },
+  {
+    aliases: [
+      'podasell',
+      'podacur',
+      'lacapoda',
+      'pasta poda',
+      'pasta podar',
+      'sellador poda',
+      'pintura poda',
+      'pasta cuprica',
+    ],
+    ingredienteActivo: 'Pasta sellante/cicatrizante de cortes de poda (resina acrílica / barrera física)',
+    categoria: 'protector_poda',
+    carenciaDias: 0,
+    reingresoHoras: 4,
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
+    autorizadoKiwiDetalle:
+      'Protector y sellante de cortes de poda en kiwi para bloquear entrada de Psa y pudrición de madera (0 días de carencia).',
+  },
+  {
+    aliases: [
+      'alcohol 70',
+      'alcohol etilico',
+      'alcohol etilico 70',
+      'etanol 70',
+      'alcohol desinfectante',
+    ],
+    ingredienteActivo: 'Alcohol Etílico 70% — Desinfectante rápido de tijeras y herramientas de corte',
+    categoria: 'desinfectante',
+    carenciaDias: 0,
+    reingresoHoras: 0,
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
+    autorizadoKiwiDetalle:
+      'Desinfectante rápido para tijeras de poda y herramientas entre plantas/cuarteles para control de Psa en kiwi.',
+  },
+  {
+    aliases: [
       'amonio cuaternario',
       'cloruro de benzalconio',
       'saniquat',
@@ -1107,35 +1174,35 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
       'desinfectante amonio',
     ],
     ingredienteActivo: 'Amonio Cuaternario (Cloruro de Benzalconio / Didecildimetilamonio)',
-    categoria: 'bactericida',
+    categoria: 'desinfectante',
     carenciaDias: 0,
-    reingresoHoras: 4,
-    autorizadoKiwi: false,
-    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    reingresoHoras: 0,
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
     autorizadoKiwiDetalle:
-      'Sanitizante/desinfectante agrícola de herramientas de poda (control Psa), maquinaria y envases; verificar etiqueta si es de uso exclusivo en superficies.',
+      'Sanitizante/desinfectante agrícola de herramientas de poda (control Psa), calzado, maquinaria y bins en huerto de kiwi (0 días carencia).',
   },
   {
     aliases: ['hipoclorito de sodio', 'cloro agricola', 'hipoclorito'],
     ingredienteActivo: 'Hipoclorito de Sodio',
-    categoria: 'bactericida',
+    categoria: 'desinfectante',
     carenciaDias: 0,
-    reingresoHoras: 4,
-    autorizadoKiwi: false,
-    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    reingresoHoras: 0,
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
     autorizadoKiwiDetalle:
-      'Desinfectante agrícola para herramientas, agua de lavado, bins y maquinaria; confirmar concentración y etiqueta para uso requerido.',
+      'Desinfectante agrícola para herramientas de poda, agua de lavado, bins y maquinaria en huerto de kiwi.',
   },
   {
     aliases: ['acido peracetico', 'peroxido de hidrogeno', 'jet 5', 'tsunami'],
     ingredienteActivo: 'Ácido Peracético + Peróxido de Hidrógeno',
-    categoria: 'bactericida',
+    categoria: 'desinfectante',
     carenciaDias: 0,
-    reingresoHoras: 4,
-    autorizadoKiwi: false,
-    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    reingresoHoras: 0,
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
     autorizadoKiwiDetalle:
-      'Desinfectante agrícola para líneas, herramientas e higiene en huerto/packing; revisar etiqueta para uso específico.',
+      'Desinfectante agrícola biodegradable para herramientas, líneas e higiene en huerto/packing de kiwi.',
   },
   {
     aliases: ['kilol', 'citrex', 'biocitro', 'bc 1000', 'bc-1000'],
@@ -1151,13 +1218,13 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
   {
     aliases: ['sporekill', 'didecil dimetil amonio'],
     ingredienteActivo: 'Cloruro de Didecildimetilamonio',
-    categoria: 'bactericida',
+    categoria: 'desinfectante',
     carenciaDias: 0,
-    reingresoHoras: 4,
-    autorizadoKiwi: false,
-    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    reingresoHoras: 0,
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
     autorizadoKiwiDetalle:
-      'Desinfectante agrícola para herramientas, cajas e instalaciones de huerto/packing; verificar etiqueta SAG vigente.',
+      'Desinfectante agrícola para herramientas de poda, cajas e instalaciones de huerto/packing de kiwi.',
   },
 ];
 
@@ -1350,6 +1417,8 @@ const SUBSTANCE_CARENCIA_RULES: Array<{
   { keywords: ['cianamida'], carenciaDias: 90, reingresoHoras: 48 },
   { keywords: ['forclorfenuron', 'giberelico', 'giberelinas'], carenciaDias: 0, reingresoHoras: 4 },
   { keywords: ['etefon'], carenciaDias: 7, reingresoHoras: 48 },
+  { keywords: ['permanganato', 'amonio cuaternario', 'benzalconio', 'hipoclorito', 'peracetico', 'alcohol'], carenciaDias: 0, reingresoHoras: 0 },
+  { keywords: ['podastik', 'podasell', 'podacur', 'lacapoda', 'pasta poda'], carenciaDias: 0, reingresoHoras: 4 },
 ];
 
 export function lookupCarenciaPorTexto(
@@ -1364,10 +1433,15 @@ export function lookupCarenciaPorTexto(
       }
     }
   }
-  if (categoria === 'fertilizante' || categoria === 'enmienda') {
+  if (
+    categoria === 'fertilizante' ||
+    categoria === 'enmienda' ||
+    categoria === 'desinfectante' ||
+    categoria === 'otro_kiwi'
+  ) {
     return { carenciaDias: 0, reingresoHoras: 0 };
   }
-  if (categoria === 'coadyuvante' || categoria === 'bioestimulante') {
+  if (categoria === 'protector_poda' || categoria === 'coadyuvante' || categoria === 'bioestimulante') {
     return { carenciaDias: 0, reingresoHoras: 4 };
   }
   return {};
@@ -1662,12 +1736,39 @@ export function evaluateAutorizacionKiwiPorTexto(
     }
   }
 
-  // Solo fertilizantes minerales y enmiendas nutricionales puras se marcan como exentos
+  // Fertilizantes minerales, enmiendas nutricionales, desinfectantes de herramientas, protectores de poda u otros insumos sin residuo en fruta
   if (categoria === 'fertilizante' || categoria === 'enmienda') {
     return {
       autorizadoKiwi: true,
       estadoAutorizacionKiwi: 'exento',
       autorizadoKiwiDetalle: 'Fertilizante o enmienda nutricional apto para programa de Kiwi (sin carencia SAG).',
+    };
+  }
+
+  if (categoria === 'desinfectante') {
+    return {
+      autorizadoKiwi: true,
+      estadoAutorizacionKiwi: 'exento',
+      autorizadoKiwiDetalle:
+        'Desinfectante de herramientas de poda, maquinaria o superficies (control Psa). Sin residuo directo en fruta ni carencia SAG.',
+    };
+  }
+
+  if (categoria === 'protector_poda') {
+    return {
+      autorizadoKiwi: true,
+      estadoAutorizacionKiwi: 'exento',
+      autorizadoKiwiDetalle:
+        'Pasta/protector sellante de cortes de poda en kiwi para prevenir Psa y hongos de madera (uso en madera, 0 días carencia).',
+    };
+  }
+
+  if (categoria === 'otro_kiwi') {
+    return {
+      autorizadoKiwi: true,
+      estadoAutorizacionKiwi: 'exento',
+      autorizadoKiwiDetalle:
+        'Insumo auxiliar de manejo en huerto de kiwi sin plaguicidas restringidos (verificar ficha de uso en bodega).',
     };
   }
 

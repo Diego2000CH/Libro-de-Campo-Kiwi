@@ -93,8 +93,11 @@ const CATEGORIAS_FITOSANITARIOS: { id: string; label: string; icon: string }[] =
   { id: 'fitorregulador', label: 'Fitorregulador', icon: '⚡' },
   { id: 'fungicida_bactericida', label: 'Fungicida + Bactericida', icon: '🛡️' },
   { id: 'elicitor_psa', label: 'Elicitor PSA', icon: '🚨' },
+  { id: 'desinfectante', label: 'Desinfectante (Tijeras/Equipos)', icon: '🧴' },
+  { id: 'protector_poda', label: 'Protector / Pasta Poda', icon: '🩹' },
   { id: 'enmienda', label: 'Enmienda', icon: '🪨' },
-  { id: 'fertilizante', label: 'Fertilizante', icon: '🌱' }
+  { id: 'fertilizante', label: 'Fertilizante', icon: '🌱' },
+  { id: 'otro_kiwi', label: 'Otros Productos Kiwi', icon: '🥝' }
 ];
 
 const DESTINOS_CONFIG: { id: DestinoProducto; label: string; icon: string }[] = [
@@ -209,7 +212,26 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     if (item.categoriaBodega === 'material_riego') return false;
     if (item.categoriaBodega === 'fitosanitario') return true;
     // Fallback para items existentes
-    const fitoTypes = ['fungicida', 'bactericida', 'insecticida_acaricida', 'fertilizante_foliar', 'fertilizante_suelo', 'herbicida', 'coadyuvante', 'rompedor_dormancia', 'enmienda'];
+    const fitoTypes = [
+      'fungicida',
+      'bactericida',
+      'insecticida_acaricida',
+      'insecticida',
+      'acaricida',
+      'fungicida_bactericida',
+      'elicitor_psa',
+      'bioestimulante',
+      'fitorregulador',
+      'fertilizante_foliar',
+      'fertilizante_suelo',
+      'herbicida',
+      'coadyuvante',
+      'rompedor_dormancia',
+      'enmienda',
+      'desinfectante',
+      'protector_poda',
+      'otro_kiwi',
+    ];
     return fitoTypes.includes(item.tipo) || item.categoria === 'fitosanitario' || item.categoria === 'fertilizante';
   });
 
@@ -238,6 +260,9 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       item.tipo === 'fertilizante_foliar' || item.tipo === 'fertilizante_suelo' ? 'fertilizante' :
       item.tipo === 'coadyuvante' ? 'coadyuvante' :
       item.tipo === 'enmienda' ? 'enmienda' :
+      (item.tipo as string) === 'desinfectante' ? 'desinfectante' :
+      (item.tipo as string) === 'protector_poda' ? 'protector_poda' :
+      (item.tipo as string) === 'otro_kiwi' ? 'otro_kiwi' :
       item.tipo === 'rompedor_dormancia' ? 'fertilizante' : 'fungicida'
     );
 
@@ -450,8 +475,11 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       'fitorregulador',
       'fungicida_bactericida',
       'elicitor_psa',
+      'desinfectante',
+      'protector_poda',
       'enmienda',
       'fertilizante',
+      'otro_kiwi',
     ];
     const mappedCat =
       applyCategory &&
@@ -500,11 +528,56 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     }));
   };
 
+  const applyPresetProductoKiwi = (preset: {
+    nombreComercial: string;
+    categoriaFito: CategoriaFitosanitario;
+    ingredienteActivo: string;
+    fabricante: string;
+    unidad: 'Kg' | 'Litros' | 'cc' | 'ml' | 'gramos';
+    dosisRecomendadaHa: string;
+    observaciones: string;
+    estadoAutorizacionKiwi: EstadoAutorizacionKiwi;
+    autorizadoKiwiDetalle: string;
+    reingresoHoras: number;
+  }) => {
+    setIngredienteManualOverride(true);
+    setCarenciaManualOverride(true);
+    setKiwiManualOverride(true);
+    setFormFito((prev) => ({
+      ...prev,
+      nombreComercial: preset.nombreComercial,
+      categoriaFito: preset.categoriaFito,
+      ingredienteActivo: preset.ingredienteActivo,
+      fabricante: preset.fabricante,
+      numeroRegistroSAG: 'Sin registro (Uso Huerto)',
+      unidad: preset.unidad,
+      tieneCarencia: false,
+      periodoCarenciaDias: 0,
+      tiempoReingresoHoras: preset.reingresoHoras,
+      dosisRecomendadaHa: preset.dosisRecomendadaHa,
+      observaciones: preset.observaciones,
+      autorizadoKiwi: true,
+      estadoAutorizacionKiwi: preset.estadoAutorizacionKiwi,
+      autorizadoKiwiDetalle: preset.autorizadoKiwiDetalle,
+    }));
+  };
+
   // Apertura modal nuevo
   const handleOpenNew = () => {
     const defaultCat = (selectedCategoria !== 'todos' ? selectedCategoria : 'fungicida') as CategoriaFitosanitario;
     const isNutricionExenta = defaultCat === 'fertilizante' || defaultCat === 'enmienda';
-    const isSinCarenciaDefault = isNutricionExenta || defaultCat === 'coadyuvante' || defaultCat === 'bioestimulante';
+    const isSinRegistroDefault =
+      defaultCat === 'enmienda' ||
+      defaultCat === 'desinfectante' ||
+      defaultCat === 'protector_poda' ||
+      defaultCat === 'otro_kiwi';
+    const isAptoExentoDefault =
+      isNutricionExenta ||
+      defaultCat === 'desinfectante' ||
+      defaultCat === 'protector_poda' ||
+      defaultCat === 'otro_kiwi';
+    const isSinCarenciaDefault =
+      isAptoExentoDefault || defaultCat === 'coadyuvante' || defaultCat === 'bioestimulante';
     setUsarDiaExacto(false);
     setIngredienteManualOverride(false);
     setCarenciaManualOverride(false);
@@ -519,25 +592,35 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       solubilidadFertilizante: 'soluble',
       composicionFertilizante: '',
       fechaElaboracion: getCurrentYearMonth(),
-      sinVencimiento: defaultCat === 'enmienda',
+      sinVencimiento: defaultCat === 'enmienda' || defaultCat === 'desinfectante',
       fechaVencimiento: '',
       destinosUso: ['kiwi'],
-      autorizadoKiwi: isNutricionExenta,
-      estadoAutorizacionKiwi: isNutricionExenta ? 'exento' : 'revisar_etiqueta',
-      autorizadoKiwiDetalle: isNutricionExenta
-        ? 'Fertilizante o enmienda nutricional apto para programa de Kiwi (sin carencia SAG).'
+      autorizadoKiwi: isAptoExentoDefault,
+      estadoAutorizacionKiwi: isAptoExentoDefault ? 'exento' : 'revisar_etiqueta',
+      autorizadoKiwiDetalle: isAptoExentoDefault
+        ? 'Insumo apto para manejo en huerto de Kiwi (sin carencia SAG).'
         : 'Se evaluará automáticamente al ingresar el producto comercial o consultar SAG.',
       fabricante: '',
-      numeroRegistroSAG: defaultCat === 'fertilizante' ? 'SAG F-' : defaultCat === 'enmienda' ? 'Sin registro' : 'SAG ',
+      numeroRegistroSAG:
+        defaultCat === 'fertilizante'
+          ? 'SAG F-'
+          : isSinRegistroDefault
+          ? 'Sin registro (Uso Huerto)'
+          : 'SAG ',
       stockActual: 10,
       stockMinimo: 5,
-      unidad: 'Kg',
+      unidad: defaultCat === 'desinfectante' ? 'Kg' : 'Kg',
       costoUnitarioCLP: 0,
       lote: `LT-${new Date().getFullYear()}`,
       tieneCarencia: !isSinCarenciaDefault,
       periodoCarenciaDias: isSinCarenciaDefault ? 0 : 7,
-      tiempoReingresoHoras: isSinCarenciaDefault ? 4 : 12,
-      dosisRecomendadaHa: '1.0 kg/ha',
+      tiempoReingresoHoras: isSinRegistroDefault ? 0 : isSinCarenciaDefault ? 4 : 12,
+      dosisRecomendadaHa:
+        defaultCat === 'desinfectante'
+          ? '1–2 g/L agua (inmersión tijeras)'
+          : defaultCat === 'protector_poda'
+          ? 'Aplicación directa con brocha en corte'
+          : '1.0 kg/ha',
       ubicacionBodega: 'Bodega Químicos SAG - Estante A',
       observaciones: '',
       codigoQR: ''
@@ -556,8 +639,11 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     'fitorregulador',
     'fungicida_bactericida',
     'elicitor_psa',
+    'desinfectante',
+    'protector_poda',
     'enmienda',
     'fertilizante',
+    'otro_kiwi',
   ]);
 
   const resolveQrCategoria = (scanned: ParsedAgroQrData): CategoriaFitosanitario => {
@@ -698,7 +784,12 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
   ): QrAutoCreateResult => {
     const defaultCat = resolveQrCategoria(scanned);
     const isFert = defaultCat === 'fertilizante';
-    const isNutricionExenta = isFert || defaultCat === 'enmienda';
+    const isNutricionExenta =
+      isFert ||
+      defaultCat === 'enmienda' ||
+      defaultCat === 'desinfectante' ||
+      defaultCat === 'protector_poda' ||
+      defaultCat === 'otro_kiwi';
     const isSinCarenciaDefault =
       isNutricionExenta || defaultCat === 'coadyuvante' || defaultCat === 'bioestimulante';
 
@@ -752,6 +843,12 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     const cleanLote =
       (overrides?.lote || scanned.lote || '').trim() || `LT-${new Date().getFullYear()}`;
 
+    const isNoSagCat =
+      defaultCat === 'enmienda' ||
+      defaultCat === 'desinfectante' ||
+      defaultCat === 'protector_poda' ||
+      defaultCat === 'otro_kiwi';
+
     const nuevo: InsumoInventario = {
       id: `fito-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       nombreComercial: (scanned.nombreComercial || 'Producto Escaneado').trim(),
@@ -770,9 +867,11 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       autorizadoKiwi: kiwiResolved.autorizadoKiwi,
       estadoAutorizacionKiwi: kiwiResolved.estadoAutorizacionKiwi,
       autorizadoKiwiDetalle: kiwiResolved.autorizadoKiwiDetalle,
-      fabricante: scanned.fabricante || syncFallback?.fabricanteSugerido || 'Fabricante Agroquímico',
+      fabricante: scanned.fabricante || syncFallback?.fabricanteSugerido || 'Fabricante / Proveedor Agrícola',
       numeroRegistroSAG:
-        scanned.numeroRegistroSAG || syncFallback?.numeroRegistroSAG || (defaultCat === 'enmienda' ? 'Sin registro' : 'SAG'),
+        scanned.numeroRegistroSAG ||
+        syncFallback?.numeroRegistroSAG ||
+        (isNoSagCat ? 'Sin registro (Uso Huerto)' : 'SAG'),
       stockActual: cleanStock,
       stockMinimo: 1,
       unidad,
@@ -998,8 +1097,16 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       autorizadoKiwi: kiwiResolved.autorizadoKiwi,
       estadoAutorizacionKiwi: kiwiResolved.estadoAutorizacionKiwi,
       autorizadoKiwiDetalle: kiwiResolved.autorizadoKiwiDetalle,
-      fabricante: formFito.fabricante || 'Fabricante Agroquímico',
-      numeroRegistroSAG: formFito.numeroRegistroSAG || 'SAG',
+      fabricante: formFito.fabricante.trim() || 'Uso Huerto / Proveedor Agrícola',
+      numeroRegistroSAG:
+        formFito.numeroRegistroSAG.trim() && formFito.numeroRegistroSAG.trim().toLowerCase() !== 'sag'
+          ? formFito.numeroRegistroSAG.trim()
+          : formFito.categoriaFito === 'desinfectante' ||
+            formFito.categoriaFito === 'protector_poda' ||
+            formFito.categoriaFito === 'otro_kiwi' ||
+            formFito.categoriaFito === 'enmienda'
+          ? 'Sin registro (Uso Huerto)'
+          : 'SAG',
       stockActual: roundAgroDecimal(Number(formFito.stockActual) || 0, 4),
       stockMinimo: roundAgroDecimal(Number(formFito.stockMinimo) || 0, 4),
       unidad: formFito.unidad,
@@ -1069,8 +1176,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       autorizadoKiwi: kiwiResolved.autorizadoKiwi,
       estadoAutorizacionKiwi: kiwiResolved.estadoAutorizacionKiwi,
       autorizadoKiwiDetalle: kiwiResolved.autorizadoKiwiDetalle,
-      fabricante: formFito.fabricante,
-      numeroRegistroSAG: formFito.numeroRegistroSAG,
+      fabricante: formFito.fabricante.trim() || 'Uso Huerto / Proveedor Agrícola',
+      numeroRegistroSAG: formFito.numeroRegistroSAG.trim() || 'Sin registro (Uso Huerto)',
       stockActual: roundAgroDecimal(Number(formFito.stockActual) || 0, 4),
       stockMinimo: roundAgroDecimal(Number(formFito.stockMinimo) || 0, 4),
       unidad: formFito.unidad,
@@ -1116,7 +1223,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
             Bodega de Fitosanitarios
           </h1>
           <p className="text-xs text-stone-500 dark:text-stone-400">
-            Control fitosanitario oficial de Herbicidas, Fungicidas, Acaricidas, Insecticidas, Coadyuvantes, Bactericidas, Bioestimulantes, Fitorreguladores, Elicitor PSA, Enmiendas y Fertilizantes.
+            Control fitosanitario oficial y productos especiales de kiwi: Fitosanitarios SAG, Desinfectantes de tijeras (Permanganato, Amonio Cuaternario), Pastas de poda (Podastik Max), Enmiendas y Fertilizantes.
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
             <span
@@ -1706,6 +1813,102 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
               <button onClick={() => setIsNewModalOpen(false)} className="text-emerald-200 hover:text-white cursor-pointer">✕</button>
             </div>
             <form onSubmit={handleGuardarNuevo} className="p-5 space-y-3.5 text-xs max-h-[85vh] overflow-y-auto">
+              {/* Accesos rápidos para Productos Comunes en Kiwi sin Reg. SAG obligatorio */}
+              <div className="p-2.5 rounded-xl bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700/80 space-y-1.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+                  Carga rápida — Insumos frecuentes de poda y bioseguridad en Kiwis
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyPresetProductoKiwi({
+                        nombreComercial: 'Permanganato de Potasio (KMnO4)',
+                        categoriaFito: 'desinfectante',
+                        ingredienteActivo:
+                          'Permanganato de Potasio (KMnO4) — Desinfectante oxidante de tijeras y herramientas de poda',
+                        fabricante: 'Insumo Químico Agrícola',
+                        unidad: 'Kg',
+                        dosisRecomendadaHa: '1–2 g/L solución desinfección',
+                        observaciones: 'Preparación de solución desinfectante para tijeras y serruchos de poda contra Psa.',
+                        estadoAutorizacionKiwi: 'exento',
+                        autorizadoKiwiDetalle:
+                          'Desinfectante oxidante para tijeras y herramientas de poda contra Psa en kiwi (0 días carencia).',
+                        reingresoHoras: 0,
+                      })
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-stone-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 font-bold text-[11px] cursor-pointer transition-colors"
+                  >
+                    🧴 Permanganato de Potasio (Tijeras)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyPresetProductoKiwi({
+                        nombreComercial: 'Podastik Max',
+                        categoriaFito: 'protector_poda',
+                        ingredienteActivo:
+                          'Pasta protectora y sellante de cortes de poda (barrera física + fungicida/cúprico)',
+                        fabricante: 'Línea Protección de Poda',
+                        unidad: 'Kg',
+                        dosisRecomendadaHa: 'Aplicación directa con brocha sobre corte',
+                        observaciones: 'Sellado de heridas gruesas de poda invernal/verde para prevenir Psa y hongos de madera.',
+                        estadoAutorizacionKiwi: 'autorizado',
+                        autorizadoKiwiDetalle:
+                          'Pasta protectora y sellante de heridas de poda recomendada en kiwis contra Psa.',
+                        reingresoHoras: 4,
+                      })
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-stone-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 font-bold text-[11px] cursor-pointer transition-colors"
+                  >
+                    🩹 Podastik Max (Pasta Poda)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyPresetProductoKiwi({
+                        nombreComercial: 'Amonio Cuaternario 5ta Gen.',
+                        categoriaFito: 'desinfectante',
+                        ingredienteActivo:
+                          'Amonio Cuaternario (Cloruro de Benzalconio / Didecildimetilamonio)',
+                        fabricante: 'Sanitizante Agrícola',
+                        unidad: 'Litros',
+                        dosisRecomendadaHa: '5–10 cc/L agua (tijeras, calzado y equipos)',
+                        observaciones: 'Pediluvio, desinfección de tijeras de poda, neumáticos de tractor y bins.',
+                        estadoAutorizacionKiwi: 'exento',
+                        autorizadoKiwiDetalle:
+                          'Sanitizante agrícola de herramientas, maquinaria y pediluvios contra Psa en kiwi (0 días carencia).',
+                        reingresoHoras: 0,
+                      })
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-stone-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 font-bold text-[11px] cursor-pointer transition-colors"
+                  >
+                    🧴 Amonio Cuaternario
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyPresetProductoKiwi({
+                        nombreComercial: '',
+                        categoriaFito: 'otro_kiwi',
+                        ingredienteActivo: '',
+                        fabricante: 'Uso Interno Huerto',
+                        unidad: 'Litros',
+                        dosisRecomendadaHa: '',
+                        observaciones: 'Insumo de apoyo en manejo de huerto de kiwi sin registro plaguicida SAG.',
+                        estadoAutorizacionKiwi: 'exento',
+                        autorizadoKiwiDetalle:
+                          'Insumo auxiliar de manejo en huerto de kiwi sin residuo en fruta.',
+                        reingresoHoras: 0,
+                      })
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-stone-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 font-bold text-[11px] cursor-pointer transition-colors"
+                  >
+                    🥝 Otro Insumo (Sin Reg. SAG)
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Categoría del Producto:</label>
@@ -1713,9 +1916,14 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                     value={formFito.categoriaFito}
                     onChange={(e) => {
                       const nextCat = e.target.value as CategoriaFitosanitario;
+                      const isSinRegCat =
+                        nextCat === 'enmienda' ||
+                        nextCat === 'desinfectante' ||
+                        nextCat === 'protector_poda' ||
+                        nextCat === 'otro_kiwi';
                       const nextExempt =
                         nextCat === 'fertilizante' ||
-                        nextCat === 'enmienda' ||
+                        isSinRegCat ||
                         nextCat === 'coadyuvante' ||
                         nextCat === 'bioestimulante';
                       setFormFito((prev) => {
@@ -1726,13 +1934,30 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                             : prev.ingredienteActivo,
                           nextCat
                         );
+                        const currSagLow = prev.numeroRegistroSAG.trim().toLowerCase();
+                        const nextSag = isSinRegCat
+                          ? (!currSagLow || currSagLow === 'sag' || currSagLow === 'sag f-')
+                            ? 'Sin registro (Uso Huerto)'
+                            : prev.numeroRegistroSAG
+                          : currSagLow.startsWith('sin registro')
+                          ? nextCat === 'fertilizante'
+                            ? 'SAG F-'
+                            : 'SAG '
+                          : prev.numeroRegistroSAG;
                         return {
                           ...prev,
                           categoriaFito: nextCat,
+                          numeroRegistroSAG: nextSag,
                           tieneCarencia: !nextExempt,
                           periodoCarenciaDias: nextExempt ? 0 : (prev.periodoCarenciaDias || 7),
-                          tiempoReingresoHoras: nextExempt ? 4 : (prev.tiempoReingresoHoras || 12),
-                          sinVencimiento: nextCat === 'enmienda' ? true : prev.sinVencimiento,
+                          tiempoReingresoHoras:
+                            nextCat === 'desinfectante' || nextCat === 'otro_kiwi' || nextCat === 'enmienda'
+                              ? 0
+                              : nextExempt
+                              ? 4
+                              : (prev.tiempoReingresoHoras || 12),
+                          sinVencimiento:
+                            nextCat === 'enmienda' || nextCat === 'desinfectante' ? true : prev.sinVencimiento,
                           ...(!kiwiManualOverride
                             ? {
                                 autorizadoKiwi: kiwiEval.autorizadoKiwi,
@@ -1755,8 +1980,11 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                     <option value="fitorregulador">Fitorregulador</option>
                     <option value="fungicida_bactericida">Fungicida + Bactericida</option>
                     <option value="elicitor_psa">Elicitor PSA</option>
+                    <option value="desinfectante">Desinfectante (Tijeras / Equipos)</option>
+                    <option value="protector_poda">Protector / Pasta de Poda</option>
                     <option value="enmienda">Enmienda</option>
                     <option value="fertilizante">Fertilizante</option>
+                    <option value="otro_kiwi">Otros Productos Kiwi (Libre)</option>
                   </select>
                 </div>
 
@@ -2044,7 +2272,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                     className="px-2.5 py-1 rounded-lg bg-white dark:bg-stone-800 border border-emerald-300 dark:border-emerald-700 font-bold text-xs text-emerald-900 dark:text-emerald-200"
                   >
                     <option value="autorizado">✓ Autorizado en Kiwi</option>
-                    <option value="exento">✓ Apto Kiwi (Fertilizante / Enmienda exenta)</option>
+                    <option value="exento">✓ Apto Kiwi (Exento: Desinfectante / Pasta Poda / Nutrición)</option>
                     <option value="revisar_etiqueta">⚠ Revisar etiqueta SAG en Kiwi</option>
                     <option value="no_autorizado">✕ No autorizado / Prohibido</option>
                   </select>
@@ -2057,36 +2285,57 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
               </div>
 
               {/* Registro SAG, Fabricante y Lote */}
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">N° Registro SAG:</label>
+              <div className="space-y-2">
+                <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-stone-700 dark:text-stone-300 cursor-pointer">
                   <input
-                    type="text"
-                    value={formFito.numeroRegistroSAG}
-                    onChange={(e) => setFormFito({ ...formFito, numeroRegistroSAG: e.target.value })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
-                    required
+                    type="checkbox"
+                    checked={formFito.numeroRegistroSAG.toLowerCase().includes('sin registro')}
+                    onChange={(e) => {
+                      const sinReg = e.target.checked;
+                      setFormFito((prev) => ({
+                        ...prev,
+                        numeroRegistroSAG: sinReg
+                          ? 'Sin registro (Uso Huerto)'
+                          : prev.categoriaFito === 'fertilizante'
+                          ? 'SAG F-'
+                          : 'SAG ',
+                      }));
+                    }}
+                    className="rounded border-stone-300 dark:border-stone-700 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-stone-800"
                   />
-                </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Fabricante:</label>
-                  <input
-                    type="text"
-                    value={formFito.fabricante}
-                    onChange={(e) => setFormFito({ ...formFito, fabricante: e.target.value })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
-                    placeholder="ej. Syngenta, Bayer, Yara"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">N° de Lote:</label>
-                  <input
-                    type="text"
-                    value={formFito.lote}
-                    onChange={(e) => setFormFito({ ...formFito, lote: e.target.value })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
-                  />
+                  <span>No requiere N° Registro SAG (Desinfectante de tijeras / Pasta de poda / Otros productos de kiwi)</span>
+                </label>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">N° Registro SAG:</label>
+                    <input
+                      type="text"
+                      value={formFito.numeroRegistroSAG}
+                      onChange={(e) => setFormFito({ ...formFito, numeroRegistroSAG: e.target.value })}
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
+                      placeholder="SAG XXXX o Sin registro"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Fabricante / Proveedor:</label>
+                    <input
+                      type="text"
+                      value={formFito.fabricante}
+                      onChange={(e) => setFormFito({ ...formFito, fabricante: e.target.value })}
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
+                      placeholder="ej. Anasac, Bayer o Uso Huerto"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">N° de Lote:</label>
+                    <input
+                      type="text"
+                      value={formFito.lote}
+                      onChange={(e) => setFormFito({ ...formFito, lote: e.target.value })}
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -2298,8 +2547,11 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                     <option value="fitorregulador">Fitorregulador</option>
                     <option value="fungicida_bactericida">Fungicida + Bactericida</option>
                     <option value="elicitor_psa">Elicitor PSA</option>
+                    <option value="desinfectante">Desinfectante (Tijeras / Equipos)</option>
+                    <option value="protector_poda">Protector / Pasta de Poda</option>
                     <option value="enmienda">Enmienda</option>
                     <option value="fertilizante">Fertilizante</option>
+                    <option value="otro_kiwi">Otros Productos Kiwi (Libre)</option>
                   </select>
                 </div>
 
@@ -2570,7 +2822,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                     className="px-2.5 py-1 rounded-lg bg-white dark:bg-stone-800 border border-emerald-300 dark:border-emerald-700 font-bold text-xs text-emerald-900 dark:text-emerald-200"
                   >
                     <option value="autorizado">✓ Autorizado en Kiwi</option>
-                    <option value="exento">✓ Apto Kiwi (Fertilizante / Enmienda exenta)</option>
+                    <option value="exento">✓ Apto Kiwi (Exento: Desinfectante / Pasta Poda / Nutrición)</option>
                     <option value="revisar_etiqueta">⚠ Revisar etiqueta SAG en Kiwi</option>
                     <option value="no_autorizado">✕ No autorizado / Prohibido</option>
                   </select>

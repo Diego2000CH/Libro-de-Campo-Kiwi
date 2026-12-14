@@ -57,11 +57,21 @@ const FITO_TYPES = [
   'fungicida',
   'bactericida',
   'insecticida_acaricida',
+  'insecticida',
+  'acaricida',
+  'fungicida_bactericida',
+  'elicitor_psa',
+  'bioestimulante',
+  'fitorregulador',
   'fertilizante_foliar',
   'fertilizante_suelo',
   'herbicida',
   'coadyuvante',
   'rompedor_dormancia',
+  'enmienda',
+  'desinfectante',
+  'protector_poda',
+  'otro_kiwi',
 ];
 
 const MATERIAL_TYPES = ['riego', 'alambre', 'polin', 'malla', 'herramienta', 'epp', 'otro'];
@@ -473,6 +483,9 @@ const CAT_FITO_LABEL: Record<string, string> = {
   elicitor_psa: 'Elicitor PSA',
   enmienda: 'Enmienda',
   fertilizante: 'Fertilizante',
+  desinfectante: 'Desinfectante (Tijeras/Equipos)',
+  protector_poda: 'Protector / Pasta Poda',
+  otro_kiwi: 'Otros Productos Kiwi',
 };
 
 const CAT_MATERIAL_LABEL: Record<string, string> = {

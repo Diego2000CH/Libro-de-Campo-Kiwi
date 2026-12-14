@@ -415,12 +415,25 @@ export function inferAutorizacionKiwiChile(
     }
   }
 
-  // Solo fertilizantes minerales y enmiendas de suelo (sin activos restringidos) son exentos
+  // Fertilizantes minerales, enmiendas y desinfectantes/pastas de poda (sin activos restringidos) son aptos/exentos
   if (categoriaSugerida === 'fertilizante' || categoriaSugerida === 'enmienda') {
     return {
       autorizadoKiwi: true,
       estadoAutorizacionKiwi: 'exento',
       autorizadoKiwiDetalle: 'Fertilizante o enmienda nutricional apto para programa de Kiwi (sin carencia SAG).',
+    };
+  }
+
+  if (
+    categoriaSugerida === 'desinfectante' ||
+    categoriaSugerida === 'protector_poda' ||
+    categoriaSugerida === 'otro_kiwi'
+  ) {
+    return {
+      autorizadoKiwi: true,
+      estadoAutorizacionKiwi: 'exento',
+      autorizadoKiwiDetalle:
+        'Desinfectante de herramientas / protector de cortes de poda o insumo auxiliar de manejo en kiwi (0 días de carencia SAG).',
     };
   }
 

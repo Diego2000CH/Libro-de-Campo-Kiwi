@@ -438,12 +438,20 @@ export function createBlankPlanillaBpa(activeUserName = ''): PlanillaAuditoriaBP
       fechaVerificacion: '',
       evidenciaFotoDataUrl: undefined,
     })),
+    focosPsa: [],
+    bioseguridadLogs: [],
   };
 }
 
 export function normalizePlanillaBpa(raw?: PlanillaAuditoriaBPA | null): PlanillaAuditoriaBPA {
+  const safeFocos = Array.isArray(raw?.focosPsa) ? raw.focosPsa : [];
+  const safeBio = Array.isArray(raw?.bioseguridadLogs) ? raw.bioseguridadLogs : [];
   if (!raw || !Array.isArray(raw.items) || raw.items.length === 0) {
-    return createBlankPlanillaBpa();
+    return {
+      ...createBlankPlanillaBpa(),
+      focosPsa: safeFocos,
+      bioseguridadLogs: safeBio,
+    };
   }
   return {
     id: raw.id || `bpa-${Date.now()}`,
@@ -459,6 +467,8 @@ export function normalizePlanillaBpa(raw?: PlanillaAuditoriaBPA | null): Planill
       estado: it.estado || 'pendiente',
       criticidad: it.criticidad || 'Mayor',
     })),
+    focosPsa: safeFocos,
+    bioseguridadLogs: safeBio,
   };
 }
 
