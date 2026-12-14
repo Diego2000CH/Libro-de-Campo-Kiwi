@@ -550,6 +550,7 @@ export async function syncSagRegistry(force = false): Promise<SagRegistryStatus>
     currentStatus = { ...currentStatus, loading: true, lastError: null };
     try {
       const portalRes = await fetch(SAG_PORTAL_URL, {
+        signal: AbortSignal.timeout(15000),
         headers: {
           'User-Agent': 'Mozilla/5.0 (compatible; AgroCatalogSync/1.0)',
           Accept: 'text/html,application/xhtml+xml',
@@ -577,6 +578,7 @@ export async function syncSagRegistry(force = false): Promise<SagRegistryStatus>
       const archivoSag = decodeURIComponent(path.basename(new URL(fileUrl).pathname));
 
       const excelRes = await fetch(fileUrl, {
+        signal: AbortSignal.timeout(20000),
         headers: {
           'User-Agent': 'Mozilla/5.0 (compatible; AgroCatalogSync/1.0)',
         },
@@ -911,6 +913,20 @@ const OCR_STOP_WORDS = new Set([
   'upl',
   'fmc',
   'agroconn',
+  'dominio',
+  'restricciones',
+  'restringido',
+  'restringida',
+  'permiso',
+  'denegado',
+  'analisis',
+  'visual',
+  'camara',
+  'captura',
+  'galeria',
+  'bodega',
+  'claridad',
+  'asegurate',
 ]);
 
 function levenshteinBounded(a: string, b: string, maxDist = 2): number {
@@ -990,10 +1006,15 @@ export async function findBestSagMatchFromOcrText(
     let score = 0;
 
     // Coincidencia exacta de nombre comercial completo en el texto OCR
-    if (entry.normNombre.length >= 4 && paddedOcr.includes(` ${entry.normNombre} `)) {
+    if (
+      entry.normNombre.length >= 4 &&
+      !OCR_STOP_WORDS.has(entry.normNombre) &&
+      paddedOcr.includes(` ${entry.normNombre} `)
+    ) {
       score = 1200 + entry.normNombre.length * 10;
     } else if (
       entry.strippedNombre.length >= 4 &&
+      !OCR_STOP_WORDS.has(entry.strippedNombre) &&
       paddedOcr.includes(` ${entry.strippedNombre} `)
     ) {
       score = 950 + entry.strippedNombre.length * 10;

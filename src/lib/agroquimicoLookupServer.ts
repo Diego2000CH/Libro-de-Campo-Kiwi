@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 export interface ServerIngredienteLookupResult {
   ingredienteActivo: string;
@@ -94,7 +94,9 @@ export function isDailyQuotaExceededError(err: unknown): boolean {
     msg.includes('per day') ||
     msg.includes('freetier') ||
     msg.includes('free_tier') ||
-    msg.includes('quota exceeded for metric')
+    msg.includes('quota exceeded for metric') ||
+    msg.includes('exceeded your current quota') ||
+    msg.includes('check your plan and billing')
   );
 }
 
@@ -125,6 +127,8 @@ export function isTransientModelBusyError(err: unknown): boolean {
     msg.includes('high demand') ||
     msg.includes('overloaded') ||
     msg.includes('deadline_exceeded') ||
+    msg.includes('timeout') ||
+    msg.includes('aborted') ||
     msg.includes('econnreset') ||
     msg.includes('etimedout') ||
     msg.includes('fetch failed') ||
@@ -136,8 +140,36 @@ async function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-const GEMINI_MODEL_PRIORITY = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+async function withAttemptTimeout<T>(promise: Promise<T>, timeoutMs = 10000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('DEADLINE_EXCEEDED: MODEL_ATTEMPT_TIMEOUT')), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+const GEMINI_MODEL_PRIORITY = [
+  'gemini-3.1-flash-lite',
+  'gemini-3.5-flash-lite',
+  'gemini-4-hydrogen',
+] as const;
 const VERTEX_EXPRESS_MODEL_PRIORITY = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
+
+function fastThinkingForModel(model: string) {
+  if (model.startsWith('gemini-3.')) {
+    return { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } };
+  }
+  if (model === 'gemini-4-hydrogen' || model === 'gemini-4-neon') {
+    return { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } };
+  }
+  return {};
+}
 
 async function generateWithBackoff(
   fn: (client: GoogleGenAI, model: string) => Promise<{ text?: string }>
@@ -151,7 +183,7 @@ async function generateWithBackoff(
   const routesToTry: GeminiRouteKind[] = preferredRouteForKey
     ? [preferredRouteForKey]
     : apiKey.startsWith('AQ.')
-    ? ['vertex_express', 'developer']
+    ? ['developer', 'vertex_express']
     : ['developer'];
 
   let lastErr: unknown;
@@ -171,11 +203,12 @@ async function generateWithBackoff(
     const candidates = eligible.length > 0 ? eligible : [...defaultModels];
 
     let routePermOrNotFound = false;
-    for (const model of candidates) {
-      const maxAttempts = 2;
+    for (let mIdx = 0; mIdx < candidates.length; mIdx += 1) {
+      const model = candidates[mIdx];
+      const maxAttempts = mIdx === candidates.length - 1 ? 2 : 1;
       for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
         try {
-          const res = await fn(client, model);
+          const res = await withAttemptTimeout(fn(client, model), 10000);
           preferredRouteForKey = route;
           return (res.text ?? '{}').trim();
         } catch (err) {
@@ -208,6 +241,15 @@ async function generateWithBackoff(
       if (routePermOrNotFound && hasMoreRoutes && isPermissionOrKeyError(lastErr)) {
         break;
       }
+    }
+
+    // Solo intentar vertex_express si developer falló específicamente por permisos o 404 (nunca por 429/503)
+    if (
+      hasMoreRoutes &&
+      !isPermissionOrKeyError(lastErr) &&
+      !isModelNotFoundError(lastErr)
+    ) {
+      break;
     }
   }
 
@@ -287,6 +329,7 @@ REGLAS CRÍTICAS ANTI-FALSOS-POSITIVOS (MUY ESTRICTAS):
         model,
         contents: prompt,
         config: {
+          ...fastThinkingForModel(model),
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -632,6 +675,7 @@ REGLAS ESTRICTAS:
         model,
         contents: prompt,
         config: {
+          ...fastThinkingForModel(model),
           responseMimeType: 'application/json',
           responseSchema: QR_RESOLVE_RESPONSE_SCHEMA,
         },
@@ -686,14 +730,14 @@ export async function identificarProductoPorFotoWithGemini(params: {
     throw new Error('GEMINI_API_KEY_NOT_CONFIGURED');
   }
 
-  const prompt = `Eres un ingeniero agrónomo especialista en insumos agrícolas, fitosanitarios, fertilizantes, bioestimulantes, enmiendas y etiquetas oficiales del SAG en Chile.
+  const prompt = `Eres un ingeniero agrónomo especialista en insumos agrícolas, fitosanitarios, desinfectantes de herramientas/campo (ej. Amonio Cuaternario, Hipoclorito, Ácido Peracético, Kilol), fertilizantes, bioestimulantes, enmiendas y etiquetas oficiales del SAG en Chile.
 
-Analiza cuidadosamente esta fotografía de un envase, botella, bidón, caja, saco o etiqueta de un producto agrícola.
-Lee todo el texto visible (marca comercial principal, formulación como WG/WP/SC/EC/SL, concentración, ingrediente activo o fórmula N-P-K, N° de registro SAG, fabricante/titular, contenido neto en Kg/Litros/cc/ml/gramos, número de lote y fecha de vencimiento si aparecen).
+Analiza cuidadosamente esta fotografía de un envase, botella, bidón, caja, saco o etiqueta de un insumo agrícola o desinfectante de huerto.
+Lee todo el texto visible (marca comercial principal, nombre químico/genérico del envase como "Amonio Cuaternario" o "Urea", formulación como WG/WP/SC/EC/SL, concentración, ingrediente activo o fórmula N-P-K, N° de registro SAG, fabricante/titular, contenido neto en Kg/Litros/cc/ml/gramos, número de lote y fecha de vencimiento si aparecen).
 
 IMPORTANTE:
-- Aunque en la cara fotografiada solo aparezca el nombre comercial y la marca (sin la letra chica del reverso), IDENTIFICA el producto y completa además tu conocimiento agronómico verificado de ese producto comercial (ingrediente activo o fórmula N-P-K, categoría, fabricante, dosis referencial por ha y estado de autorización para Kiwi en Chile).
-- La etiqueta puede estar de lado, ligeramente inclinada, sobre una superficie curva o con brillo plástico: lee igual con máxima precisión la marca o nombre principal del producto.
+- Aunque en la cara fotografiada solo aparezca el nombre comercial/genérico o esté sin marca de fantasía (ej. "Amonio Cuaternario 5ta Generación Desinfectante", "Azufre", "Urea"), IDENTIFICA el producto y completa tu conocimiento agronómico verificado (ingrediente activo o fórmula N-P-K, categoría, fabricante si aparece, dosis referencial y estado de autorización para Kiwi en Chile).
+- La etiqueta puede estar sobre una botella cilíndrica, levemente inclinada o con brillo plástico: reconstruye y lee con precisión las letras principales del envase.
 
 Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
 {
@@ -738,6 +782,7 @@ REGLAS:
         model,
         contents: { parts: [imagePart, textPart] },
         config: {
+          ...fastThinkingForModel(model),
           responseMimeType: 'application/json',
           responseSchema: QR_RESOLVE_RESPONSE_SCHEMA,
         },
@@ -754,6 +799,7 @@ REGLAS:
         client.models.generateContent({
           model,
           contents: { parts: [imagePart, textPart] },
+          config: fastThinkingForModel(model),
         })
       );
     } else {
