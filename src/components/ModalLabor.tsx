@@ -17,13 +17,20 @@ import {
   AlertTriangle,
   Camera,
   Wind,
-  Wand2
+  Wand2,
+  Clock
 } from 'lucide-react';
 import { compressImageToDataUrl } from '../utils/imageCompress';
 import { evaluarVentanaPulverizacion } from '../utils/pulverizacionHelper';
 import { NumericInput } from './NumericInput';
 import { roundAgroDecimal } from '../utils/numberPrecision';
 import { useAutoIngredienteActivo } from '../hooks/useAutoIngredienteActivo';
+import {
+  evaluarFefoProducto,
+  formatResumenLotesConsumidos,
+  revertirDeduccionFefoInventario,
+} from '../utils/fefoInventario';
+import { formatProductDateLabel } from '../utils/productDates';
 import {
   evaluateAutorizacionKiwiPorTexto,
   lookupCatalogoAgroquimico,
@@ -125,9 +132,11 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
   const [hileraSector, setHileraSector] = useState('');
   const [fotosEvidenciaDataUrls, setFotosEvidenciaDataUrls] = useState<string[]>([]);
   const [photoError, setPhotoError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
+    setFormError(null);
 
     const getSup = (pId: string) => {
       const p = parcelas.find((x) => x.id === pId);
@@ -411,6 +420,18 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
     ? (selectedInsumo.tiempoReingresoHoras ?? 0)
     : reingresoManualHoras;
   const evalPulverizacion = evaluarVentanaPulverizacion(climaActual);
+  const invBasePreview =
+    initialLabor &&
+    selectedInsumo &&
+    initialLabor.insumoId === selectedInsumo.id &&
+    initialLabor.lotesConsumidos &&
+    initialLabor.lotesConsumidos.length > 0
+      ? revertirDeduccionFefoInventario(inventario, initialLabor.lotesConsumidos)
+      : inventario;
+  const fefoSelectedEval =
+    selectedInsumo && (tipoLabor === 'fitosanitario' || tipoLabor === 'fertilizacion')
+      ? evaluarFefoProducto(invBasePreview, selectedInsumo.id, totalInsumoCalculado)
+      : null;
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -530,11 +551,45 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
 
     const isFito = tipoLabor === 'fitosanitario';
     const isFert = tipoLabor === 'fertilizacion';
     const isFitoOrFert = isFito || isFert;
     const isRiego = tipoLabor === 'riego';
+
+    let lotesConsumidosFinal =
+      isFitoOrFert && selectedInsumo ? initialLabor?.lotesConsumidos : undefined;
+    let loteAsignadoFinal =
+      isFitoOrFert && selectedInsumo ? initialLabor?.loteAsignado : undefined;
+
+    if (isFitoOrFert && selectedInsumo && totalInsumoCalculado > 0) {
+      const invParaFefo =
+        initialLabor &&
+        initialLabor.insumoId === selectedInsumo.id &&
+        initialLabor.lotesConsumidos &&
+        initialLabor.lotesConsumidos.length > 0
+          ? revertirDeduccionFefoInventario(inventario, initialLabor.lotesConsumidos)
+          : inventario;
+      const fefoSubmitEval = evaluarFefoProducto(
+        invParaFefo,
+        selectedInsumo.id,
+        totalInsumoCalculado
+      );
+      if (fefoSubmitEval.estaBloqueadoPorVencimiento) {
+        setFormError(
+          fefoSubmitEval.motivoBloqueo ||
+            `Producto vencido en Bodega (${selectedInsumo.nombreComercial}). Renueve o depure el lote vencido antes de guardar.`
+        );
+        return;
+      }
+      lotesConsumidosFinal =
+        fefoSubmitEval.planDeduccion.length > 0 ? fefoSubmitEval.planDeduccion : undefined;
+      loteAsignadoFinal =
+        fefoSubmitEval.planDeduccion[0]?.codigoLote ||
+        fefoSubmitEval.lotePrincipalFefo?.codigoLote ||
+        selectedInsumo.lote;
+    }
 
     const parcelaNombreFinal = selectedParcela?.nombre || sectorGeneralNombre.trim() || 'Huerto General';
     const parcelaIdFinal = selectedParcela?.id || parcelaId || 'general';
@@ -598,6 +653,8 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
           : `${tipoLabor.toUpperCase()}: Labor agronómica general`),
       insumoId: isFitoOrFert && selectedInsumo ? selectedInsumo.id : undefined,
       nombreInsumo: isFitoOrFert ? insumoNombreFinal : undefined,
+      loteAsignado: isFitoOrFert ? loteAsignadoFinal : undefined,
+      lotesConsumidos: isFitoOrFert ? lotesConsumidosFinal : undefined,
       ingredienteActivo: isFito ? (resolvedIngrediente || undefined) : undefined,
       composicionQuimica: isFert ? (resolvedComposicion || undefined) : undefined,
       ...(isFitoOrFert && kiwiEvalFinal
@@ -670,6 +727,13 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
 
         {/* Formulario */}
         <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto text-xs flex-1">
+          {formError && (
+            <div className="p-3 bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-700 rounded-xl text-rose-950 dark:text-rose-100 font-semibold flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{formError}</span>
+            </div>
+          )}
+
           {/* Fila 1: Fecha, Hora y Cuartel */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
@@ -813,6 +877,48 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
               ) : (
                 <div className="text-[11px] text-purple-900 dark:text-purple-200 bg-white/80 dark:bg-stone-900/90 p-2 rounded-lg border border-purple-200 dark:border-purple-800/80">
                   Tu Bodega Fitosanitaria está vacía. Puedes ingresar el nombre del producto manualmente o agregarlo primero en <strong>Bodega Fitosanitarios</strong>.
+                </div>
+              )}
+
+              {selectedInsumo && fefoSelectedEval && (
+                <div className="space-y-1.5">
+                  {fefoSelectedEval.lotePrincipalFefo && !fefoSelectedEval.estaBloqueadoPorVencimiento && (
+                    <div className="text-[10px] px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 font-mono flex flex-wrap items-center justify-between gap-1.5">
+                      <span>
+                        <strong>Despacho FEFO:</strong>{' '}
+                        {fefoSelectedEval.planDeduccion.length > 0
+                          ? formatResumenLotesConsumidos(fefoSelectedEval.planDeduccion)
+                          : `${fefoSelectedEval.lotePrincipalFefo.codigoLote} (${
+                              fefoSelectedEval.lotePrincipalFefo.sinVencimiento
+                                ? 'Sin vencimiento'
+                                : `Vence ${formatProductDateLabel(fefoSelectedEval.lotePrincipalFefo.fechaVencimiento)}`
+                            })`}
+                      </span>
+                      <span className="font-bold">
+                        Vigente: {fefoSelectedEval.stockValidoDisponible} {selectedInsumo.unidad}
+                      </span>
+                    </div>
+                  )}
+                  {fefoSelectedEval.estaBloqueadoPorVencimiento && (
+                    <div className="text-[11px] px-2.5 py-2 rounded-lg bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-700 text-rose-950 dark:text-rose-100 font-bold flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                      <span>{fefoSelectedEval.motivoBloqueo}</span>
+                    </div>
+                  )}
+                  {!fefoSelectedEval.estaBloqueadoPorVencimiento && fefoSelectedEval.tieneVencidosConStock && (
+                    <div className="text-[10px] px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-950 dark:text-amber-200 font-semibold flex items-center gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                      <span>
+                        Hay {fefoSelectedEval.stockVencidoDisponible} {selectedInsumo.unidad} vencido(s) que serán omitidos; se descontará solo stock vigente FEFO.
+                      </span>
+                    </div>
+                  )}
+                  {!fefoSelectedEval.estaBloqueadoPorVencimiento && !fefoSelectedEval.tieneVencidosConStock && fefoSelectedEval.tieneProximoAVencer && (
+                    <div className="text-[10px] px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 font-semibold flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                      <span>Lote FEFO próximo a vencer (&lt;= 30 días): se priorizará su consumo.</span>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1136,6 +1242,30 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
                   </select>
                 </div>
               </div>
+
+              {selectedInsumo && fefoSelectedEval && (
+                <div className="space-y-1.5">
+                  {fefoSelectedEval.lotePrincipalFefo && !fefoSelectedEval.estaBloqueadoPorVencimiento && (
+                    <div className="text-[10px] px-2.5 py-1.5 rounded-lg bg-emerald-100/60 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100 font-mono flex flex-wrap items-center justify-between gap-1.5">
+                      <span>
+                        <strong>Despacho FEFO:</strong>{' '}
+                        {fefoSelectedEval.planDeduccion.length > 0
+                          ? formatResumenLotesConsumidos(fefoSelectedEval.planDeduccion)
+                          : fefoSelectedEval.lotePrincipalFefo.codigoLote}
+                      </span>
+                      <span className="font-bold">
+                        Vigente: {fefoSelectedEval.stockValidoDisponible} {selectedInsumo.unidad}
+                      </span>
+                    </div>
+                  )}
+                  {fefoSelectedEval.estaBloqueadoPorVencimiento && (
+                    <div className="text-[11px] px-2.5 py-2 rounded-lg bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-700 text-rose-950 dark:text-rose-100 font-bold flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                      <span>{fefoSelectedEval.motivoBloqueo}</span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {!selectedInsumo && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">

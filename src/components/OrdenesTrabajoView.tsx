@@ -36,6 +36,12 @@ import { VentanaPulverizacionPanel } from './VentanaPulverizacionPanel';
 import { NumericInput } from './NumericInput';
 import { roundAgroDecimal } from '../utils/numberPrecision';
 import {
+  construirPlanesDeduccionFefo,
+  evaluarFefoProducto,
+  formatResumenLotesConsumidos,
+} from '../utils/fefoInventario';
+import { formatProductDateLabel } from '../utils/productDates';
+import {
   FileCheck2,
   Plus,
   CheckCircle2,
@@ -624,9 +630,33 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       return;
     }
 
-    const primerProd = productosOrden[0];
-    const maxCarencia = Math.max(...productosOrden.map((p) => p.carenciaDias), 0);
-    const maxReingreso = Math.max(...productosOrden.map((p) => p.tiempoReingresoHoras), 0);
+    const planFefo = construirPlanesDeduccionFefo(
+      productosFitoDisponibles,
+      productosOrden.map((p) => ({
+        insumoId: p.insumoId,
+        cantidad: p.totalProductoRequerido,
+      }))
+    );
+
+    if (planFefo.bloqueos.length > 0) {
+      setFormError(planFefo.bloqueos.join(' '));
+      return;
+    }
+
+    const productosOrdenConFefo: ProductoItemOrden[] = productosOrden.map((prod, idx) => {
+      const refs = planFefo.planesPorIndex[idx] || [];
+      const principalLote = refs[0];
+      return {
+        ...prod,
+        loteAsignado: principalLote?.codigoLote,
+        fechaVencimientoLote: principalLote?.fechaVencimiento,
+        lotesConsumidos: refs.length > 0 ? refs : undefined,
+      };
+    });
+
+    const primerProd = productosOrdenConFefo[0];
+    const maxCarencia = Math.max(...productosOrdenConFefo.map((p) => p.carenciaDias), 0);
+    const maxReingreso = Math.max(...productosOrdenConFefo.map((p) => p.tiempoReingresoHoras), 0);
     const totalAguaCalculadaL = Number((superficieTotalCalculada * (Number(volumenCaldoLHa) || 0)).toFixed(0));
 
     const nombresCuarteles =
@@ -654,14 +684,14 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       nombreSectorNoKiwi: destinoSeleccionado !== 'kiwi' ? nombreSectorNoKiwi : undefined,
       superficieTotalHa: superficieTotalCalculada,
       objetivoFitosanitario,
-      productos: productosOrden,
+      productos: productosOrdenConFefo,
       insumoId: primerProd.insumoId,
-      nombreInsumo: productosOrden.map((p) => p.nombreInsumo).join(' + '),
-      ingredienteActivo: productosOrden
+      nombreInsumo: productosOrdenConFefo.map((p) => p.nombreInsumo).join(' + '),
+      ingredienteActivo: productosOrdenConFefo
         .map((p) => p.ingredienteActivoOComposicion)
         .filter(Boolean)
         .join(' + '),
-      numeroRegistroSAG: productosOrden.map((p) => p.numeroRegistroSAG).join(' / '),
+      numeroRegistroSAG: productosOrdenConFefo.map((p) => p.numeroRegistroSAG).join(' / '),
       dosisPorHa: primerProd.dosisPorHa,
       volumenCaldoLHa: Number(volumenCaldoLHa),
       totalAguaAplicadaL: totalAguaCalculadaL,
@@ -684,6 +714,8 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       estado: 'en_proceso',
       descontadoInventario: true,
       fechaDescuentoBodega: new Date().toISOString().split('T')[0],
+      lotesConsumidos:
+        planFefo.lotesConsumidosTotales.length > 0 ? planFefo.lotesConsumidosTotales : undefined,
       observacionesTecnicas,
       ventanaPulverizacionEstado: clima ? evalVentana.estado : undefined,
       condicionesPulverizacion: clima
@@ -1345,6 +1377,18 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                                     {prod.instruccionTanque && (
                                       <div className="text-[10px] font-normal text-stone-500 dark:text-stone-400 mt-0.5">
                                         {prod.instruccionTanque}
+                                      </div>
+                                    )}
+                                    {(prod.lotesConsumidos?.length || prod.loteAsignado) && (
+                                      <div className="text-[10px] font-mono text-emerald-800 dark:text-emerald-300 mt-0.5">
+                                        Lote FEFO:{' '}
+                                        {prod.lotesConsumidos && prod.lotesConsumidos.length > 0
+                                          ? formatResumenLotesConsumidos(prod.lotesConsumidos)
+                                          : `${prod.loteAsignado}${
+                                              prod.fechaVencimientoLote
+                                                ? ` (Vence ${formatProductDateLabel(prod.fechaVencimientoLote)})`
+                                                : ''
+                                            }`}
                                       </div>
                                     )}
                                     {(() => {
@@ -2527,6 +2571,9 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                       cargasDraft.ultimoEstanqueL
                     );
                     const stockSuficiente = insumoSeleccionado ? insumoSeleccionado.stockActual >= totalReq : false;
+                    const fefoRow = insumoSeleccionado
+                      ? evaluarFefoProducto(productosFitoDisponibles, insumoSeleccionado.id, totalReq)
+                      : null;
 
                     return (
                       <div
@@ -2704,7 +2751,56 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                           </div>
                         )}
 
-                        {!stockSuficiente && insumoSeleccionado && (
+                        {fefoRow && insumoSeleccionado && (
+                          <div className="space-y-1.5">
+                            {fefoRow.lotePrincipalFefo && !fefoRow.estaBloqueadoPorVencimiento && (
+                              <div className="text-[10px] px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 font-mono flex flex-wrap items-center justify-between gap-1.5">
+                                <span>
+                                  <strong>Despacho FEFO:</strong>{' '}
+                                  {fefoRow.planDeduccion.length > 0
+                                    ? formatResumenLotesConsumidos(fefoRow.planDeduccion)
+                                    : `${fefoRow.lotePrincipalFefo.codigoLote} (${
+                                        fefoRow.lotePrincipalFefo.sinVencimiento
+                                          ? 'Sin vencimiento'
+                                          : `Vence ${formatProductDateLabel(fefoRow.lotePrincipalFefo.fechaVencimiento)}`
+                                      })`}
+                                </span>
+                                <span className="font-bold">
+                                  Vigente: {fefoRow.stockValidoDisponible} {insumoSeleccionado.unidad}
+                                </span>
+                              </div>
+                            )}
+
+                            {fefoRow.estaBloqueadoPorVencimiento && (
+                              <div className="text-[11px] px-2.5 py-2 rounded-lg bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-700 text-rose-950 dark:text-rose-100 font-bold flex items-start gap-2">
+                                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                                <span>
+                                  {fefoRow.motivoBloqueo} Depure el lote vencido o ingrese stock vigente en Bodega antes de autorizar esta receta.
+                                </span>
+                              </div>
+                            )}
+
+                            {fefoRow.tieneVencidosConStock && !fefoRow.estaBloqueadoPorVencimiento && (
+                              <div className="text-[10px] px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-950 dark:text-amber-200 font-semibold flex items-center gap-1.5">
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                                <span>
+                                  Aviso Bodega: hay {fefoRow.stockVencidoDisponible} {insumoSeleccionado.unidad} en lote(s) vencido(s) omitido(s). Se descontará únicamente de lote(s) vigente(s) ({fefoRow.stockValidoDisponible} {insumoSeleccionado.unidad} disponibles).
+                                </span>
+                              </div>
+                            )}
+
+                            {!fefoRow.estaBloqueadoPorVencimiento && !fefoRow.tieneVencidosConStock && fefoRow.tieneProximoAVencer && (
+                              <div className="text-[10px] px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 font-semibold flex items-center gap-1.5">
+                                <Clock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                                <span>
+                                  Lote FEFO próximo a vencer (&lt;= 30 días): se priorizará el lote {fefoRow.lotePrincipalFefo?.codigoLote}.
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {!stockSuficiente && insumoSeleccionado && !fefoRow?.estaBloqueadoPorVencimiento && (
                           <div className="text-[10px] text-rose-700 dark:text-rose-400 font-bold flex items-center gap-1">
                             <AlertTriangle className="w-3.5 h-3.5" />
                             Atención: La cantidad requerida ({totalReq} {insumoSeleccionado.unidad}) supera el stock actual disponible ({insumoSeleccionado.stockActual} {insumoSeleccionado.unidad}).
@@ -2877,6 +2973,26 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                   className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg text-xs dark:text-stone-100"
                 />
               </div>
+
+              {(() => {
+                const planPreview = construirPlanesDeduccionFefo(
+                  productosFitoDisponibles,
+                  productosMezcla.map((m) => ({
+                    insumoId: m.insumoId,
+                    cantidad: roundAgroDecimal(superficieTotalCalculada * m.dosisPorHa, 4),
+                  }))
+                );
+                if (planPreview.bloqueos.length === 0) return null;
+                return (
+                  <div className="p-3 bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-700 rounded-xl text-rose-950 dark:text-rose-100 text-[11px] font-bold flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <div>
+                      <div>Receta bloqueada por vencimiento en Bodega:</div>
+                      <div className="font-normal mt-0.5">{planPreview.bloqueos.join(' ')}</div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="pt-2 flex justify-end gap-2 border-t border-stone-200 dark:border-stone-800">
                 <button
@@ -3463,9 +3579,9 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                   </strong>{' '}
                   {ordenToDelete.objetivoFitosanitario}
                 </div>
-                {ordenToDelete.tipoOrden === 'entrega_material_riego' && ordenToDelete.descontadoInventario && (
+                {ordenToDelete.descontadoInventario && (
                   <div className="text-blue-800 dark:text-blue-300 font-semibold">
-                    El stock descontado de Bodega Riego & Materiales se repondrá automáticamente.
+                    El stock descontado de Bodega ({ordenToDelete.tipoOrden === 'entrega_material_riego' ? 'Riego & Materiales' : 'Fitosanitarios / Lotes FEFO'}) se repondrá automáticamente.
                   </div>
                 )}
               </div>
@@ -3634,6 +3750,14 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                             {p.instruccionTanque && (
                               <div className="text-[10px] italic text-stone-700 mt-0.5">
                                 Nota: {p.instruccionTanque}
+                              </div>
+                            )}
+                            {(p.lotesConsumidos?.length || p.loteAsignado) && (
+                              <div className="text-[10px] font-mono text-stone-700 mt-0.5">
+                                Lote FEFO:{' '}
+                                {p.lotesConsumidos && p.lotesConsumidos.length > 0
+                                  ? formatResumenLotesConsumidos(p.lotesConsumidos)
+                                  : p.loteAsignado}
                               </div>
                             )}
                           </td>

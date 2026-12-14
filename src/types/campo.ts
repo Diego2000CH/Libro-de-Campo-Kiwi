@@ -240,6 +240,25 @@ export type CategoriaInventario =
 
 export type EstadoAutorizacionKiwi = 'autorizado' | 'no_autorizado' | 'revisar_etiqueta' | 'exento';
 
+export interface LoteInsumoBodega {
+  id: string;
+  codigoLote: string;
+  fechaElaboracion?: string;
+  fechaVencimiento?: string;
+  sinVencimiento?: boolean;
+  stockActual: number;
+  fechaIngreso?: string;
+  observaciones?: string;
+}
+
+export interface LoteConsumidoRef {
+  insumoId: string;
+  loteId?: string;
+  codigoLote: string;
+  fechaVencimiento?: string;
+  cantidad: number;
+}
+
 export interface InsumoInventario {
   id: string;
   nombreComercial: string;
@@ -282,6 +301,7 @@ export interface InsumoInventario {
   unidad: 'Kg' | 'Litros' | 'cc' | 'ml' | 'gramos' | 'kg' | 'L' | 'unidades' | 'metros' | 'rollos' | 'pares';
   costoUnitarioCLP: number;
   lote?: string;
+  lotes?: LoteInsumoBodega[]; // Control granular por lote y vencimiento FEFO
   tieneCarencia?: boolean; // No todos los productos tienen carencia SAG
   periodoCarenciaDias?: number; // LMR SAG (0 si no tiene)
   tiempoReingresoHoras?: number; // REI
@@ -319,6 +339,8 @@ export interface RegistroLabor {
   totalAguaAplicadaL?: number; // Total litros de agua aplicados (superficie * mojamiento)
   totalInsumoUtilizado?: number;
   unidadMedida?: 'kg' | 'L' | 'unidades' | 'metros' | 'rollos' | 'pares' | string;
+  loteAsignado?: string;
+  lotesConsumidos?: LoteConsumidoRef[];
   metodoAplicacion?: string; // 'Turbo Pulverizador', 'Al Voleo Manual', 'Al Voleo Abonadora', etc.
   aplicadorNombre?: string; // Persona que ejecuta la aplicación
   tractoristaMaquinaria?: string;
@@ -438,6 +460,9 @@ export interface ProductoItemOrden {
   unidad: InsumoInventario['unidad'];
   carenciaDias: number;
   tiempoReingresoHoras: number;
+  loteAsignado?: string;
+  fechaVencimientoLote?: string;
+  lotesConsumidos?: LoteConsumidoRef[];
 }
 
 export interface OrdenTrabajoFitosanitaria {
@@ -486,6 +511,7 @@ export interface OrdenTrabajoFitosanitaria {
   estado: 'pendiente' | 'en_proceso' | 'completada' | 'cancelada';
   descontadoInventario: boolean; // Descontado automáticamente al emitir la orden
   fechaDescuentoBodega?: string;
+  lotesConsumidos?: LoteConsumidoRef[];
   aplicadorNombre?: string;
   aplicadorFirma?: string;
   fechaEjecucion?: string;

@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { 
-  InsumoInventario, 
-  CategoriaFitosanitario, 
+import {
+  InsumoInventario,
+  CategoriaFitosanitario,
   DestinoProducto,
   EstadoFertilizante,
   SolubilidadFertilizante,
-  ExplotacionAgricola
+  ExplotacionAgricola,
+  LoteInsumoBodega,
 } from '../types/campo';
 import { exportBodegaFitosanitariosPDF } from '../utils/pdfExport';
 import {
@@ -17,6 +18,13 @@ import {
   toDayValue,
   toMonthValue,
 } from '../utils/productDates';
+import {
+  agregarNuevoLoteAInsumo,
+  evaluarFefoProducto,
+  getLotesEfectivosInsumo,
+  ordenarLotesFefo,
+  sincronizarResumenLotesInsumo,
+} from '../utils/fefoInventario';
 import { 
   FlaskConical, 
   Search, 
@@ -131,6 +139,12 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
   const [insumoToDelete, setInsumoToDelete] = useState<InsumoInventario | null>(null);
   const [reponiendoId, setReponiendoId] = useState<string | null>(null);
   const [cantidadReponer, setCantidadReponer] = useState<number | ''>(10);
+  const [reponerModo, setReponerModo] = useState<'nuevo_lote' | 'sumar_lote'>('nuevo_lote');
+  const [reponerLoteCodigo, setReponerLoteCodigo] = useState('');
+  const [reponerFechaElaboracion, setReponerFechaElaboracion] = useState(getCurrentYearMonth());
+  const [reponerFechaVencimiento, setReponerFechaVencimiento] = useState('');
+  const [reponerSinVencimiento, setReponerSinVencimiento] = useState(false);
+  const [editingLotes, setEditingLotes] = useState<LoteInsumoBodega[]>([]);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
   const [qrModalMode, setQrModalMode] = useState<'qr' | 'photo'>('qr');
 
@@ -289,6 +303,14 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
   const lowStockCount = fitosanitarios.filter(isInsumoStockBajoActivo).length;
   const stockOptimoCount = fitosanitarios.filter((i) => (i.stockMinimo || 0) === 0 || i.stockActual > (i.stockMinimo || 0)).length;
   const kiwiAutorizadosCount = fitosanitarios.filter((i) => getKiwiStatusForItem(i).autorizadoKiwi).length;
+  const expiredFitoItems = fitosanitarios.filter((item) => {
+    const fefo = evaluarFefoProducto(fitosanitarios, item.id);
+    return fefo.tieneVencidosConStock || (item.stockActual === 0 && fefo.estaBloqueadoPorVencimiento);
+  });
+  const expiringSoonCount = fitosanitarios.filter((item) => {
+    const fefo = evaluarFefoProducto(fitosanitarios, item.id);
+    return fefo.tieneProximoAVencer;
+  }).length;
 
   const activeModalIngredienteValue =
     formFito.categoriaFito === 'fertilizante'
@@ -849,7 +871,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       defaultCat === 'protector_poda' ||
       defaultCat === 'otro_kiwi';
 
-    const nuevo: InsumoInventario = {
+    const nuevoBase: InsumoInventario = {
       id: `fito-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       nombreComercial: (scanned.nombreComercial || 'Producto Escaneado').trim(),
       categoriaBodega: 'fitosanitario',
@@ -877,6 +899,17 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       unidad,
       costoUnitarioCLP: 0,
       lote: cleanLote,
+      lotes: [
+        {
+          id: `lot-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          codigoLote: cleanLote,
+          fechaElaboracion: scanned.fechaElaboracion || getCurrentYearMonth(),
+          fechaVencimiento: cleanVenc || undefined,
+          sinVencimiento: !cleanVenc,
+          stockActual: cleanStock,
+          fechaIngreso: new Date().toISOString().split('T')[0],
+        },
+      ],
       tieneCarencia: carenciaDias > 0,
       periodoCarenciaDias: carenciaDias,
       tiempoReingresoHoras: reingresoHoras,
@@ -887,9 +920,10 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       consumoHistoricoAcumulado: 0,
     };
 
+    const nuevo = sincronizarResumenLotesInsumo(nuevoBase);
     onAddInsumo(nuevo);
     setRetroUpdateMessage(
-      `✓ Agregado por escáner a Bodega: ${nuevo.nombreComercial} (${cleanStock} ${nuevo.unidad}).`
+      `✓ Agregado por escáner a Bodega: ${nuevo.nombreComercial} (${cleanStock} ${nuevo.unidad} · Lote ${cleanLote}).`
     );
     return { createdInsumo: nuevo };
   };
@@ -901,18 +935,35 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
   ): QrAutoReplenishResult => {
     const cleanAdded = roundAgroDecimal(Math.max(0.0001, Number(amount) || 1), 4);
     const previousStock = insumo.stockActual;
-    const nuevoStock = roundAgroDecimal(previousStock + cleanAdded, 4);
-    const updated: InsumoInventario = {
-      ...insumo,
-      stockActual: nuevoStock,
+    let updated: InsumoInventario;
+
+    if (scanned.lote || scanned.fechaVencimiento) {
+      updated = agregarNuevoLoteAInsumo(insumo, {
+        codigoLote: (scanned.lote || '').trim() || `LT-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}`,
+        fechaElaboracion: scanned.fechaElaboracion || undefined,
+        fechaVencimiento: scanned.fechaVencimiento || undefined,
+        sinVencimiento: !scanned.fechaVencimiento && Boolean(insumo.sinVencimiento),
+        stockActual: cleanAdded,
+        fechaIngreso: new Date().toISOString().split('T')[0],
+      });
+    } else {
+      const lotesBase = getLotesEfectivosInsumo(insumo);
+      const ordenados = ordenarLotesFefo(lotesBase, insumo.id);
+      const targetId = ordenados[0]?.id;
+      const nextLotes = lotesBase.map((l) =>
+        l.id === targetId
+          ? { ...l, stockActual: roundAgroDecimal(l.stockActual + cleanAdded, 4) }
+          : l
+      );
+      updated = sincronizarResumenLotesInsumo({
+        ...insumo,
+        lotes: nextLotes,
+      });
+    }
+
+    updated = {
+      ...updated,
       codigoQR: mergeCodigoQr(insumo.codigoQR, scanned.codigoQR),
-      lote: scanned.lote || insumo.lote,
-      fechaVencimiento:
-        !insumo.fechaVencimiento && scanned.fechaVencimiento
-          ? scanned.fechaVencimiento
-          : insumo.fechaVencimiento,
-      sinVencimiento:
-        !insumo.fechaVencimiento && scanned.fechaVencimiento ? false : insumo.sinVencimiento,
       numeroRegistroSAG:
         (!insumo.numeroRegistroSAG || insumo.numeroRegistroSAG === 'SAG') && scanned.numeroRegistroSAG
           ? scanned.numeroRegistroSAG
@@ -921,11 +972,11 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         !insumo.ingredienteActivo && scanned.ingredienteActivo
           ? scanned.ingredienteActivo
           : insumo.ingredienteActivo,
-      alertaStockOculta: nuevoStock > (insumo.stockMinimo || 0) ? false : insumo.alertaStockOculta,
+      alertaStockOculta: updated.stockActual > (insumo.stockMinimo || 0) ? false : insumo.alertaStockOculta,
     };
     onUpdateInsumo(updated);
     setRetroUpdateMessage(
-      `✓ Stock actualizado por escáner: +${cleanAdded} ${insumo.unidad} en ${insumo.nombreComercial} (Nuevo stock: ${nuevoStock} ${insumo.unidad}).`
+      `✓ Stock actualizado por escáner: +${cleanAdded} ${insumo.unidad} en ${insumo.nombreComercial} (Nuevo stock: ${updated.stockActual} ${insumo.unidad}).`
     );
     return {
       updatedInsumo: updated,
@@ -1004,6 +1055,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     resetAutoIngrediente();
     const kiwiInfo = getKiwiStatusForItem(item);
 
+    setEditingLotes(getLotesEfectivosInsumo(item));
     setFormFito({
       nombreComercial: item.nombreComercial,
       categoriaFito: (item.categoriaFito || (item.categoria === 'fertilizante' ? 'fertilizante' : 'fungicida')) as CategoriaFitosanitario,
@@ -1076,7 +1128,12 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
           formFito.categoriaFito
         );
 
-    const nuevo: InsumoInventario = {
+    const loteInicialCodigo = formFito.lote || `LT-${Date.now().toString().slice(-4)}`;
+    const sinVencNuevo = formFito.sinVencimiento || !formFito.fechaVencimiento.trim();
+    const vencNuevo = sinVencNuevo ? undefined : formFito.fechaVencimiento.trim();
+    const stockNuevo = roundAgroDecimal(Number(formFito.stockActual) || 0, 4);
+
+    const nuevoBase: InsumoInventario = {
       id: `fito-${Date.now()}`,
       nombreComercial: formFito.nombreComercial,
       categoriaBodega: 'fitosanitario',
@@ -1088,11 +1145,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       solubilidadFertilizante: formFito.categoriaFito === 'fertilizante' ? formFito.solubilidadFertilizante : undefined,
       composicionFertilizante: formFito.categoriaFito === 'fertilizante' ? finalComposicion : undefined,
       fechaElaboracion: formFito.fechaElaboracion.trim() || undefined,
-      sinVencimiento: formFito.sinVencimiento || !formFito.fechaVencimiento.trim(),
-      fechaVencimiento:
-        formFito.sinVencimiento || !formFito.fechaVencimiento.trim()
-          ? undefined
-          : formFito.fechaVencimiento.trim(),
+      sinVencimiento: sinVencNuevo,
+      fechaVencimiento: vencNuevo,
       destinosUso: formFito.destinosUso,
       autorizadoKiwi: kiwiResolved.autorizadoKiwi,
       estadoAutorizacionKiwi: kiwiResolved.estadoAutorizacionKiwi,
@@ -1107,11 +1161,22 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
             formFito.categoriaFito === 'enmienda'
           ? 'Sin registro (Uso Huerto)'
           : 'SAG',
-      stockActual: roundAgroDecimal(Number(formFito.stockActual) || 0, 4),
+      stockActual: stockNuevo,
       stockMinimo: roundAgroDecimal(Number(formFito.stockMinimo) || 0, 4),
       unidad: formFito.unidad,
       costoUnitarioCLP: 0,
-      lote: formFito.lote || `LT-${Date.now().toString().slice(-4)}`,
+      lote: loteInicialCodigo,
+      lotes: [
+        {
+          id: `lot-${Date.now()}`,
+          codigoLote: loteInicialCodigo,
+          fechaElaboracion: formFito.fechaElaboracion.trim() || undefined,
+          fechaVencimiento: vencNuevo,
+          sinVencimiento: sinVencNuevo,
+          stockActual: stockNuevo,
+          fechaIngreso: new Date().toISOString().split('T')[0],
+        },
+      ],
       tieneCarencia: formFito.tieneCarencia,
       periodoCarenciaDias: formFito.tieneCarencia ? (Number(formFito.periodoCarenciaDias) || 0) : 0,
       tiempoReingresoHoras: Number(formFito.tiempoReingresoHoras) || 0,
@@ -1122,7 +1187,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       consumoHistoricoAcumulado: 0
     };
 
-    onAddInsumo(nuevo);
+    onAddInsumo(sincronizarResumenLotesInsumo(nuevoBase));
     setIsNewModalOpen(false);
   };
 
@@ -1155,7 +1220,38 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
           formFito.categoriaFito
         );
 
-    const actualizado: InsumoInventario = {
+    const sinVencForm = formFito.sinVencimiento || !formFito.fechaVencimiento.trim();
+    const vencForm = sinVencForm ? undefined : formFito.fechaVencimiento.trim();
+    const stockForm = roundAgroDecimal(Number(formFito.stockActual) || 0, 4);
+
+    // Si hay <= 1 lote registrado, sincronizamos directamente desde los campos del formulario principal;
+    // si hay 2+ lotes FEFO, respetamos la tabla granular editada por el usuario.
+    const lotesFinales: LoteInsumoBodega[] =
+      editingLotes.length > 1
+        ? editingLotes.map((l, idx) => ({
+            ...l,
+            id: l.id || `${editingInsumo.id}-lote-${idx + 1}`,
+            codigoLote: (l.codigoLote || '').trim() || `LT-${idx + 1}`,
+            stockActual: Math.max(0, roundAgroDecimal(Number(l.stockActual) || 0, 4)),
+            sinVencimiento: l.sinVencimiento === true || !(l.fechaVencimiento && l.fechaVencimiento.trim()),
+            fechaVencimiento:
+              l.sinVencimiento === true || !(l.fechaVencimiento && l.fechaVencimiento.trim())
+                ? undefined
+                : l.fechaVencimiento.trim(),
+          }))
+        : [
+            {
+              id: editingLotes[0]?.id || `${editingInsumo.id}-lote-base`,
+              codigoLote: formFito.lote.trim() || editingLotes[0]?.codigoLote || 'LOTE-BASE',
+              fechaElaboracion: formFito.fechaElaboracion.trim() || undefined,
+              fechaVencimiento: vencForm,
+              sinVencimiento: sinVencForm,
+              stockActual: stockForm,
+              fechaIngreso: editingLotes[0]?.fechaIngreso,
+            },
+          ];
+
+    const baseActualizado: InsumoInventario = {
       ...editingInsumo,
       nombreComercial: formFito.nombreComercial,
       categoriaBodega: 'fitosanitario',
@@ -1167,22 +1263,20 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       solubilidadFertilizante: formFito.categoriaFito === 'fertilizante' ? formFito.solubilidadFertilizante : undefined,
       composicionFertilizante: formFito.categoriaFito === 'fertilizante' ? finalComposicion : undefined,
       fechaElaboracion: formFito.fechaElaboracion.trim() || undefined,
-      sinVencimiento: formFito.sinVencimiento || !formFito.fechaVencimiento.trim(),
-      fechaVencimiento:
-        formFito.sinVencimiento || !formFito.fechaVencimiento.trim()
-          ? undefined
-          : formFito.fechaVencimiento.trim(),
+      sinVencimiento: sinVencForm,
+      fechaVencimiento: vencForm,
       destinosUso: formFito.destinosUso,
       autorizadoKiwi: kiwiResolved.autorizadoKiwi,
       estadoAutorizacionKiwi: kiwiResolved.estadoAutorizacionKiwi,
       autorizadoKiwiDetalle: kiwiResolved.autorizadoKiwiDetalle,
       fabricante: formFito.fabricante.trim() || 'Uso Huerto / Proveedor Agrícola',
       numeroRegistroSAG: formFito.numeroRegistroSAG.trim() || 'Sin registro (Uso Huerto)',
-      stockActual: roundAgroDecimal(Number(formFito.stockActual) || 0, 4),
+      stockActual: stockForm,
       stockMinimo: roundAgroDecimal(Number(formFito.stockMinimo) || 0, 4),
       unidad: formFito.unidad,
       costoUnitarioCLP: 0,
       lote: formFito.lote,
+      lotes: lotesFinales,
       tieneCarencia: formFito.tieneCarencia,
       periodoCarenciaDias: formFito.tieneCarencia ? (Number(formFito.periodoCarenciaDias) || 0) : 0,
       tiempoReingresoHoras: Number(formFito.tiempoReingresoHoras) || 0,
@@ -1192,7 +1286,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       codigoQR: formFito.codigoQR.trim() || undefined
     };
 
-    onUpdateInsumo(actualizado);
+    onUpdateInsumo(sincronizarResumenLotesInsumo(baseActualizado));
     setIsEditModalOpen(false);
     setEditingInsumo(null);
   };
@@ -1201,12 +1295,42 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     const item = inventario.find((i) => i.id === insumoId);
     const monto = Number(cantidadReponer);
     if (!item || !Number.isFinite(monto) || monto <= 0) return;
-    const nuevoStock = roundAgroDecimal(item.stockActual + monto, 4);
-    onUpdateInsumo({
-      ...item,
-      stockActual: nuevoStock,
-      alertaStockOculta: nuevoStock > (item.stockMinimo || 0) ? false : item.alertaStockOculta
-    });
+
+    if (reponerModo === 'nuevo_lote') {
+      const updated = agregarNuevoLoteAInsumo(item, {
+        codigoLote:
+          reponerLoteCodigo.trim() ||
+          `LT-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}`,
+        fechaElaboracion: reponerFechaElaboracion.trim() || undefined,
+        fechaVencimiento: reponerSinVencimiento ? undefined : reponerFechaVencimiento.trim() || undefined,
+        sinVencimiento: reponerSinVencimiento || !reponerFechaVencimiento.trim(),
+        stockActual: roundAgroDecimal(monto, 4),
+        fechaIngreso: new Date().toISOString().split('T')[0],
+      });
+      onUpdateInsumo({
+        ...updated,
+        alertaStockOculta:
+          updated.stockActual > (item.stockMinimo || 0) ? false : item.alertaStockOculta,
+      });
+    } else {
+      const lotesActuales = getLotesEfectivosInsumo(item);
+      const ordenados = ordenarLotesFefo(lotesActuales, item.id);
+      const targetLoteId = ordenados[0]?.id;
+      const nextLotes = lotesActuales.map((l) =>
+        l.id === targetLoteId
+          ? { ...l, stockActual: roundAgroDecimal(l.stockActual + monto, 4) }
+          : l
+      );
+      const synced = sincronizarResumenLotesInsumo({
+        ...item,
+        lotes: nextLotes,
+      });
+      onUpdateInsumo({
+        ...synced,
+        alertaStockOculta:
+          synced.stockActual > (item.stockMinimo || 0) ? false : item.alertaStockOculta,
+      });
+    }
     setReponiendoId(null);
   };
 
@@ -1362,6 +1486,45 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         </div>
       )}
 
+      {/* Alerta de Productos Vencidos / Próximos a Vencer (FEFO) */}
+      {expiredFitoItems.length > 0 && (
+        <div className="p-4 bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800 rounded-2xl text-rose-950 dark:text-rose-100 text-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-rose-700 dark:text-rose-400 shrink-0" />
+            <div>
+              <strong className="font-bold">
+                Alerta Vencimiento FEFO: {expiredFitoItems.length} producto(s) con lote(s) vencido(s) en Bodega (
+                {expiredFitoItems
+                  .slice(0, 4)
+                  .map((i) => i.nombreComercial)
+                  .join(', ')}
+                {expiredFitoItems.length > 4 ? ` y ${expiredFitoItems.length - 4} más` : ''})
+              </strong>
+              <div className="text-[11px] text-rose-800 dark:text-rose-300 mt-0.5">
+                Los lotes vencidos quedan excluidos del consumo FEFO y bloquean la autorización de recetas si no existe stock vigente suficiente.
+              </div>
+            </div>
+          </div>
+          <span className="px-2.5 py-1 rounded-md bg-rose-200 dark:bg-rose-900/60 text-rose-900 dark:text-rose-200 font-bold text-[10px] uppercase shrink-0">
+            Bloqueo Vencimiento Activo
+          </span>
+        </div>
+      )}
+
+      {expiringSoonCount > 0 && (
+        <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-2xl text-amber-950 dark:text-amber-100 text-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Clock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+            <span>
+              <strong>Prioridad FEFO:</strong> {expiringSoonCount} producto(s) tienen lotes próximos a vencer (en 30 días o menos). Las Órdenes de Trabajo y Labores descontarán primero el lote más cercano a vencer.
+            </span>
+          </div>
+          <span className="px-2 py-0.5 rounded-md bg-amber-200 dark:bg-amber-900/60 text-amber-950 dark:text-amber-100 font-bold text-[10px] uppercase shrink-0">
+            FEFO Prioritario
+          </span>
+        </div>
+      )}
+
       {/* Tarjetas de Métricas de Agroquímicos */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="p-4 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs">
@@ -1507,12 +1670,17 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
             const isFertilizante = item.categoriaFito === 'fertilizante' || item.tipo.includes('fertilizante');
             const destinos = item.destinosUso || ['kiwi'];
             const hasCarencia = item.tieneCarencia ?? ((item.periodoCarenciaDias || 0) > 0);
+            const fefoInfo = evaluarFefoProducto(fitosanitarios, item.id);
 
             return (
               <div
                 key={item.id}
                 className={`bg-white dark:bg-stone-900 rounded-2xl border p-5 shadow-2xs flex flex-col justify-between transition-all ${
-                  isLow ? 'border-rose-300 dark:border-rose-700 ring-1 ring-rose-200 dark:ring-rose-800/60' : 'border-stone-200 dark:border-stone-800 hover:border-emerald-300 dark:hover:border-emerald-700'
+                  fefoInfo.tieneVencidosConStock || isLow
+                    ? 'border-rose-300 dark:border-rose-700 ring-1 ring-rose-200 dark:ring-rose-800/60'
+                    : fefoInfo.tieneProximoAVencer
+                    ? 'border-amber-300 dark:border-amber-700'
+                    : 'border-stone-200 dark:border-stone-800 hover:border-emerald-300 dark:hover:border-emerald-700'
                 }`}
               >
                 <div>
@@ -1570,6 +1738,21 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                         {!hasCarencia && (
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950/60 text-blue-900 dark:text-blue-200 uppercase">
                             Exento SAG
+                          </span>
+                        )}
+                        {fefoInfo.tieneVencidosConStock && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 dark:bg-rose-950/80 text-rose-800 dark:text-rose-200 border border-rose-300 dark:border-rose-700 uppercase">
+                            Lote Vencido
+                          </span>
+                        )}
+                        {!fefoInfo.tieneVencidosConStock && fefoInfo.tieneProximoAVencer && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 uppercase">
+                            Próx. a vencer
+                          </span>
+                        )}
+                        {fefoInfo.lotesOrdenados.length > 1 && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-stone-700 font-mono tabular-nums">
+                            {fefoInfo.lotesOrdenados.length} lotes FEFO
                           </span>
                         )}
                       </div>
@@ -1699,6 +1882,71 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                     </div>
                   </div>
 
+                  {/* Trazabilidad FEFO por Lote */}
+                  {fefoInfo.lotesOrdenados.length > 0 && (
+                    <div className="mt-2.5 p-2.5 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-800 space-y-1.5 text-[11px]">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[10px] font-bold uppercase text-stone-500 dark:text-stone-400">
+                          Control FEFO ({fefoInfo.lotesOrdenados.length} lote{fefoInfo.lotesOrdenados.length !== 1 ? 's' : ''})
+                        </span>
+                        {fefoInfo.estaBloqueadoPorVencimiento ? (
+                          <span className="text-[10px] font-bold text-rose-700 dark:text-rose-300">
+                            Bloqueado para receta
+                          </span>
+                        ) : fefoInfo.lotePrincipalFefo ? (
+                          <span className="text-[10px] font-mono font-bold text-emerald-800 dark:text-emerald-300">
+                            1° Consumo: {fefoInfo.lotePrincipalFefo.codigoLote}
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <div className="space-y-1">
+                        {fefoInfo.lotesOrdenados.map((lote, lIdx) => {
+                          const esPrimeroFefo = !lote.vencido && lote.stockActual > 0 && lIdx === 0;
+                          const estadoCls = lote.vencido
+                            ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200'
+                            : esPrimeroFefo
+                            ? 'bg-emerald-50/70 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100'
+                            : 'bg-white dark:bg-stone-900 border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-300';
+                          return (
+                            <div
+                              key={`${item.id}-${lote.id}`}
+                              className={`px-2 py-1 rounded-lg border flex items-center justify-between gap-2 ${estadoCls}`}
+                            >
+                              <div className="min-w-0 truncate">
+                                <span className="font-mono font-bold">{lote.codigoLote}</span>
+                                <span className="mx-1 opacity-50">·</span>
+                                <span className="text-[10px]">
+                                  {lote.sinVencimiento
+                                    ? 'Sin venc.'
+                                    : `Vence ${formatProductDateLabel(lote.fechaVencimiento)}`}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0 font-mono tabular-nums font-bold">
+                                <span>
+                                  {lote.stockActual} {item.unidad}
+                                </span>
+                                {lote.vencido ? (
+                                  <span className="text-[9px] uppercase px-1 py-0.2 rounded bg-rose-200 dark:bg-rose-900 text-rose-900 dark:text-rose-100">
+                                    Vencido
+                                  </span>
+                                ) : esPrimeroFefo ? (
+                                  <span className="text-[9px] uppercase px-1 py-0.2 rounded bg-emerald-200 dark:bg-emerald-900 text-emerald-950 dark:text-emerald-100">
+                                    FEFO 1°
+                                  </span>
+                                ) : lote.proximoAVencer ? (
+                                  <span className="text-[9px] uppercase px-1 py-0.2 rounded bg-amber-200 dark:bg-amber-900 text-amber-950 dark:text-amber-100">
+                                    Próx.
+                                  </span>
+                                ) : null}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Destinos Autorizados */}
                 <div className="mt-2.5 pt-2 border-t border-stone-100 dark:border-stone-800">
                   <span className="text-[10px] font-bold text-stone-400 uppercase block mb-1">Destinado a:</span>
@@ -1729,6 +1977,11 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                     onClick={() => {
                       setReponiendoId(item.id);
                       setCantidadReponer(item.stockMinimo * 2 || 10);
+                      setReponerModo('nuevo_lote');
+                      setReponerLoteCodigo(`LT-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}`);
+                      setReponerFechaElaboracion(getCurrentYearMonth());
+                      setReponerFechaVencimiento('');
+                      setReponerSinVencimiento(false);
                     }}
                     className="px-3 py-1.5 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-900 dark:text-emerald-200 font-bold rounded-xl text-xs flex items-center gap-1 transition-colors cursor-pointer"
                   >
@@ -1761,45 +2014,148 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         })}
       </div>
 
-      {/* MODAL: Reposición Rápida */}
-      {reponiendoId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-stone-900/60 dark:bg-black/75 backdrop-blur-xs">
-          <div className="bg-white dark:bg-stone-900 rounded-2xl shadow-xl w-full max-w-sm border border-stone-200 dark:border-stone-800 p-5 space-y-4 text-xs">
-            <h3 className="font-bold text-sm text-stone-900 dark:text-stone-100">Ingreso de Guía / Factura a Bodega Químicos</h3>
-            <div>
-              <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
-                Cantidad a Ingresar en Stock (admite 2, 3 o más decimales):
-              </label>
-              <NumericInput
-                step="any"
-                value={cantidadReponer}
-                onValueChange={setCantidadReponer}
-                placeholder="ej. 2,985"
-                className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-base text-emerald-900 dark:text-emerald-200 tabular-nums"
-                min="0.0001"
-                required
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-2 border-t border-stone-100 dark:border-stone-800">
-              <button
-                type="button"
-                onClick={() => setReponiendoId(null)}
-                className="px-3 py-1.5 border border-stone-300 dark:border-stone-700 rounded-lg text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800/70 cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={cantidadReponer === '' || Number(cantidadReponer) <= 0}
-                onClick={() => handleConfirmarReposicion(reponiendoId)}
-                className="px-4 py-1.5 bg-emerald-800 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded-lg cursor-pointer"
-              >
-                Confirmar Ingreso
-              </button>
+      {/* MODAL: Reposición Rápida por Lote FEFO */}
+      {reponiendoId && (() => {
+        const repItem = fitosanitarios.find((f) => f.id === reponiendoId);
+        const repFefo = repItem ? evaluarFefoProducto(fitosanitarios, repItem.id) : null;
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-stone-900/60 dark:bg-black/75 backdrop-blur-xs">
+            <div className="bg-white dark:bg-stone-900 rounded-2xl shadow-xl w-full max-w-md border border-stone-200 dark:border-stone-800 p-5 space-y-4 text-xs">
+              <div>
+                <h3 className="font-bold text-sm text-stone-900 dark:text-stone-100">
+                  Ingreso de Guía / Factura a Bodega Químicos (FEFO)
+                </h3>
+                {repItem && (
+                  <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">
+                    Producto: <strong className="text-stone-800 dark:text-stone-200">{repItem.nombreComercial}</strong> · Stock actual: <span className="font-mono font-bold tabular-nums">{repItem.stockActual} {repItem.unidad}</span>
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReponerModo('nuevo_lote')}
+                  className={`p-2.5 rounded-xl border text-left font-bold cursor-pointer transition-colors ${
+                    reponerModo === 'nuevo_lote'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-500 text-emerald-950 dark:text-emerald-100'
+                      : 'bg-stone-50 dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-400'
+                  }`}
+                >
+                  <div>Ingresar Nuevo Lote FEFO</div>
+                  <div className="text-[10px] font-normal opacity-80 mt-0.5">Lote y fecha de vencimiento propios</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReponerModo('sumar_lote')}
+                  className={`p-2.5 rounded-xl border text-left font-bold cursor-pointer transition-colors ${
+                    reponerModo === 'sumar_lote'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-500 text-emerald-950 dark:text-emerald-100'
+                      : 'bg-stone-50 dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-400'
+                  }`}
+                >
+                  <div>Sumar al Lote Actual</div>
+                  <div className="text-[10px] font-normal opacity-80 mt-0.5 font-mono truncate">
+                    {repFefo?.lotePrincipalFefo?.codigoLote || repItem?.lote || 'Lote vigente'}
+                  </div>
+                </button>
+              </div>
+
+              <div>
+                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                  Cantidad a Ingresar ({repItem?.unidad || 'unidad'}):
+                </label>
+                <NumericInput
+                  step="any"
+                  value={cantidadReponer}
+                  onValueChange={setCantidadReponer}
+                  placeholder="ej. 2,985"
+                  className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-base text-emerald-900 dark:text-emerald-200 tabular-nums"
+                  min="0.0001"
+                  required
+                />
+              </div>
+
+              {reponerModo === 'nuevo_lote' && (
+                <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-700 space-y-2.5">
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                      N° de Lote del Envase:
+                    </label>
+                    <input
+                      type="text"
+                      value={reponerLoteCodigo}
+                      onChange={(e) => setReponerLoteCodigo(e.target.value)}
+                      placeholder="ej. LT-2609B"
+                      className="w-full p-2 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold dark:text-stone-100"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                        F. Elaboración:
+                      </label>
+                      <input
+                        type="month"
+                        value={reponerFechaElaboracion}
+                        onChange={(e) => setReponerFechaElaboracion(e.target.value)}
+                        className="w-full p-2 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                        F. Vencimiento:
+                      </label>
+                      {reponerSinVencimiento ? (
+                        <div className="p-2 bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg font-mono text-stone-500">
+                          Sin vencimiento
+                        </div>
+                      ) : (
+                        <input
+                          type="month"
+                          value={reponerFechaVencimiento}
+                          onChange={(e) => setReponerFechaVencimiento(e.target.value)}
+                          className="w-full p-2 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-amber-900 dark:text-amber-200"
+                        />
+                      )}
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 text-[11px] font-semibold text-stone-700 dark:text-stone-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={reponerSinVencimiento}
+                      onChange={(e) => {
+                        setReponerSinVencimiento(e.target.checked);
+                        if (e.target.checked) setReponerFechaVencimiento('');
+                      }}
+                      className="rounded border-stone-300 dark:border-stone-700 text-emerald-700"
+                    />
+                    <span>Sin fecha de vencimiento</span>
+                  </label>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-stone-100 dark:border-stone-800">
+                <button
+                  type="button"
+                  onClick={() => setReponiendoId(null)}
+                  className="px-3 py-1.5 border border-stone-300 dark:border-stone-700 rounded-lg text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800/70 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={cantidadReponer === '' || Number(cantidadReponer) <= 0}
+                  onClick={() => handleConfirmarReposicion(reponiendoId)}
+                  className="px-4 py-1.5 bg-emerald-800 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded-lg cursor-pointer"
+                >
+                  Confirmar Ingreso
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* MODAL: Nuevo Producto Fitosanitario / Fertilizante */}
       {isNewModalOpen && (
@@ -2865,17 +3221,199 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                 </div>
               </div>
 
+              {/* Gestor Multi-Lote FEFO */}
+              <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-800 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-stone-900 dark:text-stone-100">
+                      Gestión de Lotes y Vencimientos (FEFO)
+                    </div>
+                    <div className="text-[11px] text-stone-500 dark:text-stone-400">
+                      Si el producto tiene varios lotes con distinto vencimiento, adminístralos aquí para descuento automático FEFO.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const sinVencActual = formFito.sinVencimiento || !formFito.fechaVencimiento.trim();
+                      const baseList: LoteInsumoBodega[] =
+                        editingLotes.length > 0
+                          ? editingLotes.map((l, idx) =>
+                              idx === 0 && editingLotes.length === 1
+                                ? {
+                                    ...l,
+                                    codigoLote: formFito.lote.trim() || l.codigoLote,
+                                    fechaElaboracion: formFito.fechaElaboracion.trim() || undefined,
+                                    fechaVencimiento: sinVencActual ? undefined : formFito.fechaVencimiento.trim(),
+                                    sinVencimiento: sinVencActual,
+                                    stockActual: Math.max(0, roundAgroDecimal(Number(formFito.stockActual) || 0, 4)),
+                                  }
+                                : l
+                            )
+                          : [
+                              {
+                                id: `${editingInsumo.id}-lote-1`,
+                                codigoLote: formFito.lote.trim() || 'LOTE-BASE',
+                                fechaElaboracion: formFito.fechaElaboracion.trim() || undefined,
+                                fechaVencimiento: sinVencActual ? undefined : formFito.fechaVencimiento.trim(),
+                                sinVencimiento: sinVencActual,
+                                stockActual: Math.max(0, roundAgroDecimal(Number(formFito.stockActual) || 0, 4)),
+                              },
+                            ];
+                      const nuevo: LoteInsumoBodega = {
+                        id: `lot-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                        codigoLote: `LT-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${baseList.length + 1}`,
+                        fechaElaboracion: getCurrentYearMonth(),
+                        fechaVencimiento: '',
+                        sinVencimiento: false,
+                        stockActual: 0,
+                        fechaIngreso: new Date().toISOString().split('T')[0],
+                      };
+                      const nextLotes = [...baseList, nuevo];
+                      setEditingLotes(nextLotes);
+                    }}
+                    className="px-2.5 py-1 bg-emerald-800 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Nuevo Lote</span>
+                  </button>
+                </div>
+
+                {editingLotes.length > 1 && (
+                  <div className="space-y-2">
+                    {editingLotes.map((lot, idx) => {
+                      const vencido = !lot.sinVencimiento && lot.fechaVencimiento && (evaluarFefoProducto([{ ...editingInsumo, lotes: [lot] }], editingInsumo.id).lotesVencidosConStock.length > 0);
+                      const syncEditingLotes = (nextList: LoteInsumoBodega[]) => {
+                        setEditingLotes(nextList);
+                        const total = roundAgroDecimal(
+                          nextList.reduce((acc, x) => acc + (Number(x.stockActual) || 0), 0),
+                          4
+                        );
+                        const ordenados = ordenarLotesFefo(nextList, editingInsumo.id);
+                        const first = ordenados[0];
+                        setFormFito((prev) => ({
+                          ...prev,
+                          stockActual: total,
+                          lote: first?.codigoLote || prev.lote,
+                          sinVencimiento: first ? Boolean(first.sinVencimiento) : prev.sinVencimiento,
+                          fechaVencimiento: first && !first.sinVencimiento ? (first.fechaVencimiento || '') : '',
+                        }));
+                      };
+                      return (
+                        <div
+                          key={lot.id}
+                          className={`p-2 rounded-lg border grid grid-cols-1 sm:grid-cols-12 gap-2 items-center ${
+                            vencido
+                              ? 'bg-rose-50/70 dark:bg-rose-950/40 border-rose-300 dark:border-rose-800'
+                              : 'bg-white dark:bg-stone-900 border-stone-200 dark:border-stone-700'
+                          }`}
+                        >
+                          <div className="sm:col-span-3">
+                            <label className="block text-[10px] font-bold text-stone-500 mb-0.5">Código Lote:</label>
+                            <input
+                              type="text"
+                              value={lot.codigoLote}
+                              onChange={(e) => {
+                                const next = editingLotes.map((x, i) =>
+                                  i === idx ? { ...x, codigoLote: e.target.value } : x
+                                );
+                                syncEditingLotes(next);
+                              }}
+                              className="w-full p-1.5 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded font-mono text-[11px] dark:text-stone-100"
+                            />
+                          </div>
+                          <div className="sm:col-span-4">
+                            <label className="block text-[10px] font-bold text-stone-500 mb-0.5">Vencimiento:</label>
+                            <div className="flex items-center gap-1.5">
+                              {lot.sinVencimiento ? (
+                                <span className="text-[11px] font-mono text-stone-500">Sin venc.</span>
+                              ) : (
+                                <input
+                                  type="month"
+                                  value={toMonthValue(lot.fechaVencimiento)}
+                                  onChange={(e) => {
+                                    const next = editingLotes.map((x, i) =>
+                                      i === idx
+                                        ? { ...x, fechaVencimiento: e.target.value, sinVencimiento: false }
+                                        : x
+                                    );
+                                    syncEditingLotes(next);
+                                  }}
+                                  className="w-full p-1 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded font-mono text-[11px] dark:text-stone-100"
+                                />
+                              )}
+                              <label className="flex items-center gap-1 text-[10px] text-stone-500 cursor-pointer shrink-0">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(lot.sinVencimiento)}
+                                  onChange={(e) => {
+                                    const next = editingLotes.map((x, i) =>
+                                      i === idx
+                                        ? {
+                                            ...x,
+                                            sinVencimiento: e.target.checked,
+                                            fechaVencimiento: e.target.checked ? undefined : x.fechaVencimiento,
+                                          }
+                                        : x
+                                    );
+                                    syncEditingLotes(next);
+                                  }}
+                                />
+                                <span>N/A</span>
+                              </label>
+                            </div>
+                          </div>
+                          <div className="sm:col-span-3">
+                            <label className="block text-[10px] font-bold text-stone-500 mb-0.5">
+                              Stock ({formFito.unidad}):
+                            </label>
+                            <NumericInput
+                              step="any"
+                              min="0"
+                              value={lot.stockActual}
+                              onChangeNumber={(val) => {
+                                const next = editingLotes.map((x, i) =>
+                                  i === idx ? { ...x, stockActual: Math.max(0, val) } : x
+                                );
+                                syncEditingLotes(next);
+                              }}
+                              className="w-full p-1.5 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded font-mono font-bold text-[11px] tabular-nums dark:text-stone-100"
+                            />
+                          </div>
+                          <div className="sm:col-span-2 flex justify-end pt-3 sm:pt-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const remaining = editingLotes.filter((_, i) => i !== idx);
+                                syncEditingLotes(remaining);
+                              }}
+                              title="Depurar / eliminar este lote"
+                              className="p-1.5 text-stone-400 hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-lg cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               {/* Stock y Unidad */}
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Stock Actual:</label>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                    {editingLotes.length > 1 ? 'Stock Total (Suma Lotes):' : 'Stock Actual:'}
+                  </label>
                   <NumericInput
                     step="any"
                     min="0"
                     value={formFito.stockActual}
                     onValueChange={(val) => setFormFito({ ...formFito, stockActual: val })}
                     placeholder="ej. 2,985"
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-emerald-950 dark:text-emerald-100 tabular-nums"
+                    disabled={editingLotes.length > 1}
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-emerald-950 dark:text-emerald-100 tabular-nums disabled:opacity-75"
                     required
                   />
                 </div>

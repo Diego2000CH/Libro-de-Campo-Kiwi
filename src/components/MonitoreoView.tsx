@@ -449,6 +449,7 @@ export const MonitoreoView: React.FC<MonitoreoViewProps> = ({
           onDeductInsumoStock={onDeductInsumoStock}
           clima={clima}
           eventualidades={eventualidades}
+          explotacion={explotacion}
           activeUserName={activeUserName}
           canEdit={canEdit}
         />

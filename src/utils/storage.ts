@@ -313,8 +313,9 @@ export const PREFORMED_BPA_TEMPLATE_ITEMS: Omit<ItemAuditoriaBPA, 'estado'>[] = 
     codigo: '03.4',
     seccion: '03. Seguridad Laboral, Higiene & Prevención Psa',
     requisito: 'Protocolo activo de bioseguridad y desinfección de tijeras, serruchos y calzado entre cuarteles (Psa).',
-    criterioCumplimiento: 'Uso de amonio cuaternario o alcohol en poda/raleo y sellado inmediato de cortes gruesos.',
+    criterioCumplimiento: 'Uso de permanganato de potasio, amonio cuaternario o alcohol en poda/raleo y sellado inmediato de cortes gruesos (ej. Podastik Max).',
     criticidad: 'Mayor',
+    autoCheckKey: 'auto_bioseguridad',
   },
   // 04. Manejo de Envases, Residuos & Punto Limpio
   {
@@ -453,6 +454,9 @@ export function normalizePlanillaBpa(raw?: PlanillaAuditoriaBPA | null): Planill
       bioseguridadLogs: safeBio,
     };
   }
+  const templateAutoKeyById = new Map(
+    PREFORMED_BPA_TEMPLATE_ITEMS.filter((t) => Boolean(t.autoCheckKey)).map((t) => [t.id, t.autoCheckKey!])
+  );
   return {
     id: raw.id || `bpa-${Date.now()}`,
     titulo: raw.titulo || 'Planilla Oficial de Autoevaluación BPA / GlobalG.A.P. IFA v6',
@@ -462,11 +466,21 @@ export function normalizePlanillaBpa(raw?: PlanillaAuditoriaBPA | null): Planill
     fechaUltimaRevision: raw.fechaUltimaRevision || new Date().toISOString().split('T')[0],
     auditorResponsable: raw.auditorResponsable || '',
     notasGenerales: raw.notasGenerales || '',
-    items: raw.items.map((it) => ({
-      ...it,
-      estado: it.estado || 'pendiente',
-      criticidad: it.criticidad || 'Mayor',
-    })),
+    items: raw.items.map((it) => {
+      const inferredAutoKey =
+        it.autoCheckKey ||
+        templateAutoKeyById.get(it.id) ||
+        (it.codigo === '03.4' ||
+        (/bioseguridad|desinfecci[oó]n/i.test(it.requisito || '') && /psa|tijera|herramienta/i.test(it.requisito || ''))
+          ? 'auto_bioseguridad'
+          : undefined);
+      return {
+        ...it,
+        estado: it.estado || 'pendiente',
+        criticidad: it.criticidad || 'Mayor',
+        ...(inferredAutoKey ? { autoCheckKey: inferredAutoKey } : {}),
+      };
+    }),
     focosPsa: safeFocos,
     bioseguridadLogs: safeBio,
   };

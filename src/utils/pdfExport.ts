@@ -6,9 +6,12 @@ import {
   ControlHeladaRegistro,
   EventualidadHuerto,
   ExplotacionAgricola,
+  FocoPsaRegistro,
   InsumoInventario,
   MaquinariaEquipo,
   OrdenTrabajoFitosanitaria,
+  Parcela,
+  RegistroDesinfeccionHuerto,
   RegistroExtraccionPozo,
   RegistroLabor,
   RegistroMantencionMaquinaria,
@@ -28,6 +31,11 @@ import {
   calcularDosisPorCargaEstanque,
   getOrdenProductosMezcla,
 } from './mezclaNebulizador';
+import {
+  formatResumenLotesConsumidos,
+  getLotesEfectivosInsumo,
+  ordenarLotesFefo,
+} from './fefoInventario';
 
 export type PdfSectionKey =
   | 'cuarteles'
@@ -43,6 +51,7 @@ export type PdfSectionKey =
   | 'fenologia'
   | 'reproductivo'
   | 'cosecha'
+  | 'sanidad_psa'
   | 'laboratorio_bpa'
   | 'tareas_temporadas';
 
@@ -193,6 +202,13 @@ export const PDF_SECTIONS_META: PdfSectionMeta[] = [
       (d.muestreosMadurez?.length || 0) +
       (d.cosechasLote?.length || 0) +
       (d.liquidacionesPacking?.length || 0),
+  },
+  {
+    key: 'sanidad_psa',
+    label: 'Sanidad Psa & Bitácora Bioseguridad',
+    description: 'Matriz de incidencia Psa por cuartel, registro de focos y desinfección de tijeras/equipos (SAG / GlobalGAP).',
+    countResolver: (d) =>
+      (d.planillaBpa?.focosPsa?.length || 0) + (d.planillaBpa?.bioseguridadLogs?.length || 0),
   },
   {
     key: 'laboratorio_bpa',
@@ -554,7 +570,25 @@ function renderBodegaFitoSection(
               .join(' · ') || '—'
           : str(item.ingredienteActivo || item.especificacionTecnica);
 
-      const sagLote = `${str(item.numeroRegistroSAG, 'S/R')}\nLote: ${str(item.lote)}\nFab: ${str(item.fabricante)}`;
+      const lotesFefo = ordenarLotesFefo(getLotesEfectivosInsumo(item), item.id);
+      const lotesResumen =
+        lotesFefo.length > 1 || lotesFefo.some((l) => l.vencido)
+          ? lotesFefo
+              .map(
+                (l) =>
+                  `${l.codigoLote} (${num(l.stockActual, 2)}${
+                    l.vencido
+                      ? ' [VENCIDO]'
+                      : l.sinVencimiento
+                      ? ''
+                      : ` · V:${formatProductDateLabel(l.fechaVencimiento)}`
+                  })`
+              )
+              .join('; ')
+          : str(item.lote);
+      const sagLote = `${str(item.numeroRegistroSAG, 'S/R')}\n${
+        lotesFefo.length > 1 ? 'Lotes FEFO' : 'Lote'
+      }: ${lotesResumen}\nFab: ${str(item.fabricante)}`;
       const bajoMin = (item.stockMinimo || 0) > 0 && item.stockActual <= item.stockMinimo;
       const stockTxt = `${num(item.stockActual, 2)} ${item.unidad}\nMín: ${num(
         item.stockMinimo,
@@ -567,7 +601,10 @@ function renderBodegaFitoSection(
       const vencTxt = isProductoSinVencimiento(item)
         ? 'Sin vencimiento'
         : formatProductDateLabel(item.fechaVencimiento, 'Sin vencimiento');
-      const fechasTxt = `Fab: ${formatProductDateLabel(item.fechaElaboracion)}\nVenc: ${vencTxt}`;
+      const tieneLoteVencido = lotesFefo.some((l) => l.vencido && l.stockActual > 0);
+      const fechasTxt = `Fab: ${formatProductDateLabel(item.fechaElaboracion)}\nVenc: ${vencTxt}${
+        tieneLoteVencido ? '\n[LOTE VENCIDO]' : ''
+      }`;
     const destinosTxt = (item.destinosUso?.length ? item.destinosUso : ['kiwi'])
       .map((d) => DESTINO_LABEL[d] || d)
       .join(', ');
@@ -1120,13 +1157,18 @@ function renderOrdenesSection(
 
     const productosOrdenados = getOrdenProductosMezcla(o);
     const prods = productosOrdenados
-      .map(
-        (p, idx) =>
-          `${p.ordenMezcla || idx + 1}° ${p.nombreInsumo}${p.ingredienteActivoOComposicion ? ` [${p.ingredienteActivoOComposicion}]` : ''} (${p.numeroRegistroSAG || 'S/R'}): ${num(
-            p.dosisPorHa,
-            2
-          )} ${p.unidad}/ha -> Total ${num(p.totalProductoRequerido, 2)} ${p.unidad}`
-      )
+      .map((p, idx) => {
+        const loteFefo =
+          p.lotesConsumidos && p.lotesConsumidos.length > 0
+            ? ` · Lote FEFO: ${formatResumenLotesConsumidos(p.lotesConsumidos)}`
+            : p.loteAsignado
+            ? ` · Lote FEFO: ${p.loteAsignado}`
+            : '';
+        return `${p.ordenMezcla || idx + 1}° ${p.nombreInsumo}${p.ingredienteActivoOComposicion ? ` [${p.ingredienteActivoOComposicion}]` : ''} (${p.numeroRegistroSAG || 'S/R'}): ${num(
+          p.dosisPorHa,
+          2
+        )} ${p.unidad}/ha -> Total ${num(p.totalProductoRequerido, 2)} ${p.unidad}${loteFefo}`;
+      })
       .join('\n');
 
     const totalAguaL =
@@ -1192,6 +1234,11 @@ function renderLaboresSection(
   const body = labores.map((l) => {
     const prodParts = [
       l.nombreInsumo || '',
+      l.lotesConsumidos && l.lotesConsumidos.length > 0
+        ? `Lote FEFO: ${formatResumenLotesConsumidos(l.lotesConsumidos)}`
+        : l.loteAsignado
+        ? `Lote FEFO: ${l.loteAsignado}`
+        : '',
       l.ingredienteActivo ? `Ing. Activo: ${l.ingredienteActivo}` : '',
       l.composicionQuimica ? `Comp: ${l.composicionQuimica}` : '',
     ].filter(Boolean);
@@ -1857,6 +1904,143 @@ function renderLaboratorioBpaSection(doc: jsPDF, startY: number, data: Partial<A
   return y;
 }
 
+const SINTOMA_PSA_PDF: Record<string, string> = {
+  exudado_rojo: 'Exudado bacteriano rojizo',
+  exudado_blanco: 'Exudado blanco / lechoso',
+  cancro_tronco: 'Cancro en tronco / brazo',
+  tizon_floral: 'Tizón de yema / botón floral',
+  muerte_regresiva: 'Muerte regresiva de brote / cargador',
+  mancha_foliar: 'Mancha angular foliar con halo',
+};
+
+const ESTADO_FOCO_PSA_PDF: Record<string, string> = {
+  activo: 'Foco Activo',
+  en_tratamiento: 'En Tratamiento',
+  controlado: 'Controlado / Sellado',
+  erradicado: 'Erradicado',
+};
+
+function renderPsaBioseguridadSection(
+  doc: jsPDF,
+  startY: number,
+  focos: FocoPsaRegistro[],
+  logs: RegistroDesinfeccionHuerto[],
+  parcelas: Parcela[] = []
+): number {
+  let y = startY;
+
+  if (parcelas.length > 0) {
+    y = drawSectionBanner(
+      doc,
+      y,
+      'MATRIZ DE INCIDENCIA PSA POR CUARTEL (PSEUDOMONAS SYRINGAE PV. ACTINIDIAE)',
+      `${parcelas.length} cuarteles`,
+      [159, 18, 57]
+    );
+    y = renderTable(
+      doc,
+      y,
+      ['Cuartel', 'Variedad / Cond.', 'Sup. (ha)', 'Plantas Est.', 'Focos Activos', 'En Tratam.', 'Controlados', '% Incidencia'],
+      parcelas.map((p) => {
+        const focosP = focos.filter((f) => f.parcelaId === p.id);
+        const activos = focosP.filter((f) => f.estado === 'activo').length;
+        const tratam = focosP.filter((f) => f.estado === 'en_tratamiento').length;
+        const control = focosP.filter(
+          (f) => f.estado === 'controlado' || f.estado === 'erradicado'
+        ).length;
+        const plantasEst = p.plantasPorHa
+          ? Math.max(1, Math.round(p.plantasPorHa * (p.superficieHa || 1)))
+          : Math.max(1, Math.round((p.superficieHa || 1) * 555));
+        const inc = (((activos + tratam) / plantasEst) * 100).toFixed(2);
+        return [
+          p.nombre,
+          `${p.variedad} · ${p.sistemaConduccion}`,
+          num(p.superficieHa, 2),
+          `${plantasEst.toLocaleString('es-CL')}${p.plantasPorHa ? '' : ' est.'}`,
+          `${activos}`,
+          `${tratam}`,
+          `${control}`,
+          `${inc}%`,
+        ];
+      }),
+      'Sin cuarteles configurados.',
+      [159, 18, 57]
+    );
+  }
+
+  y = drawSectionBanner(
+    doc,
+    y,
+    'REGISTRO OFICIAL DE FOCOS PSA (CIRUGÍA, SELLADO & SEGUIMIENTO)',
+    `${focos.length} focos`,
+    [159, 18, 57]
+  );
+  y = renderTable(
+    doc,
+    y,
+    ['Fecha', 'Cuartel', 'Hilera / Planta', 'Síntoma Detectado', 'Severidad', 'Estado', 'Acción & Producto Utilizado', 'Resp. & Obs.'],
+    focos.map((f) => [
+      f.fecha,
+      f.parcelaNombre,
+      `H: ${str(f.hilera, 'S/I')} · P: ${str(f.plantaNumero, 'Gral.')}`,
+      SINTOMA_PSA_PDF[f.sintoma] || f.sintoma,
+      f.severidad,
+      ESTADO_FOCO_PSA_PDF[f.estado] || f.estado,
+      `${str(f.accionRealizada)}${f.productoUtilizado ? `\nProd: ${f.productoUtilizado}` : ''}`,
+      `${str(f.responsable)}${f.observaciones ? `\n${f.observaciones}` : ''}`,
+    ]),
+    'Sin focos Psa registrados a la fecha.',
+    [159, 18, 57]
+  );
+
+  y = drawSectionBanner(
+    doc,
+    y,
+    'BITÁCORA DE BIOSEGURIDAD Y DESINFECCIÓN DE HERRAMIENTAS (SAG / GLOBALGAP)',
+    `${logs.length} registros`,
+    [6, 78, 59]
+  );
+  y = renderTable(
+    doc,
+    y,
+    ['Fecha / Hora', 'Elemento Desinfectado', 'Desinfectante & Dilución', 'Consumo Bodega', 'Tránsito Cuarteles', 'Operador / Cuadrilla', 'Protocolo & Obs.'],
+    logs.map((l) => [
+      `${l.fecha}${l.hora ? `\n${l.hora}` : ''}`,
+      l.elemento,
+      `${l.productoNombre}\n${str(l.dilucionConcentracion, 'Según etiqueta')}`,
+      l.cantidadConsumida ? `${num(l.cantidadConsumida, 2)} ${str(l.unidad, '')}` : '—',
+      l.cuartelOrigen || l.cuartelDestino
+        ? `${str(l.cuartelOrigen, 'Ingreso')} -> ${str(l.cuartelDestino, 'General')}`
+        : 'Predio General',
+      str(l.cuadrillaOperador),
+      `${l.conformeProtocolo !== false ? 'CONFORME' : 'OBSERVADO'}${l.observaciones ? `\n${l.observaciones}` : ''}`,
+    ]),
+    'Sin registros de bioseguridad y desinfección.',
+    [6, 78, 59]
+  );
+
+  return y;
+}
+
+export function exportPsaBioseguridadPDF(
+  focos: FocoPsaRegistro[],
+  logs: RegistroDesinfeccionHuerto[],
+  parcelas: Parcela[] = [],
+  explotacion?: ExplotacionAgricola
+): void {
+  const doc = createLandscapeDoc();
+  const startY = drawDocumentHeader(
+    doc,
+    'REGISTRO OFICIAL DE VIGILANCIA PSA Y BIOSEGURIDAD',
+    'Control de Pseudomonas syringae pv. actinidiae (Psa) & Bitácora de Desinfección de Herramientas (Normativa SAG / GlobalGAP)',
+    explotacion,
+    `${focos.length} focos Psa · ${logs.length} desinfecciones`
+  );
+  renderPsaBioseguridadSection(doc, startY, focos, logs, parcelas);
+  applyFooters(doc, explotacion?.nombreFundo || 'Vigilancia Psa y Bioseguridad');
+  doc.save(`psa_bioseguridad_${sanitizeFileName(explotacion?.nombreFundo || 'huerto')}.pdf`);
+}
+
 function renderTareasTemporadasSection(doc: jsPDF, startY: number, data: Partial<AppStateData>): number {
   let y = startY;
   const tareas = data.tareasHuerto || [];
@@ -2423,10 +2607,16 @@ export function exportOrdenIndividualPDF(
 
     const notaTanque = p.instruccionTanque ? `\nNota: ${p.instruccionTanque}` : '';
     const formTxt = p.tipoFormulacion ? `\n[${p.tipoFormulacion}]` : '';
+    const loteFefoTxt =
+      p.lotesConsumidos && p.lotesConsumidos.length > 0
+        ? `\nLote FEFO: ${formatResumenLotesConsumidos(p.lotesConsumidos)}`
+        : p.loteAsignado
+        ? `\nLote FEFO: ${p.loteAsignado}`
+        : '';
 
     return [
       paso,
-      `${p.nombreInsumo}${formTxt}${notaTanque}`,
+      `${p.nombreInsumo}${formTxt}${notaTanque}${loteFefoTxt}`,
       `${str(p.ingredienteActivoOComposicion, 'N/A')}\n${str(p.numeroRegistroSAG, 'SAG')}`,
       `${num(p.dosisPorHa, 3)} ${p.unidad}/ha`,
       estTxt,
@@ -2805,6 +2995,15 @@ export function exportLibroCompletoPDF(
         break;
       case 'cosecha':
         y = renderCosechaSection(doc, y, data);
+        break;
+      case 'sanidad_psa':
+        y = renderPsaBioseguridadSection(
+          doc,
+          y,
+          data.planillaBpa?.focosPsa || [],
+          data.planillaBpa?.bioseguridadLogs || [],
+          data.parcelas || []
+        );
         break;
       case 'laboratorio_bpa':
         y = renderLaboratorioBpaSection(doc, y, data);

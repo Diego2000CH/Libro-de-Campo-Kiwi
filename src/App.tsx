@@ -104,6 +104,21 @@ import {
   enrichRecordsViaServerBatch,
   RetroactiveEnrichResult,
 } from './utils/agroquimicosCatalogo';
+import {
+  clearPendingOfflineQueue,
+  detectStateDiffChanges,
+  loadOfflineBaseState,
+  loadPendingSyncQueue,
+  mergeStatesThreeWay,
+  PendingSyncChange,
+  saveOfflineBaseState,
+  savePendingSyncQueue,
+} from './utils/offlineSyncMerge';
+import {
+  aplicarDeduccionFefoInventario,
+  construirPlanesDeduccionFefo,
+  revertirDeduccionFefoInventario,
+} from './utils/fefoInventario';
 import { 
   ExplotacionAgricola, 
   Parcela, 
@@ -249,7 +264,15 @@ export default function App() {
   const [planillaBpa, setPlanillaBpa] = useState<PlanillaAuditoriaBPA>(getStoredPlanillaBpa);
   const [tareasHuerto, setTareasHuerto] = useState<TareaAgronomica[]>(getStoredTareasHuerto);
   const [resumenesTemporada, setResumenesTemporada] = useState<ResumenTemporada[]>(getStoredResumenesTemporada);
-  const [pendingOfflineSync, setPendingOfflineSync] = useState<boolean>(false);
+  const [pendingOfflineQueue, setPendingOfflineQueue] = useState<PendingSyncChange[]>(() =>
+    loadPendingSyncQueue()
+  );
+  const [pendingOfflineSync, setPendingOfflineSync] = useState<boolean>(
+    () => loadPendingSyncQueue().length > 0
+  );
+  const pendingOfflineQueueRef = useRef<PendingSyncChange[]>(pendingOfflineQueue);
+  pendingOfflineQueueRef.current = pendingOfflineQueue;
+  const offlineBaseStateRef = useRef<AppStateData | null>(loadOfflineBaseState());
 
   // Estado de Sesión / Autenticación de Usuario
   const [currentUser, setCurrentUser] = useState<UsuarioPredio | null>(() => {
@@ -434,6 +457,65 @@ export default function App() {
     if (Array.isArray(d.resumenesTemporada)) setResumenesTemporada(d.resumenesTemporada);
   };
 
+  const buildFullStateFnRef = useRef(buildFullStateData);
+  buildFullStateFnRef.current = buildFullStateData;
+
+  const refreshPendingQueue = (localSnapshot: AppStateData): PendingSyncChange[] => {
+    if (!offlineBaseStateRef.current) {
+      offlineBaseStateRef.current = localSnapshot;
+      saveOfflineBaseState(localSnapshot);
+      setPendingOfflineQueue([]);
+      clearPendingOfflineQueue();
+      setPendingOfflineSync(false);
+      return [];
+    }
+    const queue = detectStateDiffChanges(
+      offlineBaseStateRef.current,
+      localSnapshot,
+      currentUserRef.current?.nombre
+    );
+    pendingOfflineQueueRef.current = queue;
+    setPendingOfflineQueue(queue);
+    savePendingSyncQueue(queue);
+    setPendingOfflineSync(queue.length > 0);
+    return queue;
+  };
+
+  const markCloudSyncedBase = (syncedState: AppStateData) => {
+    offlineBaseStateRef.current = syncedState;
+    saveOfflineBaseState(syncedState);
+    pendingOfflineQueueRef.current = [];
+    setPendingOfflineQueue([]);
+    clearPendingOfflineQueue();
+    setPendingOfflineSync(false);
+  };
+
+  const fetchLatestRemoteState = async (): Promise<AppStateData | null> => {
+    const currentFbUser = auth.currentUser || firebaseUser;
+    if (currentFbUser) {
+      try {
+        const token = await currentFbUser.getIdToken();
+        const [sharedFirestoreState, sqlRes] = await Promise.all([
+          loadSharedOrchardFromFirestore().catch(() => null),
+          fetch('/api/orchard/state', {
+            headers: { Authorization: `Bearer ${token}` },
+          })
+            .then(async (r) => (r.ok ? r.json().catch(() => null) : null))
+            .catch(() => null),
+        ]);
+        const sqlState =
+          sqlRes?.snapshot && typeof sqlRes.snapshot === 'object'
+            ? (sqlRes.snapshot as AppStateData)
+            : null;
+        return pickNewestState(sharedFirestoreState, sqlState);
+      } catch {
+        return null;
+      }
+    }
+    const cloudRes = await loadDataFromCloud().catch(() => ({ data: null }));
+    return cloudRes?.data && cloudRes.data.explotacion ? cloudRes.data : null;
+  };
+
   const translateFirebaseAuthError = (err: unknown): string => {
     const code = (err as { code?: string })?.code || '';
     if (code === 'auth/unauthorized-domain') {
@@ -563,7 +645,7 @@ export default function App() {
       if (!mapsApiKey) {
         void fetchMapsClientConfig(4);
       }
-      if (pendingOfflineSync) {
+      if (pendingOfflineSync || pendingOfflineQueueRef.current.length > 0) {
         void handleForceSync();
       }
     };
@@ -779,15 +861,46 @@ export default function App() {
             ]);
           }
 
+          let stateToApply = cleanRemoteState;
+          let hadPendingOfflineChanges = false;
+          if (pendingOfflineQueueRef.current.length > 0 && userCanWriteShared) {
+            const localPendingSnapshot = await loadDataFromDeviceStorage().catch(() => null);
+            if (localPendingSnapshot && localPendingSnapshot.explotacion) {
+              stateToApply = mergeStatesThreeWay(
+                offlineBaseStateRef.current || cleanRemoteState,
+                localPendingSnapshot,
+                cleanRemoteState,
+                { canManageUsers: isAdminUser(accessResolution.user) }
+              );
+              hadPendingOfflineChanges =
+                toComparableStateJson(stateToApply) !== toComparableStateJson(cleanRemoteState);
+            }
+          }
+
+          if (hadPendingOfflineChanges) {
+            await Promise.allSettled([
+              saveSharedOrchardToFirestore(user, stateToApply),
+              fetch('/api/orchard/state', {
+                method: 'PUT',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({ stateData: stateToApply }),
+              }),
+            ]);
+          }
+
           remoteHydratedRef.current = true;
-          const serialized = JSON.stringify(cleanRemoteState);
+          const serialized = JSON.stringify(stateToApply);
           lastSyncedPayloadRef.current = serialized;
-          lastSyncedComparableRef.current = toComparableStateJson(cleanRemoteState);
+          lastSyncedComparableRef.current = toComparableStateJson(stateToApply);
           if (isLoadedInitiallyRef.current) {
             skipNextRemoteSaveRef.current = true;
           }
-          applyHydratedState(cleanRemoteState);
-          saveDataToLocalStorage(cleanRemoteState);
+          applyHydratedState(stateToApply);
+          saveDataToLocalStorage(stateToApply);
+          markCloudSyncedBase(stateToApply);
           setSyncState('synced');
           setLastSyncTime(
             new Date().toLocaleTimeString('es-CL', {
@@ -816,6 +929,7 @@ export default function App() {
               body: JSON.stringify({ stateData: seedState }),
             }),
           ]);
+          markCloudSyncedBase(seedState);
           setSyncState('synced');
         }
 
@@ -830,6 +944,65 @@ export default function App() {
             ) {
               return;
             }
+
+            const currentLocal = buildFullStateFnRef.current();
+            const localChanges = offlineBaseStateRef.current
+              ? detectStateDiffChanges(
+                  offlineBaseStateRef.current,
+                  currentLocal,
+                  currentUserRef.current?.nombre
+                )
+              : pendingOfflineQueueRef.current;
+
+            const hasLocalUnpushed =
+              (localChanges.length > 0 || pendingOfflineQueueRef.current.length > 0) &&
+              canEditAppData(currentUserRef.current);
+
+            if (hasLocalUnpushed) {
+              const merged = mergeStatesThreeWay(
+                offlineBaseStateRef.current,
+                currentLocal,
+                incomingState,
+                { canManageUsers: isAdminUser(currentUserRef.current) }
+              );
+              offlineBaseStateRef.current = incomingState;
+              saveOfflineBaseState(incomingState);
+
+              if (toComparableStateJson(merged) !== toComparableStateJson(currentLocal)) {
+                if (isLoadedInitiallyRef.current) {
+                  skipNextRemoteSaveRef.current = true;
+                }
+                applyHydratedState(merged);
+              }
+              saveDataToLocalStorage(merged);
+              const nextQueue = refreshPendingQueue(merged);
+
+              if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+                void persistAllTargets(merged).then((status) => {
+                  if (!isMounted) return;
+                  if (status === 'synced') {
+                    markCloudSyncedBase(merged);
+                    setSyncState('synced');
+                    setLastSyncTime(
+                      new Date().toLocaleTimeString('es-CL', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                      })
+                    );
+                  } else {
+                    setSyncState(status);
+                    if (nextQueue.length > 0) {
+                      setPendingOfflineSync(true);
+                    }
+                  }
+                });
+              } else {
+                setSyncState('offline');
+              }
+              return;
+            }
+
             remoteHydratedRef.current = true;
             lastSyncedPayloadRef.current = incomingSerialized;
             lastSyncedComparableRef.current = incomingComparable;
@@ -838,6 +1011,7 @@ export default function App() {
             }
             applyHydratedState(incomingState);
             saveDataToLocalStorage(incomingState);
+            markCloudSyncedBase(incomingState);
             setSyncState('synced');
             setLastSyncTime(
               new Date().toLocaleTimeString('es-CL', {
@@ -938,19 +1112,36 @@ export default function App() {
           } catch (e) {}
 
           const d = cloudCleanNeeded ? stripDemoRecords(result.data) : result.data;
-          lastSyncedPayloadRef.current = JSON.stringify(d);
-          lastSyncedComparableRef.current = toComparableStateJson(d);
+          let finalJsonBinState = d;
+          if (pendingOfflineQueueRef.current.length > 0 && result.source === 'cloud') {
+            const localSnap = await loadDataFromDeviceStorage().catch(() => null);
+            if (localSnap && localSnap.explotacion) {
+              finalJsonBinState = mergeStatesThreeWay(
+                offlineBaseStateRef.current || d,
+                localSnap,
+                d,
+                { canManageUsers: isAdminUser(currentUserRef.current) }
+              );
+              void saveDataToCloud(finalJsonBinState);
+            }
+          }
+
+          lastSyncedPayloadRef.current = JSON.stringify(finalJsonBinState);
+          lastSyncedComparableRef.current = toComparableStateJson(finalJsonBinState);
           if (isLoadedInitiallyRef.current) {
             skipNextRemoteSaveRef.current = true;
           }
-          applyHydratedState(d);
+          applyHydratedState(finalJsonBinState);
+          if (result.source === 'cloud') {
+            markCloudSyncedBase(finalJsonBinState);
+          }
 
           if (cloudCleanNeeded) {
             cleanDemoSectoresRiego();
             try {
               localStorage.setItem('huerto_real_cloud_cleaned_v2', 'true');
             } catch (e) {}
-            void saveDataToCloud(d);
+            void saveDataToCloud(finalJsonBinState);
           }
 
           setSyncState(result.source === 'cloud' ? 'synced' : result.error ? 'error' : 'synced');
@@ -985,6 +1176,7 @@ export default function App() {
     }
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      refreshPendingQueue(fullData);
       setPendingOfflineSync(true);
       return 'offline';
     }
@@ -1021,12 +1213,19 @@ export default function App() {
       void saveDataToCloud(fullData).catch(() => false);
 
       const results = await Promise.all(sharedTasks);
-      return results.some(Boolean) ? 'synced' : 'error';
+      const ok = results.some(Boolean);
+      if (!ok) {
+        refreshPendingQueue(fullData);
+      }
+      return ok ? 'synced' : 'error';
     }
 
     const jsonBinOk = await saveDataToCloud(fullData)
       .then((r) => r.success)
       .catch(() => false);
+    if (!jsonBinOk) {
+      refreshPendingQueue(fullData);
+    }
     return jsonBinOk ? 'synced' : 'error';
   };
 
@@ -1037,6 +1236,11 @@ export default function App() {
     if (isFirstSyncRef.current) {
       isFirstSyncRef.current = false;
       skipNextRemoteSaveRef.current = false;
+      if (!offlineBaseStateRef.current) {
+        const initialSnap = buildFullStateFnRef.current();
+        offlineBaseStateRef.current = initialSnap;
+        saveOfflineBaseState(initialSnap);
+      }
       return;
     }
     if (skipNextRemoteSaveRef.current) {
@@ -1047,9 +1251,23 @@ export default function App() {
     setSyncState(typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'saving');
     const timer = setTimeout(async () => {
       const fullData = buildFullStateData();
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        refreshPendingQueue(fullData);
+        saveDataToLocalStorage(fullData);
+        setPendingOfflineSync(true);
+        setSyncState('offline');
+        return;
+      }
+
+      if (pendingOfflineQueueRef.current.length > 0) {
+        await handleForceSync();
+        return;
+      }
+
       const status = await persistAllTargets(fullData);
       setSyncState(status);
       if (status === 'synced') {
+        markCloudSyncedBase(fullData);
         setLastSyncTime(new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       }
     }, 800);
@@ -1394,15 +1612,45 @@ export default function App() {
     };
   }, [isLoadedInitially]);
 
-  // Forzar sincronización manual
+  // Forzar sincronización manual con fusión granular en 3 vías (sin sobrescribir otros usuarios)
   const handleForceSync = async () => {
-    setSyncState(typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'saving');
-    const fullData = buildFullStateData();
-    const status = await persistAllTargets(fullData);
+    const localSnapshot = buildFullStateFnRef.current();
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      refreshPendingQueue(localSnapshot);
+      saveDataToLocalStorage(localSnapshot);
+      setSyncState('offline');
+      return;
+    }
+
+    setSyncState('saving');
+    let targetState = localSnapshot;
+    const hadPending =
+      pendingOfflineQueueRef.current.length > 0 || pendingOfflineSync;
+
+    if (hadPending && canEditAppData(currentUserRef.current)) {
+      const latestRemote = await fetchLatestRemoteState();
+      if (latestRemote && latestRemote.explotacion) {
+        const merged = mergeStatesThreeWay(
+          offlineBaseStateRef.current,
+          localSnapshot,
+          latestRemote,
+          { canManageUsers: isAdminUser(currentUserRef.current) }
+        );
+        if (toComparableStateJson(merged) !== toComparableStateJson(localSnapshot)) {
+          skipNextRemoteSaveRef.current = true;
+          applyHydratedState(merged);
+        }
+        targetState = merged;
+      }
+    }
+
+    const status = await persistAllTargets(targetState);
     setSyncState(status);
     if (status === 'synced') {
-      setPendingOfflineSync(false);
+      markCloudSyncedBase(targetState);
       setLastSyncTime(new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+    } else {
+      refreshPendingQueue(targetState);
     }
   };
 
@@ -1563,28 +1811,49 @@ export default function App() {
     }
   };
 
-  // Manejo de Órdenes (Fitosanitarias y Entregas Bodega Riego/Materiales) con DESCUENTO AUTOMÁTICO DE BODEGA
+  // Manejo de Órdenes (Fitosanitarias y Entregas Bodega Riego/Materiales) con DESCUENTO AUTOMÁTICO FEFO DE BODEGA
   const handleAddOrden = (nuevaOrden: OrdenTrabajoFitosanitaria) => {
-    // 1. Recopilar y sumar todos los productos que deben descontarse de bodega
-    const cantidadesPorInsumo = new Map<string, number>();
+    const reqs: Array<{ insumoId: string; cantidad: number }> = [];
 
     if (nuevaOrden.productos && nuevaOrden.productos.length > 0) {
       for (const prod of nuevaOrden.productos) {
         if (prod.insumoId && prod.totalProductoRequerido > 0) {
-          cantidadesPorInsumo.set(
-            prod.insumoId,
-            roundAgroDecimal((cantidadesPorInsumo.get(prod.insumoId) || 0) + prod.totalProductoRequerido, 4)
-          );
+          reqs.push({
+            insumoId: prod.insumoId,
+            cantidad: roundAgroDecimal(prod.totalProductoRequerido, 4),
+          });
         }
       }
     } else if (nuevaOrden.insumoId && nuevaOrden.totalProductoRequerido > 0) {
-      cantidadesPorInsumo.set(
-        nuevaOrden.insumoId,
-        roundAgroDecimal(nuevaOrden.totalProductoRequerido, 4)
-      );
+      reqs.push({
+        insumoId: nuevaOrden.insumoId,
+        cantidad: roundAgroDecimal(nuevaOrden.totalProductoRequerido, 4),
+      });
     }
 
-    if (cantidadesPorInsumo.size > 0) {
+    let lotesAplicados =
+      nuevaOrden.lotesConsumidos && nuevaOrden.lotesConsumidos.length > 0
+        ? nuevaOrden.lotesConsumidos
+        : undefined;
+
+    if (!lotesAplicados && reqs.length > 0) {
+      const plan = construirPlanesDeduccionFefo(inventario, reqs);
+      if (plan.lotesConsumidosTotales.length > 0) {
+        lotesAplicados = plan.lotesConsumidosTotales;
+      }
+    }
+
+    if (lotesAplicados && lotesAplicados.length > 0) {
+      const refs = lotesAplicados;
+      setInventario((prev) => aplicarDeduccionFefoInventario(prev, refs));
+    } else if (reqs.length > 0) {
+      const cantidadesPorInsumo = new Map<string, number>();
+      for (const r of reqs) {
+        cantidadesPorInsumo.set(
+          r.insumoId,
+          roundAgroDecimal((cantidadesPorInsumo.get(r.insumoId) || 0) + r.cantidad, 4)
+        );
+      }
       setInventario((prev) =>
         prev.map((item) => {
           const cantidad = cantidadesPorInsumo.get(item.id);
@@ -1601,12 +1870,12 @@ export default function App() {
       );
     }
 
-    // 2. Guardar orden con marca de stock descontado cuando corresponda
-    const tieneDescuento = cantidadesPorInsumo.size > 0;
+    const tieneDescuento = reqs.length > 0 || Boolean(lotesAplicados && lotesAplicados.length > 0);
     const ordenConDescuento: OrdenTrabajoFitosanitaria = {
       ...nuevaOrden,
       descontadoInventario: tieneDescuento,
-      fechaDescuentoBodega: tieneDescuento ? new Date().toISOString().split('T')[0] : undefined
+      fechaDescuentoBodega: tieneDescuento ? new Date().toISOString().split('T')[0] : undefined,
+      lotesConsumidos: lotesAplicados,
     };
 
     setOrdenesTrabajo((prev) => [ordenConDescuento, ...prev]);
@@ -1614,46 +1883,51 @@ export default function App() {
 
   const handleDeleteOrden = (id: string) => {
     const target = ordenesTrabajo.find((o) => o.id === id);
-    if (target && target.tipoOrden === 'entrega_material_riego' && target.descontadoInventario) {
-      const cantidadesAReponer = new Map<string, number>();
-      if (target.productos && target.productos.length > 0) {
-        for (const prod of target.productos) {
-          if (prod.insumoId && prod.totalProductoRequerido > 0) {
-            cantidadesAReponer.set(
-              prod.insumoId,
-              roundAgroDecimal((cantidadesAReponer.get(prod.insumoId) || 0) + prod.totalProductoRequerido, 4)
-            );
-          }
-        }
-      } else if (target.insumoId && target.totalProductoRequerido > 0) {
-        cantidadesAReponer.set(
-          target.insumoId,
-          roundAgroDecimal(target.totalProductoRequerido, 4)
-        );
-      }
-
-      if (cantidadesAReponer.size > 0) {
-        setInventario((prev) =>
-          prev.map((item) => {
-            const restoreAmount = cantidadesAReponer.get(item.id);
-            if (restoreAmount && restoreAmount > 0) {
-              const nuevoStock = roundAgroDecimal(item.stockActual + restoreAmount, 4);
-              return {
-                ...item,
-                stockActual: nuevoStock,
-                alertaStockOculta:
-                  (item.stockMinimo || 0) > 0 && nuevoStock > (item.stockMinimo || 0)
-                    ? false
-                    : item.alertaStockOculta,
-                consumoHistoricoAcumulado: Math.max(
-                  0,
-                  roundAgroDecimal((item.consumoHistoricoAcumulado || 0) - restoreAmount, 4)
-                )
-              };
+    if (target && target.descontadoInventario) {
+      if (target.lotesConsumidos && target.lotesConsumidos.length > 0) {
+        const refs = target.lotesConsumidos;
+        setInventario((prev) => revertirDeduccionFefoInventario(prev, refs));
+      } else {
+        const cantidadesAReponer = new Map<string, number>();
+        if (target.productos && target.productos.length > 0) {
+          for (const prod of target.productos) {
+            if (prod.insumoId && prod.totalProductoRequerido > 0) {
+              cantidadesAReponer.set(
+                prod.insumoId,
+                roundAgroDecimal((cantidadesAReponer.get(prod.insumoId) || 0) + prod.totalProductoRequerido, 4)
+              );
             }
-            return item;
-          })
-        );
+          }
+        } else if (target.insumoId && target.totalProductoRequerido > 0) {
+          cantidadesAReponer.set(
+            target.insumoId,
+            roundAgroDecimal(target.totalProductoRequerido, 4)
+          );
+        }
+
+        if (cantidadesAReponer.size > 0) {
+          setInventario((prev) =>
+            prev.map((item) => {
+              const restoreAmount = cantidadesAReponer.get(item.id);
+              if (restoreAmount && restoreAmount > 0) {
+                const nuevoStock = roundAgroDecimal(item.stockActual + restoreAmount, 4);
+                return {
+                  ...item,
+                  stockActual: nuevoStock,
+                  alertaStockOculta:
+                    (item.stockMinimo || 0) > 0 && nuevoStock > (item.stockMinimo || 0)
+                      ? false
+                      : item.alertaStockOculta,
+                  consumoHistoricoAcumulado: Math.max(
+                    0,
+                    roundAgroDecimal((item.consumoHistoricoAcumulado || 0) - restoreAmount, 4)
+                  )
+                };
+              }
+              return item;
+            })
+          );
+        }
       }
     }
     setOrdenesTrabajo((prev) => prev.filter((o) => o.id !== id));
@@ -1709,21 +1983,61 @@ export default function App() {
       notifyPermissionDenied('edit', laborToSave.tipoLabor === 'monitoreo' ? 'monitoreo' : 'labores');
       return;
     }
-    // Descuento de stock si aplica a la labor
-    if (laborToSave.insumoId && laborToSave.totalInsumoUtilizado) {
-      const cantidad = Number(laborToSave.totalInsumoUtilizado);
-      setInventario((prev) =>
-        prev.map((item) => {
-          if (item.id === laborToSave.insumoId) {
-            return {
-              ...item,
-              stockActual: Math.max(0, roundAgroDecimal(item.stockActual - cantidad, 4)),
-              consumoHistoricoAcumulado: roundAgroDecimal((item.consumoHistoricoAcumulado || 0) + cantidad, 4)
-            };
+    const existingLabor = labores.find((l) => l.id === laborToSave.id);
+
+    // Revertir deducción anterior (si es edición) y descontar lotes FEFO de forma atómica
+    if (
+      (existingLabor && existingLabor.insumoId && existingLabor.totalInsumoUtilizado) ||
+      (laborToSave.insumoId && laborToSave.totalInsumoUtilizado)
+    ) {
+      setInventario((prev) => {
+        let next = prev;
+        if (existingLabor) {
+          if (existingLabor.lotesConsumidos && existingLabor.lotesConsumidos.length > 0) {
+            next = revertirDeduccionFefoInventario(next, existingLabor.lotesConsumidos);
+          } else if (existingLabor.insumoId && existingLabor.totalInsumoUtilizado) {
+            const restoreAmt = Number(existingLabor.totalInsumoUtilizado);
+            next = next.map((item) =>
+              item.id === existingLabor.insumoId
+                ? {
+                    ...item,
+                    stockActual: roundAgroDecimal(item.stockActual + restoreAmt, 4),
+                    consumoHistoricoAcumulado: Math.max(
+                      0,
+                      roundAgroDecimal((item.consumoHistoricoAcumulado || 0) - restoreAmt, 4)
+                    ),
+                  }
+                : item
+            );
           }
-          return item;
-        })
-      );
+        }
+
+        if (laborToSave.insumoId && laborToSave.totalInsumoUtilizado) {
+          const cantidad = Number(laborToSave.totalInsumoUtilizado);
+          const refsToDeduct =
+            laborToSave.lotesConsumidos && laborToSave.lotesConsumidos.length > 0
+              ? laborToSave.lotesConsumidos
+              : construirPlanesDeduccionFefo(next, [{ insumoId: laborToSave.insumoId, cantidad }])
+                  .lotesConsumidosTotales;
+          if (refsToDeduct.length > 0) {
+            next = aplicarDeduccionFefoInventario(next, refsToDeduct);
+          } else {
+            next = next.map((item) =>
+              item.id === laborToSave.insumoId
+                ? {
+                    ...item,
+                    stockActual: Math.max(0, roundAgroDecimal(item.stockActual - cantidad, 4)),
+                    consumoHistoricoAcumulado: roundAgroDecimal(
+                      (item.consumoHistoricoAcumulado || 0) + cantidad,
+                      4
+                    ),
+                  }
+                : item
+            );
+          }
+        }
+        return next;
+      });
     }
 
     setLabores((prev) => {
@@ -1749,7 +2063,10 @@ export default function App() {
       return;
     }
     if (labor) {
-      if (labor.insumoId && labor.totalInsumoUtilizado) {
+      if (labor.lotesConsumidos && labor.lotesConsumidos.length > 0) {
+        const refs = labor.lotesConsumidos;
+        setInventario((prev) => revertirDeduccionFefoInventario(prev, refs));
+      } else if (labor.insumoId && labor.totalInsumoUtilizado) {
         const restoreAmount = Number(labor.totalInsumoUtilizado);
         setInventario((prev) => 
           prev.map((item) => {
@@ -2995,8 +3312,12 @@ export default function App() {
             inventario={inventario}
             onDeductInsumoStock={guardTabEdit('monitoreo', (insumoId, cantidad) => {
               if (!insumoId || !Number.isFinite(cantidad) || cantidad <= 0) return;
-              setInventario((prev) =>
-                prev.map((item) =>
+              setInventario((prev) => {
+                const plan = construirPlanesDeduccionFefo(prev, [{ insumoId, cantidad }]);
+                if (plan.lotesConsumidosTotales.length > 0) {
+                  return aplicarDeduccionFefoInventario(prev, plan.lotesConsumidosTotales);
+                }
+                return prev.map((item) =>
                   item.id === insumoId
                     ? {
                         ...item,
@@ -3007,8 +3328,8 @@ export default function App() {
                         ),
                       }
                     : item
-                )
-              );
+                );
+              });
             })}
             clima={clima}
             eventualidades={eventualidades}
@@ -3403,7 +3724,12 @@ export default function App() {
         </div>
       )}
 
-      <OfflineIndicator hasPendingSync={pendingOfflineSync} onRetrySync={handleForceSync} />
+      <OfflineIndicator
+        hasPendingSync={pendingOfflineSync}
+        pendingChanges={pendingOfflineQueue}
+        syncState={syncState}
+        onRetrySync={handleForceSync}
+      />
     </div>
   );
 }

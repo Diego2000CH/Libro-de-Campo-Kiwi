@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AnalisisLaboratorio,
   CalibracionEquipo,
@@ -196,6 +196,26 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
       return !m || m.gradosBrixPromedio < 6.2;
     });
 
+    const logsBio = planillaBpa.bioseguridadLogs || [];
+    const logsBioConformesRecientes = logsBio.filter((l) => {
+      const diffDias = (hoyMs - Date.parse(l.fecha)) / 86400000;
+      return l.conformeProtocolo !== false && !Number.isNaN(diffDias) && diffDias >= -1 && diffDias <= 30;
+    });
+    const ultimoLogBio = [...logsBioConformesRecientes].sort((a, b) =>
+      `${b.fecha} ${b.hora || ''}`.localeCompare(`${a.fecha} ${a.hora || ''}`)
+    )[0];
+
+    const focosPsa = planillaBpa.focosPsa || [];
+    const focosActivos = focosPsa.filter((f) => f.estado === 'activo').length;
+    const focosTratamiento = focosPsa.filter((f) => f.estado === 'en_tratamiento').length;
+    const focosControlados = focosPsa.filter(
+      (f) => f.estado === 'controlado' || f.estado === 'erradicado'
+    ).length;
+    const resumenPsaTxt =
+      focosPsa.length > 0
+        ? ` Focos Psa: ${focosActivos} activo(s), ${focosTratamiento} en tratam., ${focosControlados} controlado(s).`
+        : ' Sin focos Psa activos reportados.';
+
     return [
       {
         id: 'auto_sag',
@@ -273,6 +293,15 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
             ? 'Todos los lotes despachados cuentan con respaldo ≥ 6.2° Brix.'
             : `${cosechasSinBrixOk.length} lote(s) sin muestreo ≥ 6.2° Brix previo.`,
       },
+      {
+        id: 'auto_bioseguridad',
+        titulo: 'Bioseguridad Psa & Desinfección de Tijeras',
+        ok: logsBioConformesRecientes.length > 0,
+        detalle:
+          logsBioConformesRecientes.length > 0
+            ? `${logsBioConformesRecientes.length} desinfección(es) conforme(s) últimos 30 días (últ: ${ultimoLogBio.fecha} · ${ultimoLogBio.productoNombre}).${resumenPsaTxt}`
+            : `Sin desinfecciones conformes en los últimos 30 días en Bitácora Psa.${resumenPsaTxt}`,
+      },
     ];
   }, [
     usuarios,
@@ -283,7 +312,65 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
     registrosPozo,
     cosechasLote,
     muestreosMadurez,
+    planillaBpa.bioseguridadLogs,
+    planillaBpa.focosPsa,
   ]);
+
+  const lastBioAutoSignatureRef = useRef<string>('');
+  useEffect(() => {
+    if (!canEdit) return;
+    const bioCheck = checksAutomaticos.find((c) => c.id === 'auto_bioseguridad');
+    if (!bioCheck || !bioCheck.ok) return;
+
+    const targetItem = (planillaBpa.items || []).find(
+      (it) =>
+        it.autoCheckKey === 'auto_bioseguridad' ||
+        it.id === 'bpa-03-4' ||
+        it.codigo === '03.4'
+    );
+    if (!targetItem) return;
+
+    const signature = `${targetItem.id}::${bioCheck.detalle}`;
+    if (lastBioAutoSignatureRef.current === signature) return;
+
+    const canAutoMark =
+      targetItem.estado === 'pendiente' ||
+      (targetItem.estado === 'no_cumple' && targetItem.responsable === 'Sistema Huerto');
+    const alreadySynced =
+      targetItem.estado === 'cumple' &&
+      targetItem.autoCheckKey === 'auto_bioseguridad' &&
+      targetItem.observacion === bioCheck.detalle;
+
+    if (alreadySynced) {
+      lastBioAutoSignatureRef.current = signature;
+      return;
+    }
+
+    if (canAutoMark) {
+      lastBioAutoSignatureRef.current = signature;
+      const hoy = new Date().toISOString().split('T')[0];
+      onUpdatePlanillaBpa({
+        ...planillaBpa,
+        fechaUltimaRevision: hoy,
+        items: (planillaBpa.items || []).map((it) =>
+          it.id === targetItem.id
+            ? {
+                ...it,
+                autoCheckKey: 'auto_bioseguridad',
+                estado: 'cumple',
+                observacion: bioCheck.detalle,
+                accionCorrectiva: '',
+                fechaVerificacion: it.fechaVerificacion || hoy,
+                responsable:
+                  it.responsable && it.responsable !== 'Sistema Huerto'
+                    ? it.responsable
+                    : planillaBpa.auditorResponsable || activeUserName || 'Sistema Huerto',
+              }
+            : it
+        ),
+      });
+    }
+  }, [canEdit, checksAutomaticos, planillaBpa, activeUserName, onUpdatePlanillaBpa]);
 
   // Métricas en vivo de la planilla BPA
   const statsBpa = useMemo(() => {
@@ -799,7 +886,11 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
                 className="no-print text-xs font-semibold text-emerald-800 dark:text-emerald-300 hover:text-emerald-950 dark:hover:text-emerald-100 inline-flex items-center gap-1 cursor-pointer"
               >
                 <ClipboardCheck className="w-3.5 h-3.5" />
-                <span>{showAutoChecksBanner ? 'Ocultar diagnóstico en vivo (8 puntos)' : 'Ver diagnóstico en vivo del huerto (8 puntos)'}</span>
+                <span>
+                  {showAutoChecksBanner
+                    ? `Ocultar diagnóstico en vivo (${checksAutomaticos.length} puntos)`
+                    : `Ver diagnóstico en vivo del huerto (${checksAutomaticos.length} puntos)`}
+                </span>
               </button>
             </div>
 

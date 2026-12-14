@@ -19,6 +19,7 @@ import {
   FlaskConical,
   Wrench,
   Tractor,
+  ShieldAlert,
 } from 'lucide-react';
 import { exportDataAsJSON, getStoredData, getStoredSectoresRiego } from '../utils/storage';
 import { estimarEtapaKiwiPorFrioYGradosDia, normalizarCondicionHorasFrio } from '../utils/agroClimaCalculos';
@@ -30,6 +31,7 @@ import {
   exportBodegaRiegoMaterialesPDF,
   exportLibroCompletoPDF,
   exportMaquinariaPDF,
+  exportPsaBioseguridadPDF,
   PDF_SECTIONS_META,
   PdfSectionKey,
 } from '../utils/pdfExport';
@@ -78,6 +80,8 @@ export const InformeOficialView: React.FC<InformeOficialViewProps> = ({
   const itemsRiegoMat = useMemo(() => inventarioAll.filter(esItemMaterialRiego), [inventarioAll]);
   const maquinariasList = resolvedData.maquinarias || [];
   const mantencionesList = resolvedData.registrosMantencion || [];
+  const focosPsaList = resolvedData.planillaBpa?.focosPsa || [];
+  const bioseguridadLogsList = resolvedData.planillaBpa?.bioseguridadLogs || [];
 
   const hfNorm = normalizarCondicionHorasFrio(horasFrio);
   const etapaActual = estimarEtapaKiwiPorFrioYGradosDia(
@@ -296,6 +300,21 @@ export const InformeOficialView: React.FC<InformeOficialViewProps> = ({
               <Tractor className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
               <span>Maquinaria & Mantenciones PDF</span>
               <span className="font-mono tabular-nums text-stone-500 dark:text-stone-400">({maquinariasList.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                exportPsaBioseguridadPDF(focosPsaList, bioseguridadLogsList, parcelas, explotacion);
+                notifyPdf(`PDF de Sanidad Psa & Bioseguridad descargado (${focosPsaList.length} focos · ${bioseguridadLogsList.length} desinfecciones).`);
+              }}
+              className="px-3 py-2 bg-stone-50 dark:bg-stone-800/70 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-stone-800 dark:text-stone-200 hover:text-rose-950 dark:hover:text-rose-100 border border-stone-200 dark:border-stone-800 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 text-rose-700 dark:text-rose-400" />
+              <span>Psa &amp; Bioseguridad PDF</span>
+              <span className="font-mono tabular-nums text-stone-500 dark:text-stone-400">
+                ({focosPsaList.length + bioseguridadLogsList.length})
+              </span>
             </button>
           </div>
         </div>
@@ -539,6 +558,118 @@ export const InformeOficialView: React.FC<InformeOficialViewProps> = ({
                     </td>
                   </tr>
                 ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Tabla 2: Focos Psa */}
+        <div className="space-y-2 pt-2">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-sm text-stone-900 dark:text-stone-100 uppercase tracking-wide">
+              2. Registro de Vigilancia y Control de Focos Psa (Pseudomonas syringae pv. actinidiae)
+            </h3>
+            <span className="text-[11px] text-stone-500 dark:text-stone-400 font-mono">Total focos: {focosPsaList.length}</span>
+          </div>
+
+          <div className="overflow-x-auto border border-stone-300 dark:border-stone-700 rounded-xl">
+            <table className="w-full text-left text-[11px] border-collapse">
+              <thead className="bg-stone-100 dark:bg-stone-800 border-b border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-300 font-bold uppercase text-[9px]">
+                <tr>
+                  <th className="p-2 border-r border-stone-300 dark:border-stone-700">Fecha</th>
+                  <th className="p-2 border-r border-stone-300 dark:border-stone-700">Cuartel</th>
+                  <th className="p-2 border-r border-stone-300 dark:border-stone-700">Hilera / Planta</th>
+                  <th className="p-2 border-r border-stone-300 dark:border-stone-700">Síntoma</th>
+                  <th className="p-2 border-r border-stone-300 dark:border-stone-700">Severidad</th>
+                  <th className="p-2 border-r border-stone-300 dark:border-stone-700">Estado</th>
+                  <th className="p-2 border-r border-stone-300 dark:border-stone-700">Acción / Sellador</th>
+                  <th className="p-2">Responsable</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-200 dark:divide-stone-800">
+                {focosPsaList.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="p-3 text-center text-stone-500 dark:text-stone-400 italic">
+                      Sin focos Psa reportados a la fecha.
+                    </td>
+                  </tr>
+                ) : (
+                  focosPsaList.map((f) => (
+                    <tr key={f.id} className="text-stone-800 dark:text-stone-200">
+                      <td className="p-2 font-mono border-r border-stone-200 dark:border-stone-800 whitespace-nowrap">{f.fecha}</td>
+                      <td className="p-2 font-semibold border-r border-stone-200 dark:border-stone-800">{f.parcelaNombre}</td>
+                      <td className="p-2 font-mono border-r border-stone-200 dark:border-stone-800">
+                        H: {f.hilera || 'S/I'} · P: {f.plantaNumero || 'Gral.'}
+                      </td>
+                      <td className="p-2 border-r border-stone-200 dark:border-stone-800">{f.sintoma}</td>
+                      <td className="p-2 border-r border-stone-200 dark:border-stone-800">{f.severidad}</td>
+                      <td className="p-2 font-semibold border-r border-stone-200 dark:border-stone-800">{f.estado}</td>
+                      <td className="p-2 border-r border-stone-200 dark:border-stone-800 text-[10px]">
+                        <div>{f.accionRealizada}</div>
+                        {f.productoUtilizado && (
+                          <div className="font-semibold text-emerald-800 dark:text-emerald-300">{f.productoUtilizado}</div>
+                        )}
+                      </td>
+                      <td className="p-2 text-[10px]">{f.responsable}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Tabla 3: Bitácora Bioseguridad */}
+        <div className="space-y-2 pt-2">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-sm text-stone-900 dark:text-stone-100 uppercase tracking-wide">
+              3. Bitácora Oficial de Bioseguridad y Desinfección de Herramientas (GlobalGAP / SAG)
+            </h3>
+            <span className="text-[11px] text-stone-500 dark:text-stone-400 font-mono">Total registros: {bioseguridadLogsList.length}</span>
+          </div>
+
+          <div className="overflow-x-auto border border-stone-300 dark:border-stone-700 rounded-xl">
+            <table className="w-full text-left text-[11px] border-collapse">
+              <thead className="bg-stone-100 dark:bg-stone-800 border-b border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-300 font-bold uppercase text-[9px]">
+                <tr>
+                  <th className="p-2 border-r border-stone-300 dark:border-stone-700">Fecha / Hora</th>
+                  <th className="p-2 border-r border-stone-300 dark:border-stone-700">Elemento</th>
+                  <th className="p-2 border-r border-stone-300 dark:border-stone-700">Desinfectante &amp; Dilución</th>
+                  <th className="p-2 border-r border-stone-300 dark:border-stone-700">Tránsito Cuarteles</th>
+                  <th className="p-2 border-r border-stone-300 dark:border-stone-700">Operador / Cuadrilla</th>
+                  <th className="p-2 text-center">Protocolo</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-200 dark:divide-stone-800">
+                {bioseguridadLogsList.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="p-3 text-center text-stone-500 dark:text-stone-400 italic">
+                      Sin desinfecciones registradas en bitácora.
+                    </td>
+                  </tr>
+                ) : (
+                  bioseguridadLogsList.map((b) => (
+                    <tr key={b.id} className="text-stone-800 dark:text-stone-200">
+                      <td className="p-2 font-mono border-r border-stone-200 dark:border-stone-800 whitespace-nowrap">
+                        {b.fecha}{b.hora ? ` ${b.hora}` : ''}
+                      </td>
+                      <td className="p-2 font-bold border-r border-stone-200 dark:border-stone-800">{b.elemento}</td>
+                      <td className="p-2 border-r border-stone-200 dark:border-stone-800">
+                        <div className="font-semibold">{b.productoNombre}</div>
+                        <div className="text-[10px] text-stone-500 dark:text-stone-400">{b.dilucionConcentracion}</div>
+                      </td>
+                      <td className="p-2 border-r border-stone-200 dark:border-stone-800 text-[10px]">
+                        {b.cuartelOrigen || b.cuartelDestino
+                          ? `${b.cuartelOrigen || 'Ingreso'} -> ${b.cuartelDestino || 'General'}`
+                          : 'Predio General'}
+                      </td>
+                      <td className="p-2 border-r border-stone-200 dark:border-stone-800">{b.cuadrillaOperador}</td>
+                      <td className="p-2 text-center font-bold">
+                        {b.conformeProtocolo !== false ? 'CONFORME' : 'OBSERVADO'}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>

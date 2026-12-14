@@ -4,6 +4,7 @@ import {
   ElementoBioseguridad,
   EstadoFocoPsa,
   EventualidadHuerto,
+  ExplotacionAgricola,
   FocoPsaRegistro,
   InsumoInventario,
   Parcela,
@@ -14,6 +15,7 @@ import {
   AlertTriangle,
   Bug,
   CheckCircle2,
+  Download,
   Droplets,
   Edit3,
   MapPin,
@@ -26,6 +28,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { exportPsaBioseguridadPDF } from '../utils/pdfExport';
 
 interface PsaBioseguridadPanelProps {
   parcelas: Parcela[];
@@ -39,6 +42,7 @@ interface PsaBioseguridadPanelProps {
   onDeductInsumoStock?: (insumoId: string, cantidad: number) => void;
   clima?: ClimaCondiciones;
   eventualidades?: EventualidadHuerto[];
+  explotacion?: ExplotacionAgricola;
   activeUserName?: string;
   canEdit?: boolean;
 }
@@ -171,6 +175,7 @@ export const PsaBioseguridadPanel: React.FC<PsaBioseguridadPanelProps> = ({
   onDeductInsumoStock,
   clima,
   eventualidades = [],
+  explotacion,
   activeUserName = 'Encargado de Huerto',
   canEdit = true,
 }) => {
@@ -594,10 +599,21 @@ export const PsaBioseguridadPanel: React.FC<PsaBioseguridadPanelProps> = ({
             </h2>
           </div>
 
-          <div className="flex items-center gap-2 self-start md:self-center">
+          <div className="flex flex-wrap items-center gap-2 self-start md:self-center">
             <span className={`px-3 py-1 rounded-lg text-xs font-black uppercase ${psaRiskEval.tone.pill}`}>
               Riesgo {psaRiskEval.nivel}
             </span>
+            <button
+              type="button"
+              onClick={() =>
+                exportPsaBioseguridadPDF(focosPsa, bioseguridadLogs, parcelas, explotacion)
+              }
+              className="px-3 py-1.5 bg-white dark:bg-stone-900 hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-800 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              title="Descargar registro oficial de focos Psa y bioseguridad para SAG / GlobalGAP"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+              <span>PDF Oficial SAG / GlobalGAP</span>
+            </button>
             {canEdit && (
               <button
                 type="button"
