@@ -746,6 +746,10 @@ export async function searchSagProducts(
     return { status, items: [] };
   }
   const strippedQ = stripFormulationTokens(normQ);
+  const qWords = normQ.split(' ').filter((t) => t.length >= 2);
+  const qBrandWords = (strippedQ || normQ)
+    .split(' ')
+    .filter((t) => t.length >= 4 && !/^\d+$/.test(t));
 
   const scored: Array<{ score: number; item: SagProductoOficial }> = [];
   for (const entry of memoryEntries) {
@@ -769,6 +773,43 @@ export async function searchSagProducts(
       score = 450;
     } else if (normQ.length >= 3 && entry.normSustancias.includes(normQ)) {
       score = 300;
+    } else if (qBrandWords.length > 0) {
+      const entryTokens = entry.normNombre.split(' ').filter((t) => t.length >= 2);
+      const entryBrandTokens = (entry.strippedNombre || entry.normNombre)
+        .split(' ')
+        .filter((t) => t.length >= 4 && !/^\d+$/.test(t));
+
+      if (entryBrandTokens.length > 0) {
+        let brandMatched = 0;
+        let totalDist = 0;
+        for (const qw of qBrandWords) {
+          let bestDist = 99;
+          for (const et of entryBrandTokens) {
+            if (et.startsWith(qw) || qw.startsWith(et)) {
+              bestDist = 0;
+              break;
+            }
+            const maxD = qw.length >= 7 ? 2 : qw.length >= 5 ? 1 : 0;
+            if (maxD > 0) {
+              const d = levenshteinBounded(qw, et, maxD);
+              if (d <= maxD && (d <= 1 || qw[0] === et[0]) && d < bestDist) {
+                bestDist = d;
+              }
+            }
+          }
+          if (bestDist <= 2) {
+            brandMatched += 1;
+            totalDist += bestDist;
+          }
+        }
+
+        if (brandMatched === qBrandWords.length) {
+          const extraHits = qWords.filter(
+            (qw) => !qBrandWords.includes(qw) && entryTokens.includes(qw)
+          ).length;
+          score = 380 - totalDist * 45 + extraHits * 45;
+        }
+      }
     }
 
     if (score > 0) {
@@ -835,6 +876,30 @@ export async function findBestSagMatch(
       startsWithMatches.every((m) => m.raw.sustanciasActivas === top.raw.sustanciasActivas)
     ) {
       return top.raw;
+    }
+  }
+
+  // 4. Tolerancia tipográfica / transposición Damerau-Levenshtein (ej. "vermitec 018 EC" -> "VERTIMEC 018 EC")
+  if (strippedInput.length >= 5) {
+    const inputTokens = normInput.split(' ').filter((t) => t.length >= 2);
+    const maxD = strippedInput.length >= 7 ? 2 : 1;
+    const fuzzyMatches = memoryEntries
+      .map((e) => {
+        if (!e.strippedNombre || e.strippedNombre.length < 5) return null;
+        const dist = levenshteinBounded(strippedInput, e.strippedNombre, maxD);
+        if (dist > maxD || (dist > 1 && strippedInput[0] !== e.strippedNombre[0])) return null;
+        const eTokens = e.normNombre.split(' ');
+        const extraHits = inputTokens.filter((t) => eTokens.includes(t)).length;
+        return {
+          entry: e,
+          score: (maxD + 1 - dist) * 100 + extraHits * 35 - Math.abs(e.normNombre.length - normInput.length),
+        };
+      })
+      .filter((x): x is { entry: NormalizedSagEntry; score: number } => Boolean(x));
+
+    if (fuzzyMatches.length > 0) {
+      fuzzyMatches.sort((a, b) => b.score - a.score);
+      return fuzzyMatches[0].entry.raw;
     }
   }
 
@@ -1036,21 +1101,29 @@ const GENERIC_SINGLE_BRAND_WORDS = new Set([
 function levenshteinBounded(a: string, b: string, maxDist = 2): number {
   if (a === b) return 0;
   if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
-  const dp = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i += 1) {
-    let prev = dp[0];
-    dp[0] = i;
-    let rowMin = dp[0];
-    for (let j = 1; j <= b.length; j += 1) {
-      const tmp = dp[j];
+  const m = a.length;
+  const n = b.length;
+  let twoBack = new Array<number>(n + 1).fill(0);
+  let oneBack = Array.from({ length: n + 1 }, (_, j) => j);
+
+  for (let i = 1; i <= m; i += 1) {
+    const curr = new Array<number>(n + 1);
+    curr[0] = i;
+    let rowMin = curr[0];
+    for (let j = 1; j <= n; j += 1) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
-      prev = tmp;
-      if (dp[j] < rowMin) rowMin = dp[j];
+      let val = Math.min(oneBack[j] + 1, curr[j - 1] + 1, oneBack[j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        val = Math.min(val, twoBack[j - 2] + 1);
+      }
+      curr[j] = val;
+      if (val < rowMin) rowMin = val;
     }
     if (rowMin > maxDist) return maxDist + 1;
+    twoBack = oneBack;
+    oneBack = curr;
   }
-  return dp[b.length];
+  return oneBack[n];
 }
 
 export async function findBestSagMatchFromOcrText(
@@ -1152,16 +1225,36 @@ export async function findBestSagMatchFromOcrText(
       score = 950 + entry.strippedNombre.length * 10;
     } else if (brandTokens.length > 0 && !looksLikeAppErrorScreenshot) {
       // Coincidencia por tokens de marca (ej. ["switch"] o ["moon", "privilege"] o ["serenade"])
+      const subTokenSet = new Set(
+        (entry.normSustancias || '')
+          .split(' ')
+          .filter((t) => t.length >= 5 && !OCR_STOP_WORDS.has(t))
+      );
       let matchedCount = 0;
       let fuzzyPenalty = 0;
       for (const bt of brandTokens) {
         if (ocrTokens.includes(bt)) {
           matchedCount += 1;
         } else if (bt.length >= 5) {
-          const close = ocrTokens.some((ot) => levenshteinBounded(bt, ot, 1) <= 1);
-          if (close) {
+          const maxD = bt.length >= 7 ? 2 : 1;
+          let bestDist = maxD + 1;
+          let matchedToken = '';
+          for (const ot of ocrTokens) {
+            const d = levenshteinBounded(bt, ot, maxD);
+            if (d === 2 && bt[0] !== ot[0]) continue;
+            if (d < bestDist) {
+              bestDist = d;
+              matchedToken = ot;
+            }
+            if (bestDist === 1) break;
+          }
+          if (bestDist <= maxD) {
             matchedCount += 1;
-            fuzzyPenalty += 120;
+            fuzzyPenalty += bestDist >= 2 ? 150 : 110;
+            // Evitar que una marca derivada del ingrediente activo (ej. "ABAMECTIN") robe match por leer "ABAMECTINA"
+            if (subTokenSet.has(matchedToken)) {
+              fuzzyPenalty += 120;
+            }
           }
         }
       }
@@ -1187,9 +1280,28 @@ export async function findBestSagMatchFromOcrText(
       }
     }
 
-    // Bonus si también aparece parte de la sustancia activa en el texto OCR
-    if (score > 0 && substanceHits > 0) {
-      score += Math.min(250, substanceHits * 80);
+    // Bonus si también aparece parte de la sustancia activa, formulación (ej. 018, EC) o titular en el texto OCR
+    if (score > 0) {
+      if (substanceHits > 0) {
+        score += Math.min(250, substanceHits * 80);
+      }
+      const extraNameTokens = entry.normNombre
+        .split(' ')
+        .filter((t) => t.length >= 2 && !brandTokens.includes(t));
+      for (const tok of extraNameTokens) {
+        if (paddedOcr.includes(` ${tok} `)) {
+          score += 60;
+        }
+      }
+      const normTitular = normalizeText(entry.raw.titular || '');
+      if (normTitular) {
+        const titularTokens = normTitular
+          .split(' ')
+          .filter((t) => t.length >= 5 && !OCR_STOP_WORDS.has(t));
+        if (titularTokens.some((tt) => ocrTokens.includes(tt))) {
+          score += 70;
+        }
+      }
     }
 
     if (score > bestScore) {

@@ -73,6 +73,7 @@ import {
   isManualKiwiDetalle,
   lookupCatalogoAgroquimico,
   MANUAL_KIWI_PREFIX,
+  matchesInventorySearch,
   searchSagOfficialProducts,
   syncSagOfficialRegistry,
   type SagProductoOficial,
@@ -303,8 +304,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       (kiwiFilter === 'por_revisar' && !kiwiInfo.autorizadoKiwi);
 
     // Texto
-    const searchString = `${item.nombreComercial} ${item.ingredienteActivo || ''} ${item.composicionFertilizante || ''} ${item.numeroRegistroSAG || ''} ${item.fabricante} ${item.lote || ''}`.toLowerCase();
-    const matchesSearch = searchString.includes(searchTerm.toLowerCase());
+    const searchString = `${item.nombreComercial} ${item.ingredienteActivo || ''} ${item.composicionFertilizante || ''} ${item.numeroRegistroSAG || ''} ${item.fabricante} ${item.lote || ''}`;
+    const matchesSearch = matchesInventorySearch(searchString, searchTerm);
 
     return matchesCat && matchesDestino && matchesKiwi && matchesSearch;
   });

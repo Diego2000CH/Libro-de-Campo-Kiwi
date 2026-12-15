@@ -452,7 +452,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     reingresoHoras: 12,
   },
   {
-    aliases: ['abamectina', 'vertimec', 'abamex', 'acaramik', 'fast', 'dynamec'],
+    aliases: ['abamectina', 'vertimec', 'vermitec', 'abamex', 'acaramik', 'fast', 'dynamec'],
     ingredienteActivo: 'Abamectina 1.8% EC',
     categoria: 'acaricida',
     fabricante: 'Syngenta / Anasac',
@@ -1246,6 +1246,59 @@ function stripFormulationTokens(normalized: string): string {
     .trim();
 }
 
+function damerauBoundedCatalog(a: string, b: string, maxDist = 1): number {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
+  const m = a.length;
+  const n = b.length;
+  let twoBack = new Array<number>(n + 1).fill(0);
+  let oneBack = Array.from({ length: n + 1 }, (_, j) => j);
+
+  for (let i = 1; i <= m; i += 1) {
+    const curr = new Array<number>(n + 1);
+    curr[0] = i;
+    let rowMin = curr[0];
+    for (let j = 1; j <= n; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let val = Math.min(oneBack[j] + 1, curr[j - 1] + 1, oneBack[j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        val = Math.min(val, twoBack[j - 2] + 1);
+      }
+      curr[j] = val;
+      if (val < rowMin) rowMin = val;
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+    twoBack = oneBack;
+    oneBack = curr;
+  }
+  return oneBack[n];
+}
+
+export function matchesInventorySearch(haystackRaw: string, queryRaw: string): boolean {
+  const cleanQ = queryRaw.trim();
+  if (!cleanQ) return true;
+  const haystack = normalizeText(haystackRaw);
+  const query = normalizeText(cleanQ);
+  if (!query) return true;
+  if (haystack.includes(query)) return true;
+
+  const qTokens = query.split(' ').filter((t) => t.length >= 2);
+  if (qTokens.length === 0) return true;
+  const hTokens = haystack.split(' ').filter((t) => t.length >= 2);
+
+  return qTokens.every((qt) => {
+    if (haystack.includes(qt)) return true;
+    if (qt.length < 5) return false;
+    const maxD = qt.length >= 7 ? 2 : 1;
+    return hTokens.some(
+      (ht) =>
+        ht.length >= 5 &&
+        (maxD === 1 || qt[0] === ht[0]) &&
+        damerauBoundedCatalog(qt, ht, maxD) <= maxD
+    );
+  });
+}
+
 export function lookupCatalogoAgroquimico(
   nombreComercial: string,
   _categoriaActual?: string,
@@ -1379,6 +1432,61 @@ export function lookupCatalogoAgroquimico(
       autorizadoKiwiDetalle: kiwiEval.autorizadoKiwiDetalle,
       fuente: 'catalogo_sag',
     };
+  }
+
+  // 4. Tolerancia tipográfica / transposición Damerau-Levenshtein (ej. "vermitec 018 EC" -> "vertimec")
+  const inputWords = (strippedInput || normInput).split(' ').filter((w) => w.length >= 5);
+  if (inputWords.length > 0) {
+    let fuzzyEntry: AgroquimicoCatalogEntry | null = null;
+    let fuzzyLen = 0;
+    for (const entry of CATALOGO_AGROQUIMICOS_CHILE) {
+      for (const alias of entry.aliases) {
+        const normAlias = normalizeText(alias);
+        if (normAlias.length < 5 || normAlias.includes(' ')) continue;
+        if (
+          inputWords.some((iw) => {
+            const maxD = iw.length >= 7 && normAlias.length >= 7 ? 2 : 1;
+            return (
+              (maxD === 1 || iw[0] === normAlias[0]) &&
+              damerauBoundedCatalog(iw, normAlias, maxD) <= maxD
+            );
+          })
+        ) {
+          if (normAlias.length > fuzzyLen) {
+            fuzzyLen = normAlias.length;
+            fuzzyEntry = entry;
+          }
+        }
+      }
+    }
+    if (fuzzyEntry) {
+      const kiwiEval =
+        typeof fuzzyEntry.autorizadoKiwi === 'boolean' && fuzzyEntry.estadoAutorizacionKiwi
+          ? {
+              autorizadoKiwi: fuzzyEntry.autorizadoKiwi,
+              estadoAutorizacionKiwi: fuzzyEntry.estadoAutorizacionKiwi,
+              autorizadoKiwiDetalle: fuzzyEntry.autorizadoKiwiDetalle,
+            }
+          : evaluateAutorizacionKiwiPorTexto(
+              nombreComercial,
+              fuzzyEntry.ingredienteActivo,
+              fuzzyEntry.categoria
+            );
+      return {
+        ingredienteActivo: fuzzyEntry.ingredienteActivo,
+        composicionFertilizante: fuzzyEntry.composicionFertilizante,
+        categoriaSugerida: fuzzyEntry.categoria,
+        fabricanteSugerido: fuzzyEntry.fabricante,
+        carenciaDias:
+          fuzzyEntry.carenciaDias ?? (fuzzyEntry.categoria === 'fertilizante' ? 0 : undefined),
+        reingresoHoras:
+          fuzzyEntry.reingresoHoras ?? (fuzzyEntry.categoria === 'fertilizante' ? 0 : undefined),
+        autorizadoKiwi: kiwiEval.autorizadoKiwi,
+        estadoAutorizacionKiwi: kiwiEval.estadoAutorizacionKiwi,
+        autorizadoKiwiDetalle: kiwiEval.autorizadoKiwiDetalle,
+        fuente: 'catalogo_sag',
+      };
+    }
   }
 
   return null;

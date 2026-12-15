@@ -69,21 +69,29 @@ function deconfuseOcrText(normText: string): string {
 function levenshteinBoundedOcr(a: string, b: string, maxDist = 2): number {
   if (a === b) return 0;
   if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
-  const dp = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i += 1) {
-    let prev = dp[0];
-    dp[0] = i;
-    let rowMin = dp[0];
-    for (let j = 1; j <= b.length; j += 1) {
-      const tmp = dp[j];
+  const m = a.length;
+  const n = b.length;
+  let twoBack = new Array<number>(n + 1).fill(0);
+  let oneBack = Array.from({ length: n + 1 }, (_, j) => j);
+
+  for (let i = 1; i <= m; i += 1) {
+    const curr = new Array<number>(n + 1);
+    curr[0] = i;
+    let rowMin = curr[0];
+    for (let j = 1; j <= n; j += 1) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
-      prev = tmp;
-      if (dp[j] < rowMin) rowMin = dp[j];
+      let val = Math.min(oneBack[j] + 1, curr[j - 1] + 1, oneBack[j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        val = Math.min(val, twoBack[j - 2] + 1);
+      }
+      curr[j] = val;
+      if (val < rowMin) rowMin = val;
     }
     if (rowMin > maxDist) return maxDist + 1;
+    twoBack = oneBack;
+    oneBack = curr;
   }
-  return dp[b.length];
+  return oneBack[n];
 }
 
 function extractPackagingFromOcr(raw: string): {
@@ -261,10 +269,11 @@ export function matchCatalogoChileFromOcr(ocrText: string) {
           continue;
         }
         if (at.length >= 6) {
-          const maxD = at.length >= 9 ? 2 : 1;
+          const maxD = at.length >= 7 ? 2 : 1;
           let bestDist = maxD + 1;
           for (const ot of allOcrTokens) {
             const d = levenshteinBoundedOcr(at, ot, maxD);
+            if (d === 2 && at[0] !== ot[0]) continue;
             if (d < bestDist) bestDist = d;
             if (bestDist === 0) break;
           }

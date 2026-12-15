@@ -27,6 +27,7 @@ import {
   isManualKiwiDetalle,
   lookupCatalogoAgroquimico,
   MANUAL_KIWI_PREFIX,
+  matchesInventorySearch,
   searchSagOfficialProducts,
   type SagProductoOficial,
 } from '../utils/agroquimicosCatalogo';
@@ -137,8 +138,8 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
     );
 
     const matchesCat = selectedCategoria === 'todos' || itemCat === selectedCategoria;
-    const textSearch = `${item.nombreComercial} ${item.ingredienteActivo || ''} ${item.especificacionTecnica || ''} ${item.numeroRegistroSAG || ''} ${item.fabricante || ''} ${item.ubicacionBodega || ''}`.toLowerCase();
-    const matchesText = textSearch.includes(searchTerm.toLowerCase());
+    const textSearch = `${item.nombreComercial} ${item.ingredienteActivo || ''} ${item.especificacionTecnica || ''} ${item.numeroRegistroSAG || ''} ${item.fabricante || ''} ${item.ubicacionBodega || ''}`;
+    const matchesText = matchesInventorySearch(textSearch, searchTerm);
     return matchesCat && matchesText;
   });
 
