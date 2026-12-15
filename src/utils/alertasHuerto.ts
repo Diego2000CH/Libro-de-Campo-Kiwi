@@ -23,12 +23,65 @@ export interface AlertaProactivaHuerto {
   insumoId?: string;
 }
 
+function canonicalUnitGroup(
+  unit?: string
+): { family: 'mass' | 'volume' | 'other'; factor: number; key: string } {
+  const clean = (unit || '').trim().toLowerCase();
+  if (clean === 'kg' || clean === 'kilogramo' || clean === 'kilogramos') {
+    return { family: 'mass', factor: 1000, key: 'kg' };
+  }
+  if (clean === 'gramos' || clean === 'gramo' || clean === 'g' || clean === 'gr') {
+    return { family: 'mass', factor: 1, key: 'g' };
+  }
+  if (clean === 'litros' || clean === 'litro' || clean === 'l') {
+    return { family: 'volume', factor: 1000, key: 'l' };
+  }
+  if (clean === 'cc' || clean === 'ml') {
+    return { family: 'volume', factor: 1, key: 'ml' };
+  }
+  return { family: 'other', factor: 1, key: clean };
+}
+
+export function getUnidadStockMinimo(
+  ins: Pick<InsumoInventario, 'unidad' | 'unidadStockMinimo'>
+): InsumoInventario['unidad'] {
+  return ins.unidadStockMinimo || ins.unidad;
+}
+
+export function convertirCantidadInsumo(
+  valor: number,
+  desdeUnidad?: string,
+  haciaUnidad?: string
+): number | null {
+  if (!Number.isFinite(valor)) return null;
+  if (!desdeUnidad || !haciaUnidad) return valor;
+  const from = canonicalUnitGroup(desdeUnidad);
+  const to = canonicalUnitGroup(haciaUnidad);
+  if (from.key === to.key) return valor;
+  if (from.family !== 'other' && from.family === to.family) {
+    return Number(((valor * from.factor) / to.factor).toFixed(6));
+  }
+  return null;
+}
+
+export function getStockMinimoEnUnidadPrincipal(
+  ins: Pick<InsumoInventario, 'stockMinimo' | 'unidad' | 'unidadStockMinimo'>
+): number {
+  const minVal = Number(ins.stockMinimo) || 0;
+  if (minVal <= 0) return 0;
+  const minUnit = getUnidadStockMinimo(ins);
+  const converted = convertirCantidadInsumo(minVal, minUnit, ins.unidad);
+  return converted !== null ? converted : minVal;
+}
+
 export function isInsumoStockBajoActivo(ins: InsumoInventario): boolean {
-  return (ins.stockMinimo || 0) > 0 && (ins.stockActual || 0) <= (ins.stockMinimo || 0) && !ins.alertaStockOculta;
+  const minPrincipal = getStockMinimoEnUnidadPrincipal(ins);
+  return minPrincipal > 0 && (ins.stockActual || 0) <= minPrincipal && !ins.alertaStockOculta;
 }
 
 export function isInsumoStockBajoOculto(ins: InsumoInventario): boolean {
-  return (ins.stockMinimo || 0) > 0 && (ins.stockActual || 0) <= (ins.stockMinimo || 0) && Boolean(ins.alertaStockOculta);
+  const minPrincipal = getStockMinimoEnUnidadPrincipal(ins);
+  return minPrincipal > 0 && (ins.stockActual || 0) <= minPrincipal && Boolean(ins.alertaStockOculta);
 }
 
 function diasHasta(fechaIso?: string): number | null {
@@ -92,7 +145,7 @@ export function generarAlertasProactivasHuerto(params: {
         severidad: 'advertencia',
         categoria: 'Bodega',
         titulo: `Stock bajo mínimo: ${ins.nombreComercial}`,
-        detalle: `Disponible ${ins.stockActual} ${ins.unidad} (mínimo ${ins.stockMinimo} ${ins.unidad}).`,
+        detalle: `Disponible ${ins.stockActual} ${ins.unidad} (mínimo ${ins.stockMinimo} ${getUnidadStockMinimo(ins)}).`,
         tabDestino: ins.categoriaBodega === 'material_riego' ? 'materiales' : 'fitosanitarios',
         insumoId: ins.id,
       });

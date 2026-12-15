@@ -37,6 +37,10 @@ import {
   ordenarLotesFefo,
 } from './fefoInventario';
 import {
+  getStockMinimoEnUnidadPrincipal,
+  getUnidadStockMinimo,
+} from './alertasHuerto';
+import {
   DocBannerBlock,
   DocCalloutBlock,
   DocExportFormat,
@@ -930,7 +934,8 @@ function buildBodegaFitoSection(b: ReportBuilder, items: InsumoInventario[]) {
             .join(' · ') || '—'
         : str(item.ingredienteActivo || item.especificacionTecnica);
 
-    const bajoMin = (item.stockMinimo || 0) > 0 && item.stockActual <= item.stockMinimo;
+    const minPrincipal = getStockMinimoEnUnidadPrincipal(item);
+    const bajoMin = minPrincipal > 0 && item.stockActual <= minPrincipal;
     const carenciaTxt =
       item.tieneCarencia === false
         ? `Exento (REI ${item.tiempoReingresoHoras ?? 0}h)`
@@ -960,9 +965,9 @@ function buildBodegaFitoSection(b: ReportBuilder, items: InsumoInventario[]) {
       }: ${lotesResumen}\nFab: ${str(item.fabricante)}`,
       `${CAT_FITO_LABEL[catKey] || str(catKey)}\n[${kiwiTag}]`,
       composicion,
-      `${num(item.stockActual, 2)} ${item.unidad}\nMín: ${num(item.stockMinimo, 2)} ${
-        item.unidad
-      }${bajoMin ? '\n[BAJO MÍNIMO]' : ''}`,
+      `${num(item.stockActual, 2)} ${item.unidad}\nMín: ${num(item.stockMinimo, 2)} ${getUnidadStockMinimo(
+        item
+      )}${bajoMin ? '\n[BAJO MÍNIMO]' : ''}`,
       `${carenciaTxt}\nFab: ${formatProductDateLabel(item.fechaElaboracion)}\nVenc: ${vencTxt}${
         tieneLoteVencido ? '\n[LOTE VENCIDO]' : ''
       }`,
@@ -999,7 +1004,8 @@ function buildBodegaMaterialesSection(b: ReportBuilder, items: InsumoInventario[
   const body = items.map((item) => {
     const catKey = item.categoriaMaterial || item.categoria || item.tipo || 'otro';
     const catTxt = CAT_MATERIAL_LABEL[catKey] || str(catKey);
-    const bajoMin = (item.stockMinimo || 0) > 0 && item.stockActual <= item.stockMinimo;
+    const minPrincipal = getStockMinimoEnUnidadPrincipal(item);
+    const bajoMin = minPrincipal > 0 && item.stockActual <= minPrincipal;
     const destinosTxt = (item.destinosUso?.length ? item.destinosUso : ['kiwi'])
       .map((d) => DESTINO_LABEL[d] || d)
       .join(', ');
@@ -1011,9 +1017,9 @@ function buildBodegaMaterialesSection(b: ReportBuilder, items: InsumoInventario[
       `${item.nombreComercial}\nProv: ${str(item.fabricante)}`,
       catTxt,
       str(item.especificacionTecnica || item.ingredienteActivo),
-      `${num(item.stockActual, 2)} ${item.unidad}\nMín: ${num(item.stockMinimo, 2)} ${
-        item.unidad
-      }${bajoMin ? ' [BAJO]' : ''}\nConsumo: ${num(item.consumoHistoricoAcumulado || 0, 2)} ${
+      `${num(item.stockActual, 2)} ${item.unidad}\nMín: ${num(item.stockMinimo, 2)} ${getUnidadStockMinimo(
+        item
+      )}${bajoMin ? ' [BAJO]' : ''}\nConsumo: ${num(item.consumoHistoricoAcumulado || 0, 2)} ${
         item.unidad
       }`,
       `Fab: ${formatProductDateLabel(item.fechaElaboracion)}\nVenc: ${vencTxt}`,
@@ -2285,7 +2291,10 @@ export function exportBodegaFitosanitariosPDF(
   format: DocExportFormat = 'pdf'
 ): void {
   const b = new ReportBuilder();
-  const bajoMin = items.filter((i) => (i.stockMinimo || 0) > 0 && i.stockActual <= i.stockMinimo).length;
+  const bajoMin = items.filter((i) => {
+    const minP = getStockMinimoEnUnidadPrincipal(i);
+    return minP > 0 && i.stockActual <= minP;
+  }).length;
   const conVencido = items.filter((i) =>
     ordenarLotesFefo(getLotesEfectivosInsumo(i), i.id).some((l) => l.vencido && l.stockActual > 0)
   ).length;
@@ -2333,7 +2342,10 @@ export function exportBodegaRiegoMaterialesPDF(
   format: DocExportFormat = 'pdf'
 ): void {
   const b = new ReportBuilder();
-  const bajoMin = items.filter((i) => (i.stockMinimo || 0) > 0 && i.stockActual <= i.stockMinimo).length;
+  const bajoMin = items.filter((i) => {
+    const minP = getStockMinimoEnUnidadPrincipal(i);
+    return minP > 0 && i.stockActual <= minP;
+  }).length;
   b.addKpiStrip(
     [
       { label: 'Artículos en Bodega', value: `${items.length}` },

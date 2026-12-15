@@ -32,6 +32,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   generarAlertasProactivasHuerto,
   isInsumoStockBajoActivo,
+  getStockMinimoEnUnidadPrincipal,
 } from './utils/alertasHuerto';
 
 import { 
@@ -1915,7 +1916,8 @@ export default function App() {
                   ...item,
                   stockActual: nuevoStock,
                   alertaStockOculta:
-                    (item.stockMinimo || 0) > 0 && nuevoStock > (item.stockMinimo || 0)
+                    getStockMinimoEnUnidadPrincipal(item) > 0 &&
+                    nuevoStock > getStockMinimoEnUnidadPrincipal(item)
                       ? false
                       : item.alertaStockOculta,
                   consumoHistoricoAcumulado: Math.max(
@@ -2319,8 +2321,9 @@ export default function App() {
       notifyPermissionDenied('edit', bodegaTab);
       return;
     }
+    const minPrincipal = getStockMinimoEnUnidadPrincipal(updated);
     const normalized: InsumoInventario =
-      (updated.stockMinimo || 0) > 0 && (updated.stockActual || 0) > (updated.stockMinimo || 0)
+      minPrincipal > 0 && (updated.stockActual || 0) > minPrincipal
         ? { ...updated, alertaStockOculta: false }
         : updated;
     setInventario((prev) => prev.map((i) => (i.id === normalized.id ? normalized : i)));

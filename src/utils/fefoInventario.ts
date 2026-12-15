@@ -4,6 +4,7 @@ import {
   LoteInsumoBodega,
 } from '../types/campo';
 import { roundAgroDecimal } from './numberPrecision';
+import { getStockMinimoEnUnidadPrincipal } from './alertasHuerto';
 import {
   diasHastaVencimientoProducto,
   formatProductDateLabel,
@@ -348,7 +349,7 @@ export function sincronizarResumenLotesInsumo(item: InsumoInventario): InsumoInv
         : resumen.fechaVencimiento
       : item.fechaVencimiento,
     alertaStockOculta:
-      (item.stockMinimo || 0) > 0 && totalStock > (item.stockMinimo || 0)
+      getStockMinimoEnUnidadPrincipal(item) > 0 && totalStock > getStockMinimoEnUnidadPrincipal(item)
         ? false
         : item.alertaStockOculta,
   };

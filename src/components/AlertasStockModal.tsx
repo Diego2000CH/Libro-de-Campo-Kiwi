@@ -15,6 +15,8 @@ import {
 import {
   isInsumoStockBajoActivo,
   isInsumoStockBajoOculto,
+  getStockMinimoEnUnidadPrincipal,
+  getUnidadStockMinimo,
 } from '../utils/alertasHuerto';
 
 interface AlertasStockModalProps {
@@ -67,10 +69,11 @@ export const AlertasStockModal: React.FC<AlertasStockModalProps> = ({
   const handleQuickAdd = (item: InsumoInventario, amount: number) => {
     if (!canModifyItem(item)) return;
     const nuevoStock = Number(((item.stockActual || 0) + amount).toFixed(2));
+    const minPrincipal = getStockMinimoEnUnidadPrincipal(item);
     onUpdateInsumo({
       ...item,
       stockActual: nuevoStock,
-      alertaStockOculta: nuevoStock > (item.stockMinimo || 0) ? false : item.alertaStockOculta,
+      alertaStockOculta: minPrincipal > 0 && nuevoStock > minPrincipal ? false : item.alertaStockOculta,
     });
   };
 
@@ -182,22 +185,24 @@ export const AlertasStockModal: React.FC<AlertasStockModalProps> = ({
                       <div className="text-[11px] text-rose-900 dark:text-rose-200 font-bold font-mono tabular-nums">
                         Stock actual: {item.stockActual} {item.unidad} ·{' '}
                         <span className="font-normal text-stone-500 dark:text-stone-400">
-                          Mínimo: {item.stockMinimo} {item.unidad}
+                          Mínimo: {item.stockMinimo} {getUnidadStockMinimo(item)}
                         </span>
                       </div>
                     </div>
 
-                    {itemEditable && (
+                    {itemEditable && (() => {
+                      const addAmount = Number((getStockMinimoEnUnidadPrincipal(item) || 10).toFixed(4));
+                      return (
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => handleQuickAdd(item, item.stockMinimo || 10)}
+                          onClick={() => handleQuickAdd(item, addAmount)}
                           className="px-2.5 py-1.5 bg-emerald-800 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs flex items-center gap-1 shadow-2xs cursor-pointer"
-                          title={`Reponer +${item.stockMinimo || 10} ${item.unidad}`}
+                          title={`Reponer +${addAmount} ${item.unidad}`}
                         >
                           <Plus className="w-3.5 h-3.5" />
                           <span>
-                            {item.stockMinimo || 10} {item.unidad}
+                            {addAmount} {item.unidad}
                           </span>
                         </button>
 
@@ -245,7 +250,8 @@ export const AlertasStockModal: React.FC<AlertasStockModalProps> = ({
                             </button>
                           ))}
                       </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 );
               })}
@@ -294,7 +300,7 @@ export const AlertasStockModal: React.FC<AlertasStockModalProps> = ({
                           {item.nombreComercial}
                         </div>
                         <div className="text-[11px] text-stone-500 dark:text-stone-400 font-mono tabular-nums">
-                          Stock: {item.stockActual} {item.unidad} (mínimo {item.stockMinimo} {item.unidad})
+                          Stock: {item.stockActual} {item.unidad} (mínimo {item.stockMinimo} {getUnidadStockMinimo(item)})
                         </div>
                       </div>
                       {canModifyItem(item) && onRestoreAlert && (

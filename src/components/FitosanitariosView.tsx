@@ -50,7 +50,12 @@ import {
   Camera
 } from 'lucide-react';
 import { ExportDocButtons } from './ExportDocButtons';
-import { isInsumoStockBajoActivo } from '../utils/alertasHuerto';
+import {
+  convertirCantidadInsumo,
+  getStockMinimoEnUnidadPrincipal,
+  getUnidadStockMinimo,
+  isInsumoStockBajoActivo,
+} from '../utils/alertasHuerto';
 import { NumericInput } from './NumericInput';
 import {
   QrScannerModal,
@@ -153,6 +158,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
   const [carenciaManualOverride, setCarenciaManualOverride] = useState<boolean>(false);
   const [carenciaAutoDetected, setCarenciaAutoDetected] = useState<boolean>(false);
   const [kiwiManualOverride, setKiwiManualOverride] = useState<boolean>(false);
+  const [unidadMinManualOverride, setUnidadMinManualOverride] = useState<boolean>(false);
 
   // Registro oficial SAG Chile en vivo
   const [sagStatus, setSagStatus] = useState<SagRegistryStatus | null>(null);
@@ -181,6 +187,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     numeroRegistroSAG: string;
     stockActual: number | '';
     stockMinimo: number | '';
+    unidadStockMinimo: 'Kg' | 'Litros' | 'cc' | 'ml' | 'gramos';
     unidad: 'Kg' | 'Litros' | 'cc' | 'ml' | 'gramos';
     costoUnitarioCLP: number;
     lote: string;
@@ -209,6 +216,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     numeroRegistroSAG: 'SAG ',
     stockActual: 10,
     stockMinimo: 5,
+    unidadStockMinimo: 'Kg',
     unidad: 'Kg',
     costoUnitarioCLP: 0,
     lote: `LT-${new Date().getFullYear()}`,
@@ -301,7 +309,10 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
   });
 
   const lowStockCount = fitosanitarios.filter(isInsumoStockBajoActivo).length;
-  const stockOptimoCount = fitosanitarios.filter((i) => (i.stockMinimo || 0) === 0 || i.stockActual > (i.stockMinimo || 0)).length;
+  const stockOptimoCount = fitosanitarios.filter((i) => {
+    const minP = getStockMinimoEnUnidadPrincipal(i);
+    return minP === 0 || i.stockActual > minP;
+  }).length;
   const kiwiAutorizadosCount = fitosanitarios.filter((i) => getKiwiStatusForItem(i).autorizadoKiwi).length;
   const expiredFitoItems = fitosanitarios.filter((item) => {
     const fefo = evaluarFefoProducto(fitosanitarios, item.id);
@@ -571,6 +582,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     setCarenciaManualOverride(false);
     setCarenciaAutoDetected(false);
     setKiwiManualOverride(false);
+    setUnidadMinManualOverride(false);
     resetAutoIngrediente();
     setFormFito({
       nombreComercial: '',
@@ -597,7 +609,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
           : 'SAG ',
       stockActual: 10,
       stockMinimo: 5,
-      unidad: defaultCat === 'desinfectante' ? 'Kg' : 'Kg',
+      unidadStockMinimo: 'Kg',
+      unidad: 'Kg',
       costoUnitarioCLP: 0,
       lote: `LT-${new Date().getFullYear()}`,
       tieneCarencia: !isSinCarenciaDefault,
@@ -740,6 +753,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
           ? scanned.cantidadSugerida
           : 1,
       stockMinimo: 1,
+      unidadStockMinimo: scanned.unidadSugerida || 'Kg',
       unidad: scanned.unidadSugerida || 'Kg',
       costoUnitarioCLP: 0,
       lote: scanned.lote || `LT-${new Date().getFullYear()}`,
@@ -862,6 +876,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         (isNoSagCat ? 'Sin registro (Uso Huerto)' : 'SAG'),
       stockActual: cleanStock,
       stockMinimo: 1,
+      unidadStockMinimo: unidad,
       unidad,
       costoUnitarioCLP: 0,
       lote: cleanLote,
@@ -938,7 +953,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         !insumo.ingredienteActivo && scanned.ingredienteActivo
           ? scanned.ingredienteActivo
           : insumo.ingredienteActivo,
-      alertaStockOculta: updated.stockActual > (insumo.stockMinimo || 0) ? false : insumo.alertaStockOculta,
+      alertaStockOculta:
+        updated.stockActual > getStockMinimoEnUnidadPrincipal(insumo) ? false : insumo.alertaStockOculta,
     };
     onUpdateInsumo(updated);
     setRetroUpdateMessage(
@@ -1030,7 +1046,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       lotes: lotesUpdated,
       codigoQR: patch.codigoQR ? mergeCodigoQr(existing.codigoQR, patch.codigoQR) : existing.codigoQR,
       alertaStockOculta:
-        nextStock > (existing.stockMinimo || 0) ? false : existing.alertaStockOculta,
+        nextStock > getStockMinimoEnUnidadPrincipal(existing) ? false : existing.alertaStockOculta,
     });
 
     onUpdateInsumo(synced);
@@ -1069,6 +1085,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     );
     setCarenciaAutoDetected(false);
     setKiwiManualOverride(isManualKiwiDetalle(item.autorizadoKiwiDetalle));
+    setUnidadMinManualOverride(Boolean(item.unidadStockMinimo && item.unidadStockMinimo !== validUnidad));
     resetAutoIngrediente();
     const kiwiInfo = getKiwiStatusForItem(item);
 
@@ -1091,6 +1108,11 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       numeroRegistroSAG: item.numeroRegistroSAG || 'SAG',
       stockActual: item.stockActual,
       stockMinimo: item.stockMinimo,
+      unidadStockMinimo: (['Kg', 'Litros', 'cc', 'ml', 'gramos'].includes(
+        item.unidadStockMinimo || ''
+      )
+        ? item.unidadStockMinimo
+        : validUnidad) as 'Kg' | 'Litros' | 'cc' | 'ml' | 'gramos',
       unidad: validUnidad,
       costoUnitarioCLP: 0,
       lote: item.lote || '',
@@ -1180,6 +1202,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
           : 'SAG',
       stockActual: stockNuevo,
       stockMinimo: roundAgroDecimal(Number(formFito.stockMinimo) || 0, 4),
+      unidadStockMinimo: formFito.unidadStockMinimo,
       unidad: formFito.unidad,
       costoUnitarioCLP: 0,
       lote: loteInicialCodigo,
@@ -1290,6 +1313,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       numeroRegistroSAG: formFito.numeroRegistroSAG.trim() || 'Sin registro (Uso Huerto)',
       stockActual: stockForm,
       stockMinimo: roundAgroDecimal(Number(formFito.stockMinimo) || 0, 4),
+      unidadStockMinimo: formFito.unidadStockMinimo,
       unidad: formFito.unidad,
       costoUnitarioCLP: 0,
       lote: formFito.lote,
@@ -1327,7 +1351,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       onUpdateInsumo({
         ...updated,
         alertaStockOculta:
-          updated.stockActual > (item.stockMinimo || 0) ? false : item.alertaStockOculta,
+          updated.stockActual > getStockMinimoEnUnidadPrincipal(item) ? false : item.alertaStockOculta,
       });
     } else {
       const lotesActuales = getLotesEfectivosInsumo(item);
@@ -1345,7 +1369,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       onUpdateInsumo({
         ...synced,
         alertaStockOculta:
-          synced.stockActual > (item.stockMinimo || 0) ? false : item.alertaStockOculta,
+          synced.stockActual > getStockMinimoEnUnidadPrincipal(item) ? false : item.alertaStockOculta,
       });
     }
     setReponiendoId(null);
@@ -1679,7 +1703,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
             )}
           </div>
         ) : fitoFiltrados.map((item) => {
-            const isStockBajo = (item.stockMinimo || 0) > 0 && item.stockActual <= (item.stockMinimo || 0);
+            const minPrincipal = getStockMinimoEnUnidadPrincipal(item);
+            const isStockBajo = minPrincipal > 0 && item.stockActual <= minPrincipal;
             const isLow = isStockBajo && !item.alertaStockOculta;
             const isFertilizante = item.categoriaFito === 'fertilizante' || item.tipo.includes('fertilizante');
             const destinos = item.destinosUso || ['kiwi'];
@@ -1846,7 +1871,9 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                     </div>
                     <div className="text-right">
                       <span className="text-[10px] text-stone-400 uppercase font-bold block">Stock Mínimo</span>
-                      <span className="font-mono text-xs font-bold text-stone-600 dark:text-stone-400">{item.stockMinimo} {item.unidad}</span>
+                      <span className="font-mono text-xs font-bold text-stone-600 dark:text-stone-400">
+                        {item.stockMinimo} {getUnidadStockMinimo(item)}
+                      </span>
                     </div>
                   </div>
 
@@ -1990,7 +2017,9 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                   <button
                     onClick={() => {
                       setReponiendoId(item.id);
-                      setCantidadReponer(item.stockMinimo * 2 || 10);
+                      setCantidadReponer(
+                        roundAgroDecimal(getStockMinimoEnUnidadPrincipal(item) * 2 || 10, 4)
+                      );
                       setReponerModo('nuevo_lote');
                       setReponerLoteCodigo(`LT-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}`);
                       setReponerFechaElaboracion(getCurrentYearMonth());
@@ -2613,46 +2642,95 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                 </div>
               </div>
 
-              {/* Stock y Unidad */}
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Stock Inicial:</label>
-                  <NumericInput
-                    step="any"
-                    min="0"
-                    value={formFito.stockActual}
-                    onValueChange={(val) => setFormFito({ ...formFito, stockActual: val })}
-                    placeholder="ej. 2,985"
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold dark:text-stone-100 tabular-nums"
-                    required
-                  />
+              {/* Stock Total, Mínimo y Unidades de Medida */}
+              <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-800 space-y-2.5">
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Stock Inicial (Total):</label>
+                    <NumericInput
+                      step="any"
+                      min="0"
+                      value={formFito.stockActual}
+                      onValueChange={(val) => setFormFito({ ...formFito, stockActual: val })}
+                      placeholder="ej. 2,985"
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold dark:text-stone-100 tabular-nums"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Unidad del Total:</label>
+                    <select
+                      value={formFito.unidad}
+                      onChange={(e) => {
+                        const nextUnidad = e.target.value as 'Kg' | 'Litros' | 'cc' | 'ml' | 'gramos';
+                        setFormFito((prev) => ({
+                          ...prev,
+                          unidad: nextUnidad,
+                          unidadStockMinimo: unidadMinManualOverride ? prev.unidadStockMinimo : nextUnidad,
+                        }));
+                      }}
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-emerald-950 dark:text-emerald-100"
+                    >
+                      <option value="Kg">Kg</option>
+                      <option value="Litros">Litros</option>
+                      <option value="cc">cc</option>
+                      <option value="ml">ml</option>
+                      <option value="gramos">gramos</option>
+                    </select>
+                  </div>
                 </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Stock Mínimo:</label>
-                  <NumericInput
-                    step="any"
-                    min="0"
-                    value={formFito.stockMinimo}
-                    onValueChange={(val) => setFormFito({ ...formFito, stockMinimo: val })}
-                    placeholder="ej. 1,25"
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100 tabular-nums"
-                    required
-                  />
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Stock Mínimo deseado:</label>
+                    <NumericInput
+                      step="any"
+                      min="0"
+                      value={formFito.stockMinimo}
+                      onValueChange={(val) => setFormFito({ ...formFito, stockMinimo: val })}
+                      placeholder="ej. 500"
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100 tabular-nums"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Unidad del Mínimo:</label>
+                    <select
+                      value={formFito.unidadStockMinimo}
+                      onChange={(e) => {
+                        setUnidadMinManualOverride(true);
+                        setFormFito({
+                          ...formFito,
+                          unidadStockMinimo: e.target.value as 'Kg' | 'Litros' | 'cc' | 'ml' | 'gramos',
+                        });
+                      }}
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-emerald-950 dark:text-emerald-100"
+                    >
+                      <option value="Kg">Kg</option>
+                      <option value="Litros">Litros</option>
+                      <option value="cc">cc</option>
+                      <option value="ml">ml</option>
+                      <option value="gramos">gramos</option>
+                    </select>
+                  </div>
                 </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Unidad de Medida:</label>
-                  <select
-                    value={formFito.unidad}
-                    onChange={(e) => setFormFito({ ...formFito, unidad: e.target.value as any })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-emerald-950 dark:text-emerald-100"
-                  >
-                    <option value="Kg">Kg</option>
-                    <option value="Litros">Litros</option>
-                    <option value="cc">cc</option>
-                    <option value="ml">ml</option>
-                    <option value="gramos">gramos</option>
-                  </select>
-                </div>
+
+                {formFito.unidadStockMinimo !== formFito.unidad && Number(formFito.stockMinimo) > 0 && (() => {
+                  const eq = convertirCantidadInsumo(
+                    Number(formFito.stockMinimo),
+                    formFito.unidadStockMinimo,
+                    formFito.unidad
+                  );
+                  return eq !== null ? (
+                    <div className="text-[11px] font-mono text-emerald-800 dark:text-emerald-300">
+                      Equivalencia para alerta de stock: {roundAgroDecimal(eq, 4)} {formFito.unidad}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-amber-800 dark:text-amber-300">
+                      Nota: {formFito.unidadStockMinimo} y {formFito.unidad} son magnitudes distintas (masa vs volumen); usa unidades compatibles para la alerta automática.
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Carencia SAG y Reingreso */}
@@ -3318,49 +3396,98 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                 )}
               </div>
 
-              {/* Stock y Unidad */}
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
-                    {editingLotes.length > 1 ? 'Stock Total (Suma Lotes):' : 'Stock Actual:'}
-                  </label>
-                  <NumericInput
-                    step="any"
-                    min="0"
-                    value={formFito.stockActual}
-                    onValueChange={(val) => setFormFito({ ...formFito, stockActual: val })}
-                    placeholder="ej. 2,985"
-                    disabled={editingLotes.length > 1}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-emerald-950 dark:text-emerald-100 tabular-nums disabled:opacity-75"
-                    required
-                  />
+              {/* Stock Total, Mínimo y Unidades de Medida */}
+              <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-800 space-y-2.5">
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                      {editingLotes.length > 1 ? 'Stock Total (Suma Lotes):' : 'Stock Actual (Total):'}
+                    </label>
+                    <NumericInput
+                      step="any"
+                      min="0"
+                      value={formFito.stockActual}
+                      onValueChange={(val) => setFormFito({ ...formFito, stockActual: val })}
+                      placeholder="ej. 2,985"
+                      disabled={editingLotes.length > 1}
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-emerald-950 dark:text-emerald-100 tabular-nums disabled:opacity-75"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Unidad del Total:</label>
+                    <select
+                      value={formFito.unidad}
+                      onChange={(e) => {
+                        const nextUnidad = e.target.value as 'Kg' | 'Litros' | 'cc' | 'ml' | 'gramos';
+                        setFormFito((prev) => ({
+                          ...prev,
+                          unidad: nextUnidad,
+                          unidadStockMinimo: unidadMinManualOverride ? prev.unidadStockMinimo : nextUnidad,
+                        }));
+                      }}
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-emerald-950 dark:text-emerald-100"
+                    >
+                      <option value="Kg">Kg</option>
+                      <option value="Litros">Litros</option>
+                      <option value="cc">cc</option>
+                      <option value="ml">ml</option>
+                      <option value="gramos">gramos</option>
+                    </select>
+                  </div>
                 </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Stock Mínimo:</label>
-                  <NumericInput
-                    step="any"
-                    min="0"
-                    value={formFito.stockMinimo}
-                    onValueChange={(val) => setFormFito({ ...formFito, stockMinimo: val })}
-                    placeholder="ej. 1,25"
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100 tabular-nums"
-                    required
-                  />
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Stock Mínimo deseado:</label>
+                    <NumericInput
+                      step="any"
+                      min="0"
+                      value={formFito.stockMinimo}
+                      onValueChange={(val) => setFormFito({ ...formFito, stockMinimo: val })}
+                      placeholder="ej. 500"
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100 tabular-nums"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Unidad del Mínimo:</label>
+                    <select
+                      value={formFito.unidadStockMinimo}
+                      onChange={(e) => {
+                        setUnidadMinManualOverride(true);
+                        setFormFito({
+                          ...formFito,
+                          unidadStockMinimo: e.target.value as 'Kg' | 'Litros' | 'cc' | 'ml' | 'gramos',
+                        });
+                      }}
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-emerald-950 dark:text-emerald-100"
+                    >
+                      <option value="Kg">Kg</option>
+                      <option value="Litros">Litros</option>
+                      <option value="cc">cc</option>
+                      <option value="ml">ml</option>
+                      <option value="gramos">gramos</option>
+                    </select>
+                  </div>
                 </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Unidad de Medida:</label>
-                  <select
-                    value={formFito.unidad}
-                    onChange={(e) => setFormFito({ ...formFito, unidad: e.target.value as any })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-emerald-950 dark:text-emerald-100"
-                  >
-                    <option value="Kg">Kg</option>
-                    <option value="Litros">Litros</option>
-                    <option value="cc">cc</option>
-                    <option value="ml">ml</option>
-                    <option value="gramos">gramos</option>
-                  </select>
-                </div>
+
+                {formFito.unidadStockMinimo !== formFito.unidad && Number(formFito.stockMinimo) > 0 && (() => {
+                  const eq = convertirCantidadInsumo(
+                    Number(formFito.stockMinimo),
+                    formFito.unidadStockMinimo,
+                    formFito.unidad
+                  );
+                  return eq !== null ? (
+                    <div className="text-[11px] font-mono text-emerald-800 dark:text-emerald-300">
+                      Equivalencia para alerta de stock: {roundAgroDecimal(eq, 4)} {formFito.unidad}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-amber-800 dark:text-amber-300">
+                      Nota: {formFito.unidadStockMinimo} y {formFito.unidad} son magnitudes distintas (masa vs volumen); usa unidades compatibles para la alerta automática.
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Carencia SAG y Reingreso */}
