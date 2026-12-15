@@ -64,7 +64,7 @@ interface QrScannerModalProps {
     scanned: ParsedAgroQrData,
     initialQty: number,
     unidad: FitoUnidad,
-    overrides?: { lote?: string; fechaVencimiento?: string }
+    overrides?: { lote?: string; fechaElaboracion?: string; fechaVencimiento?: string }
   ) => QrAutoCreateResult;
   onAutoReplenishInsumo: (
     insumo: InsumoInventario,
@@ -77,6 +77,7 @@ interface QrScannerModalProps {
       stockActual?: number;
       unidad?: FitoUnidad;
       lote?: string;
+      fechaElaboracion?: string;
       fechaVencimiento?: string;
       codigoQR?: string;
     }
@@ -510,6 +511,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   const [qtyInput, setQtyInput] = useState<number | ''>(1);
   const [unidadInput, setUnidadInput] = useState<FitoUnidad>('Kg');
   const [loteInput, setLoteInput] = useState('');
+  const [elaboracionInput, setElaboracionInput] = useState('');
   const [vencimientoInput, setVencimientoInput] = useState('');
   const [autoAction, setAutoAction] = useState<AutoActionState>(null);
   const [adjustSavedMsg, setAdjustSavedMsg] = useState<string | null>(null);
@@ -664,6 +666,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     if (finalParsed.nombreComercial && finalParsed.nombreComercial.trim().length >= 2) {
       const res = onAutoCreateInsumo(finalParsed, initialQty, unidad, {
         lote: finalParsed.lote,
+        fechaElaboracion: finalParsed.fechaElaboracion,
         fechaVencimiento: finalParsed.fechaVencimiento,
       });
       setAutoAction({
@@ -830,6 +833,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
         estadoAutorizacionKiwi: data.estadoAutorizacionKiwi,
         autorizadoKiwiDetalle: data.autorizadoKiwiDetalle,
         lote: data.lote || undefined,
+        fechaElaboracion: data.fechaElaboracion || undefined,
         fechaVencimiento: data.fechaVencimiento || undefined,
         resolvedBy:
           data.fuente === 'sag_oficial' || data.fuente === 'ocr_sag'
@@ -856,6 +860,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       setQtyInput(finalQty);
       setUnidadInput(finalUnit);
       setLoteInput(merged.lote || merged.matchedInsumo?.lote || '');
+      setElaboracionInput(merged.fechaElaboracion || merged.matchedInsumo?.fechaElaboracion || '');
       setVencimientoInput(merged.fechaVencimiento || merged.matchedInsumo?.fechaVencimiento || '');
 
       triggerAutoBodegaIfReady(merged, finalQty, finalUnit);
@@ -908,6 +913,9 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     setQtyInput(initialQty);
     setUnidadInput(initialUnit);
     setLoteInput(localParsed.lote || localParsed.matchedInsumo?.lote || '');
+    setElaboracionInput(
+      localParsed.fechaElaboracion || localParsed.matchedInsumo?.fechaElaboracion || ''
+    );
     setVencimientoInput(
       localParsed.fechaVencimiento || localParsed.matchedInsumo?.fechaVencimiento || ''
     );
@@ -991,6 +999,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
           estadoAutorizacionKiwi: data.estadoAutorizacionKiwi || merged.estadoAutorizacionKiwi,
           autorizadoKiwiDetalle: data.autorizadoKiwiDetalle || merged.autorizadoKiwiDetalle,
           lote: data.lote || merged.lote,
+          fechaElaboracion: data.fechaElaboracion || merged.fechaElaboracion,
           fechaVencimiento: data.fechaVencimiento || merged.fechaVencimiento,
         };
 
@@ -1013,6 +1022,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       setQtyInput(finalQty);
       setUnidadInput(finalUnit);
       setLoteInput(merged.lote || merged.matchedInsumo?.lote || '');
+      setElaboracionInput(merged.fechaElaboracion || merged.matchedInsumo?.fechaElaboracion || '');
       setVencimientoInput(merged.fechaVencimiento || merged.matchedInsumo?.fechaVencimiento || '');
 
       triggerAutoBodegaIfReady(merged, finalUnit ? finalQty : initialQty, finalUnit);
@@ -1357,6 +1367,9 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     setAutoAction(null);
     setAdjustSavedMsg(null);
     setUndoneMessage(null);
+    setLoteInput('');
+    setElaboracionInput('');
+    setVencimientoInput('');
     setIsResolvingServer(false);
     setUnknownQuery('');
     setUnknownSagResults([]);
@@ -1403,8 +1416,15 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     const qty = Number(qtyInput);
     if (!Number.isFinite(qty) || qty <= 0) return;
 
+    const enrichedDates: ParsedAgroQrData = {
+      ...parsedResult,
+      lote: loteInput.trim() || parsedResult.lote,
+      fechaElaboracion: elaboracionInput.trim() || parsedResult.fechaElaboracion,
+      fechaVencimiento: vencimientoInput.trim() || parsedResult.fechaVencimiento,
+    };
+
     if (parsedResult.matchedInsumo) {
-      const res = onAutoReplenishInsumo(parsedResult.matchedInsumo, qty, parsedResult);
+      const res = onAutoReplenishInsumo(parsedResult.matchedInsumo, qty, enrichedDates);
       setAutoAction({
         mode: 'replenished',
         insumoId: res.updatedInsumo.id,
@@ -1416,8 +1436,9 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     }
 
     if (parsedResult.nombreComercial) {
-      const res = onAutoCreateInsumo(parsedResult, qty, unidadInput, {
+      const res = onAutoCreateInsumo(enrichedDates, qty, unidadInput, {
         lote: loteInput.trim() || undefined,
+        fechaElaboracion: elaboracionInput.trim() || undefined,
         fechaVencimiento: vencimientoInput.trim() || undefined,
       });
       setAutoAction({
@@ -1463,6 +1484,9 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       autorizadoKiwi: selectedUnknownSag?.autorizadoKiwi,
       estadoAutorizacionKiwi: selectedUnknownSag?.estadoAutorizacionKiwi,
       autorizadoKiwiDetalle: selectedUnknownSag?.autorizadoKiwiDetalle,
+      lote: loteInput.trim() || parsedResult.lote,
+      fechaElaboracion: elaboracionInput.trim() || parsedResult.fechaElaboracion,
+      fechaVencimiento: vencimientoInput.trim() || parsedResult.fechaVencimiento,
       resolvedBy: selectedUnknownSag ? 'sag_oficial' : 'catalogo_local',
     };
 
@@ -1483,6 +1507,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
 
     const res = onAutoCreateInsumo(enriched, validQty, unidadInput, {
       lote: loteInput.trim() || undefined,
+      fechaElaboracion: elaboracionInput.trim() || undefined,
       fechaVencimiento: vencimientoInput.trim() || undefined,
     });
     setParsedResult(enriched);
@@ -1506,6 +1531,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       stockActual: newTotalStock,
       unidad: autoAction.mode === 'created' ? unidadInput : undefined,
       lote: loteInput.trim() || undefined,
+      fechaElaboracion: elaboracionInput.trim() || undefined,
       fechaVencimiento: vencimientoInput.trim() || undefined,
     });
     setAutoAction((prev) => (prev ? { ...prev, addedAmount: qty } : prev));
@@ -1991,7 +2017,19 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                       </div>
                       <div>
                         <label className="block text-[10px] font-bold text-stone-500 mb-0.5">
-                          Vencimiento
+                          F. Fabricación
+                        </label>
+                        <input
+                          type="text"
+                          value={elaboracionInput}
+                          onChange={(e) => setElaboracionInput(e.target.value)}
+                          placeholder="AAAA-MM o AAAA-MM-DD"
+                          className="w-full p-1.5 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg font-mono text-xs dark:text-stone-100"
+                        />
+                      </div>
+                      <div className="col-span-2">
+                        <label className="block text-[10px] font-bold text-stone-500 mb-0.5">
+                          F. Vencimiento
                         </label>
                         <input
                           type="text"
@@ -2023,7 +2061,14 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              onEditExistingFromQr(liveInsumoInBodega, parsedResult);
+                              onEditExistingFromQr(liveInsumoInBodega, {
+                                ...parsedResult,
+                                lote: loteInput.trim() || parsedResult.lote,
+                                fechaElaboracion:
+                                  elaboracionInput.trim() || parsedResult.fechaElaboracion,
+                                fechaVencimiento:
+                                  vencimientoInput.trim() || parsedResult.fechaVencimiento,
+                              });
                               onClose();
                             }}
                             className="px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:bg-white dark:hover:bg-stone-800 font-bold cursor-pointer"
@@ -2111,16 +2156,58 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                         ))}
                       </select>
                     </div>
+                    <div>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                        Lote:
+                      </label>
+                      <input
+                        type="text"
+                        value={loteInput}
+                        onChange={(e) => setLoteInput(e.target.value)}
+                        placeholder="Ej. L2409"
+                        className="w-full p-2 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono text-xs dark:text-stone-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                        F. Fabricación:
+                      </label>
+                      <input
+                        type="text"
+                        value={elaboracionInput}
+                        onChange={(e) => setElaboracionInput(e.target.value)}
+                        placeholder="AAAA-MM o AAAA-MM-DD"
+                        className="w-full p-2 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono text-xs dark:text-stone-100"
+                      />
+                    </div>
+                    <div className="col-span-2">
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                        F. Vencimiento:
+                      </label>
+                      <input
+                        type="text"
+                        value={vencimientoInput}
+                        onChange={(e) => setVencimientoInput(e.target.value)}
+                        placeholder="AAAA-MM o AAAA-MM-DD"
+                        className="w-full p-2 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono text-xs dark:text-stone-100"
+                      />
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap justify-end gap-2 pt-1">
                     <button
                       type="button"
                       onClick={() => {
+                        const withEdits: ParsedAgroQrData = {
+                          ...parsedResult,
+                          lote: loteInput.trim() || parsedResult.lote,
+                          fechaElaboracion: elaboracionInput.trim() || parsedResult.fechaElaboracion,
+                          fechaVencimiento: vencimientoInput.trim() || parsedResult.fechaVencimiento,
+                        };
                         if (parsedResult.matchedInsumo) {
-                          onEditExistingFromQr(parsedResult.matchedInsumo, parsedResult);
+                          onEditExistingFromQr(parsedResult.matchedInsumo, withEdits);
                         } else {
-                          onCreateNewFromQr(parsedResult);
+                          onCreateNewFromQr(withEdits);
                         }
                         onClose();
                       }}

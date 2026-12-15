@@ -189,9 +189,9 @@ export const MaterialesRiegoView: React.FC<MaterialesRiegoViewProps> = ({
       stockMinimo: item.stockMinimo,
       unidad: item.unidad,
       costoUnitarioCLP: 0,
-      fechaElaboracion: hasExactDay ? (item.fechaElaboracion || '') : toMonthValue(item.fechaElaboracion),
+      fechaElaboracion: hasExactDay ? toDayValue(item.fechaElaboracion) : toMonthValue(item.fechaElaboracion),
       sinVencimiento: sinVenc,
-      fechaVencimiento: sinVenc ? '' : (hasExactDay ? (item.fechaVencimiento || '') : toMonthValue(item.fechaVencimiento)),
+      fechaVencimiento: sinVenc ? '' : (hasExactDay ? toDayValue(item.fechaVencimiento) : toMonthValue(item.fechaVencimiento)),
       destinosUso: item.destinosUso && item.destinosUso.length > 0 ? item.destinosUso : ['kiwi'],
       ubicacionBodega: item.ubicacionBodega || 'Bodega de Materiales',
       observaciones: item.observaciones || ''

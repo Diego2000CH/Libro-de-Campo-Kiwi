@@ -1183,6 +1183,7 @@ async function startServer() {
           gtin,
           numeroRegistroSAG: aiRes.numeroRegistroSAG || numeroRegistroSAG,
           lote: aiRes.lote,
+          fechaElaboracion: aiRes.fechaElaboracion,
           fechaVencimiento: aiRes.fechaVencimiento,
         });
       }
@@ -1220,6 +1221,7 @@ async function startServer() {
           estadoAutorizacionKiwi: kiwiFinal.estadoAutorizacionKiwi,
           autorizadoKiwiDetalle: kiwiFinal.autorizadoKiwiDetalle,
           lote: aiRes.lote,
+          fechaElaboracion: aiRes.fechaElaboracion,
           fechaVencimiento: aiRes.fechaVencimiento,
           gtin,
         });
@@ -1252,6 +1254,7 @@ async function startServer() {
         estadoAutorizacionKiwi: kiwiFinal.estadoAutorizacionKiwi,
         autorizadoKiwiDetalle: kiwiFinal.autorizadoKiwiDetalle,
         lote: aiRes.lote,
+        fechaElaboracion: aiRes.fechaElaboracion,
         fechaVencimiento: aiRes.fechaVencimiento,
         gtin,
       });
@@ -1389,6 +1392,7 @@ async function startServer() {
             estadoAutorizacionKiwi: kiwiFinal.estadoAutorizacionKiwi,
             autorizadoKiwiDetalle: kiwiFinal.autorizadoKiwiDetalle,
             lote: aiPhoto.lote,
+            fechaElaboracion: aiPhoto.fechaElaboracion,
             fechaVencimiento: aiPhoto.fechaVencimiento,
           });
         }
@@ -1420,6 +1424,7 @@ async function startServer() {
           estadoAutorizacionKiwi: kiwiFinal.estadoAutorizacionKiwi,
           autorizadoKiwiDetalle: kiwiFinal.autorizadoKiwiDetalle,
           lote: aiPhoto.lote,
+          fechaElaboracion: aiPhoto.fechaElaboracion,
           fechaVencimiento: aiPhoto.fechaVencimiento,
         });
       }
@@ -1447,6 +1452,7 @@ async function startServer() {
             estadoAutorizacionKiwi: s.estadoAutorizacionKiwi,
             autorizadoKiwiDetalle: s.autorizadoKiwiDetalle,
             lote: ocrFallback.lotExp.lote,
+            fechaElaboracion: ocrFallback.lotExp.fechaElaboracion,
             fechaVencimiento: ocrFallback.lotExp.fechaVencimiento,
           });
         }
@@ -1482,6 +1488,7 @@ async function startServer() {
             estadoAutorizacionKiwi: kiwiCat.estadoAutorizacionKiwi,
             autorizadoKiwiDetalle: kiwiCat.autorizadoKiwiDetalle,
             lote: ocrFallback.lotExp.lote,
+            fechaElaboracion: ocrFallback.lotExp.fechaElaboracion,
             fechaVencimiento: ocrFallback.lotExp.fechaVencimiento,
           });
         }

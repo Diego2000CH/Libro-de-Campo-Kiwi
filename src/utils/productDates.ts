@@ -31,15 +31,26 @@ export function isFullDayDate(value?: string): boolean {
 export function toMonthValue(value?: string): string {
   if (!value) return '';
   const trimmed = value.trim();
-  const match = trimmed.match(/^(\d{4}-\d{2})/);
-  return match ? match[1] : trimmed;
+  const ym = trimmed.match(/^(\d{4})[-/](\d{1,2})/);
+  if (ym) return `${ym[1]}-${ym[2].padStart(2, '0')}`;
+  const dmy = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, '0')}`;
+  const my = trimmed.match(/^(\d{1,2})[-/](\d{4})$/);
+  if (my) return `${my[2]}-${my[1].padStart(2, '0')}`;
+  return trimmed;
 }
 
 export function toDayValue(value?: string): string {
   if (!value) return '';
   const trimmed = value.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-  if (/^\d{4}-\d{2}$/.test(trimmed)) return `${trimmed}-01`;
+  const ymd = trimmed.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (ymd) return `${ymd[1]}-${ymd[2].padStart(2, '0')}-${ymd[3].padStart(2, '0')}`;
+  const dmy = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  const ym = trimmed.match(/^(\d{4})[-/](\d{1,2})$/);
+  if (ym) return `${ym[1]}-${ym[2].padStart(2, '0')}-01`;
+  const my = trimmed.match(/^(\d{1,2})[-/](\d{4})$/);
+  if (my) return `${my[2]}-${my[1].padStart(2, '0')}-01`;
   return trimmed;
 }
 
@@ -49,15 +60,40 @@ export function toDayValue(value?: string): string {
 export function formatProductDateLabel(value?: string, emptyLabel = '—'): string {
   if (!value || !value.trim()) return emptyLabel;
   const trimmed = value.trim();
-  const ym = trimmed.match(/^(\d{4})-(\d{2})$/);
+  const ym = trimmed.match(/^(\d{4})[-/](\d{1,2})$/);
   if (ym) {
-    return `${ym[2]}/${ym[1]}`;
+    return `${ym[2].padStart(2, '0')}/${ym[1]}`;
   }
-  const ymd = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const ymd = trimmed.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
   if (ymd) {
-    return `${ymd[3]}/${ymd[2]}/${ymd[1]}`;
+    return `${ymd[3].padStart(2, '0')}/${ymd[2].padStart(2, '0')}/${ymd[1]}`;
+  }
+  const my = trimmed.match(/^(\d{1,2})[-/](\d{4})$/);
+  if (my) {
+    return `${my[1].padStart(2, '0')}/${my[2]}`;
+  }
+  const dmy = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmy) {
+    return `${dmy[1].padStart(2, '0')}/${dmy[2].padStart(2, '0')}/${dmy[3]}`;
   }
   return trimmed;
+}
+
+export function resolveFechaElaboracionProducto(
+  item?: Partial<InsumoInventario> | null
+): string | undefined {
+  if (!item) return undefined;
+  const direct = item.fechaElaboracion?.trim();
+  if (direct) return direct;
+  if (Array.isArray(item.lotes) && item.lotes.length > 0) {
+    const withStock = item.lotes.find(
+      (l) => l.fechaElaboracion && l.fechaElaboracion.trim() && (Number(l.stockActual) || 0) > 0
+    );
+    if (withStock?.fechaElaboracion) return withStock.fechaElaboracion.trim();
+    const anyLot = item.lotes.find((l) => l.fechaElaboracion && l.fechaElaboracion.trim());
+    if (anyLot?.fechaElaboracion) return anyLot.fechaElaboracion.trim();
+  }
+  return undefined;
 }
 
 export function isCategoriaSinVencimientoDefault(cat?: string): boolean {

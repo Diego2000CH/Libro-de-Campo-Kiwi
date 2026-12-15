@@ -310,9 +310,9 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
     resetAutoIngrediente();
     setFormData({
       ...insumo,
-      fechaElaboracion: hasExactDay ? (insumo.fechaElaboracion || '') : toMonthValue(insumo.fechaElaboracion),
+      fechaElaboracion: hasExactDay ? toDayValue(insumo.fechaElaboracion) : toMonthValue(insumo.fechaElaboracion),
       sinVencimiento: sinVenc,
-      fechaVencimiento: sinVenc ? '' : (hasExactDay ? (insumo.fechaVencimiento || '') : toMonthValue(insumo.fechaVencimiento)),
+      fechaVencimiento: sinVenc ? '' : (hasExactDay ? toDayValue(insumo.fechaVencimiento) : toMonthValue(insumo.fechaVencimiento)),
     });
     setIsEditModalOpen(true);
   };

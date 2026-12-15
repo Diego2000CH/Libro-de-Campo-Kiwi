@@ -23,6 +23,7 @@ import { normalizarCondicionHorasFrio } from './agroClimaCalculos';
 import {
   formatProductDateLabel,
   isProductoSinVencimiento,
+  resolveFechaElaboracionProducto,
 } from './productDates';
 import { evaluateAutorizacionKiwiPorTexto } from './agroquimicosCatalogo';
 import { calcularETc, resolveClimaKc } from './evapotranspiracion';
@@ -968,7 +969,7 @@ function buildBodegaFitoSection(b: ReportBuilder, items: InsumoInventario[]) {
       `${num(item.stockActual, 2)} ${item.unidad}\nMín: ${num(item.stockMinimo, 2)} ${getUnidadStockMinimo(
         item
       )}${bajoMin ? '\n[BAJO MÍNIMO]' : ''}`,
-      `${carenciaTxt}\nFab: ${formatProductDateLabel(item.fechaElaboracion)}\nVenc: ${vencTxt}${
+      `${carenciaTxt}\nFab: ${formatProductDateLabel(resolveFechaElaboracionProducto(item))}\nVenc: ${vencTxt}${
         tieneLoteVencido ? '\n[LOTE VENCIDO]' : ''
       }`,
       dosisObs || '—',
@@ -1022,7 +1023,7 @@ function buildBodegaMaterialesSection(b: ReportBuilder, items: InsumoInventario[
       )}${bajoMin ? ' [BAJO]' : ''}\nConsumo: ${num(item.consumoHistoricoAcumulado || 0, 2)} ${
         item.unidad
       }`,
-      `Fab: ${formatProductDateLabel(item.fechaElaboracion)}\nVenc: ${vencTxt}`,
+      `Fab: ${formatProductDateLabel(resolveFechaElaboracionProducto(item))}\nVenc: ${vencTxt}`,
       `${destinosTxt}\n${str(item.ubicacionBodega)}${
         item.observaciones ? `\n${item.observaciones}` : ''
       }`,

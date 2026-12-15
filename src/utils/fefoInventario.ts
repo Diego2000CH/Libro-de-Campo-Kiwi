@@ -335,13 +335,22 @@ export function sincronizarResumenLotesInsumo(item: InsumoInventario): InsumoInv
     lotesLimpios.reduce((acc, l) => acc + l.stockActual, 0),
     4
   );
+  const fallbackFab =
+    lotesLimpios.find((l) => l.fechaElaboracion && l.fechaElaboracion.trim() && l.stockActual > 0)
+      ?.fechaElaboracion?.trim() ||
+    lotesLimpios.find((l) => l.fechaElaboracion && l.fechaElaboracion.trim())
+      ?.fechaElaboracion?.trim();
 
   return {
     ...item,
     stockActual: totalStock,
     lotes: lotesLimpios,
     lote: resumen?.codigoLote || item.lote,
-    fechaElaboracion: resumen?.fechaElaboracion ?? item.fechaElaboracion,
+    fechaElaboracion:
+      resumen?.fechaElaboracion?.trim() ||
+      fallbackFab ||
+      item.fechaElaboracion?.trim() ||
+      undefined,
     sinVencimiento: resumen ? resumen.sinVencimiento : item.sinVencimiento,
     fechaVencimiento: resumen
       ? resumen.sinVencimiento
@@ -539,6 +548,7 @@ export function revertirDeduccionFefoInventario(
         lotes.push({
           id: ref.loteId || `lot-rest-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
           codigoLote: ref.codigoLote || 'LOTE-BASE',
+          fechaElaboracion: item.fechaElaboracion,
           fechaVencimiento: ref.fechaVencimiento,
           sinVencimiento: !ref.fechaVencimiento,
           stockActual: qty,

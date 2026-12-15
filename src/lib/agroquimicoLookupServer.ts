@@ -448,6 +448,7 @@ export interface ServerQrResolveResult {
   estadoAutorizacionKiwi?: 'autorizado' | 'no_autorizado' | 'revisar_etiqueta' | 'exento';
   autorizadoKiwiDetalle?: string;
   lote?: string;
+  fechaElaboracion?: string;
   fechaVencimiento?: string;
   busy?: boolean;
 }
@@ -502,6 +503,7 @@ const QR_RESOLVE_RESPONSE_SCHEMA = {
     estadoAutorizacionKiwi: { type: Type.STRING },
     autorizadoKiwiDetalle: { type: Type.STRING },
     lote: { type: Type.STRING },
+    fechaElaboracion: { type: Type.STRING },
     fechaVencimiento: { type: Type.STRING },
   },
   required: [
@@ -595,6 +597,9 @@ function parseQrOrPhotoPayload(rawResponse: string): ServerQrResolveResult {
       ? String(parsed.autorizadoKiwiDetalle).trim()
       : undefined,
     lote: parsed.lote ? String(parsed.lote).trim() : undefined,
+    fechaElaboracion: parsed.fechaElaboracion
+      ? String(parsed.fechaElaboracion).trim()
+      : undefined,
     fechaVencimiento: parsed.fechaVencimiento
       ? String(parsed.fechaVencimiento).trim()
       : undefined,
@@ -656,6 +661,7 @@ Tu tarea es identificar qué producto agrícola comercial corresponde a ese cód
   "estadoAutorizacionKiwi": "autorizado | no_autorizado | revisar_etiqueta | exento",
   "autorizadoKiwiDetalle": "string",
   "lote": "string",
+  "fechaElaboracion": "YYYY-MM-DD o YYYY-MM o ''",
   "fechaVencimiento": "YYYY-MM-DD o YYYY-MM o ''"
 }
 
@@ -732,11 +738,12 @@ export async function identificarProductoPorFotoWithGemini(params: {
   const prompt = `Eres un ingeniero agrónomo especialista en insumos agrícolas, fitosanitarios, desinfectantes de herramientas/campo (ej. Amonio Cuaternario, Hipoclorito, Ácido Peracético, Kilol), fertilizantes, bioestimulantes, enmiendas y etiquetas oficiales del SAG en Chile.
 
 Analiza cuidadosamente esta fotografía de un envase, botella, bidón, caja, saco o etiqueta de un insumo agrícola o desinfectante de huerto.
-Lee todo el texto visible (marca comercial principal, nombre químico/genérico del envase como "Amonio Cuaternario" o "Urea", formulación como WG/WP/SC/EC/SL, concentración, ingrediente activo o fórmula N-P-K, N° de registro SAG, fabricante/titular, contenido neto en Kg/Litros/cc/ml/gramos, número de lote y fecha de vencimiento si aparecen).
+Lee todo el texto visible (marca comercial principal, nombre químico/genérico del envase como "Amonio Cuaternario" o "Urea", formulación como WG/WP/SC/EC/SL, concentración, ingrediente activo o fórmula N-P-K, N° de registro SAG, fabricante/titular, contenido neto en Kg/Litros/cc/ml/gramos, número de lote, fecha de fabricación/elaboración y fecha de vencimiento si aparecen).
 
 IMPORTANTE:
 - Aunque en la cara fotografiada solo aparezca el nombre comercial/genérico o esté sin marca de fantasía (ej. "Amonio Cuaternario 5ta Generación Desinfectante", "Azufre", "Urea"), IDENTIFICA el producto y completa tu conocimiento agronómico verificado (ingrediente activo o fórmula N-P-K, categoría, fabricante si aparece, dosis referencial y estado de autorización para Kiwi en Chile).
 - La etiqueta puede estar sobre una botella cilíndrica, levemente inclinada o con brillo plástico: reconstruye y lee con precisión las letras principales del envase.
+- Si aparecen fechas como FAB / ELAB / MFG / PROD y VENC / EXP / CAD, extráelas en "fechaElaboracion" y "fechaVencimiento" en formato YYYY-MM-DD o YYYY-MM.
 
 Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
 {
@@ -756,6 +763,7 @@ Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
   "estadoAutorizacionKiwi": "autorizado | no_autorizado | revisar_etiqueta | exento",
   "autorizadoKiwiDetalle": "string",
   "lote": "string",
+  "fechaElaboracion": "YYYY-MM-DD o YYYY-MM o ''",
   "fechaVencimiento": "YYYY-MM-DD o YYYY-MM o ''"
 }
 

@@ -109,28 +109,100 @@ function extractPackagingFromOcr(raw: string): {
   };
 }
 
-function extractLotAndExpFromOcr(raw: string): {
+function normalizeOcrDateCandidate(raw?: string): { iso: string; sortKey: number } | undefined {
+  if (!raw) return undefined;
+  const clean = raw.trim();
+
+  const ymd = clean.match(/^(20\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])$/);
+  if (ymd) {
+    const y = Number(ymd[1]);
+    const m = ymd[2].padStart(2, '0');
+    const d = ymd[3].padStart(2, '0');
+    return { iso: `${y}-${m}-${d}`, sortKey: y * 10000 + Number(m) * 100 + Number(d) };
+  }
+
+  const dmy = clean.match(/^(0?[1-9]|[12]\d|3[01])[-/](0?[1-9]|1[0-2])[-/](20\d{2})$/);
+  if (dmy) {
+    const y = Number(dmy[3]);
+    const m = dmy[2].padStart(2, '0');
+    const d = dmy[1].padStart(2, '0');
+    return { iso: `${y}-${m}-${d}`, sortKey: y * 10000 + Number(m) * 100 + Number(d) };
+  }
+
+  const ym = clean.match(/^(20\d{2})[-/](0?[1-9]|1[0-2])$/);
+  if (ym) {
+    const y = Number(ym[1]);
+    const m = ym[2].padStart(2, '0');
+    return { iso: `${y}-${m}`, sortKey: y * 10000 + Number(m) * 100 + 1 };
+  }
+
+  const my = clean.match(/^(0?[1-9]|1[0-2])[-/](20\d{2})$/);
+  if (my) {
+    const y = Number(my[2]);
+    const m = my[1].padStart(2, '0');
+    return { iso: `${y}-${m}`, sortKey: y * 10000 + Number(m) * 100 + 1 };
+  }
+
+  const my2 = clean.match(/^(0?[1-9]|1[0-2])[-/](\d{2})$/);
+  if (my2) {
+    const y = Number(`20${my2[2]}`);
+    const m = my2[1].padStart(2, '0');
+    return { iso: `${y}-${m}`, sortKey: y * 10000 + Number(m) * 100 + 1 };
+  }
+
+  return undefined;
+}
+
+export function extractLotAndExpFromOcr(raw: string): {
   lote?: string;
+  fechaElaboracion?: string;
   fechaVencimiento?: string;
 } {
   const loteM = raw.match(/\b(?:lote|lot|batch|lt)\s*[:=#-]?\s*([A-Za-z0-9._-]{3,20})/i);
-  const ymdM = raw.match(/\b(20\d{2})[-/](0?[1-9]|1[0-2])(?:[-/](0?[1-9]|[12]\d|3[01]))?\b/);
-  const dmyM = raw.match(/\b(?:0?[1-9]|[12]\d|3[01])[-/](0?[1-9]|1[0-2])[-/](20\d{2})\b/);
-  const myM = raw.match(/\b(0?[1-9]|1[0-2])[-/](20\d{2})\b/);
 
-  let fechaVencimiento: string | undefined;
-  if (ymdM) {
-    fechaVencimiento = ymdM[3]
-      ? `${ymdM[1]}-${ymdM[2].padStart(2, '0')}-${ymdM[3].padStart(2, '0')}`
-      : `${ymdM[1]}-${ymdM[2].padStart(2, '0')}`;
-  } else if (dmyM) {
-    fechaVencimiento = `${dmyM[3]}-${dmyM[2].padStart(2, '0')}`;
-  } else if (myM) {
-    fechaVencimiento = `${myM[2]}-${myM[1].padStart(2, '0')}`;
+  const fabLabelM = raw.match(
+    /(?:f\.?\s*(?:fab|elab)|fab(?:ricaci[oó]n)?|elab(?:oraci[oó]n)?|mfg|mfd|prod(?:ucci[oó]n)?|fecha\s+de\s+(?:fab(?:ricaci[oó]n)?|elab(?:oraci[oó]n)?))\s*[:.#=-]?\s*([0-9]{1,4}[/-][0-9]{1,4}(?:[/-][0-9]{2,4})?)(?![0-9])/i
+  );
+  const expLabelM = raw.match(
+    /(?:f\.?\s*v(?:enc)?|venc(?:imiento)?|exp(?:ira|iraci[oó]n)?|cad(?:ucidad)?|vto|use\s*by|best\s*before|fecha\s+de\s+venc(?:imiento)?)\s*[:.#=-]?\s*([0-9]{1,4}[/-][0-9]{1,4}(?:[/-][0-9]{2,4})?)(?![0-9])/i
+  );
+
+  let fechaElaboracion = normalizeOcrDateCandidate(fabLabelM?.[1])?.iso;
+  let fechaVencimiento = normalizeOcrDateCandidate(expLabelM?.[1])?.iso;
+
+  const dateTokenRegex =
+    /\b(?:20\d{2}[-/](?:0?[1-9]|1[0-2])(?:[-/](?:0?[1-9]|[12]\d|3[01]))?|(?:0?[1-9]|[12]\d|3[01])[-/](?:0?[1-9]|1[0-2])[-/]20\d{2}|(?:0?[1-9]|1[0-2])[-/]20\d{2})\b/g;
+
+  const allCandidates: { iso: string; sortKey: number }[] = [];
+  const seenIso = new Set<string>();
+  for (const m of raw.matchAll(dateTokenRegex)) {
+    const parsed = normalizeOcrDateCandidate(m[0]);
+    if (parsed && !seenIso.has(parsed.iso)) {
+      seenIso.add(parsed.iso);
+      allCandidates.push(parsed);
+    }
+  }
+  allCandidates.sort((a, b) => a.sortKey - b.sortKey);
+
+  if (allCandidates.length >= 2) {
+    const earliest = allCandidates[0];
+    const latest = allCandidates[allCandidates.length - 1];
+    if (!fechaElaboracion && earliest.iso !== fechaVencimiento) {
+      fechaElaboracion = earliest.iso;
+    }
+    if (!fechaVencimiento && latest.iso !== fechaElaboracion) {
+      fechaVencimiento = latest.iso;
+    }
+  } else if (allCandidates.length === 1) {
+    const only = allCandidates[0].iso;
+    if (!fechaVencimiento && only !== fechaElaboracion) {
+      fechaVencimiento = only;
+    }
   }
 
   return {
     lote: loteM?.[1]?.trim(),
+    fechaElaboracion,
     fechaVencimiento,
   };
 }

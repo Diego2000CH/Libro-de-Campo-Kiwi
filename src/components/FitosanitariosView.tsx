@@ -15,6 +15,7 @@ import {
   getCurrentYearMonth,
   isFullDayDate,
   isProductoSinVencimiento,
+  resolveFechaElaboracionProducto,
   toDayValue,
   toMonthValue,
 } from '../utils/productDates';
@@ -782,7 +783,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     scanned: ParsedAgroQrData,
     initialQty: number,
     unidad: FitoUnidad,
-    overrides?: { lote?: string; fechaVencimiento?: string }
+    overrides?: { lote?: string; fechaElaboracion?: string; fechaVencimiento?: string }
   ): QrAutoCreateResult => {
     const defaultCat = resolveQrCategoria(scanned);
     const isFert = defaultCat === 'fertilizante';
@@ -841,6 +842,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         : 12;
 
     const cleanStock = roundAgroDecimal(Math.max(0.0001, Number(initialQty) || 1), 4);
+    const cleanFab = (overrides?.fechaElaboracion || scanned.fechaElaboracion || '').trim();
     const cleanVenc = (overrides?.fechaVencimiento || scanned.fechaVencimiento || '').trim();
     const cleanLote =
       (overrides?.lote || scanned.lote || '').trim() || `LT-${new Date().getFullYear()}`;
@@ -862,7 +864,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       estadoFertilizante: isFert ? 'granulado' : undefined,
       solubilidadFertilizante: isFert ? 'soluble' : undefined,
       composicionFertilizante: isFert ? finalComposicion : undefined,
-      fechaElaboracion: scanned.fechaElaboracion || getCurrentYearMonth(),
+      fechaElaboracion: cleanFab || getCurrentYearMonth(),
       sinVencimiento: !cleanVenc,
       fechaVencimiento: cleanVenc || undefined,
       destinosUso: ['kiwi'],
@@ -884,7 +886,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         {
           id: `lot-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
           codigoLote: cleanLote,
-          fechaElaboracion: scanned.fechaElaboracion || getCurrentYearMonth(),
+          fechaElaboracion: cleanFab || getCurrentYearMonth(),
           fechaVencimiento: cleanVenc || undefined,
           sinVencimiento: !cleanVenc,
           stockActual: cleanStock,
@@ -921,7 +923,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     if (scanned.lote || scanned.fechaVencimiento) {
       updated = agregarNuevoLoteAInsumo(insumo, {
         codigoLote: (scanned.lote || '').trim() || `LT-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}`,
-        fechaElaboracion: scanned.fechaElaboracion || undefined,
+        fechaElaboracion: scanned.fechaElaboracion || insumo.fechaElaboracion || undefined,
         fechaVencimiento: scanned.fechaVencimiento || undefined,
         sinVencimiento: !scanned.fechaVencimiento && Boolean(insumo.sinVencimiento),
         stockActual: cleanAdded,
@@ -933,7 +935,11 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       const targetId = ordenados[0]?.id;
       const nextLotes = lotesBase.map((l) =>
         l.id === targetId
-          ? { ...l, stockActual: roundAgroDecimal(l.stockActual + cleanAdded, 4) }
+          ? {
+              ...l,
+              stockActual: roundAgroDecimal(l.stockActual + cleanAdded, 4),
+              fechaElaboracion: scanned.fechaElaboracion?.trim() || l.fechaElaboracion,
+            }
           : l
       );
       updated = sincronizarResumenLotesInsumo({
@@ -973,6 +979,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       stockActual?: number;
       unidad?: FitoUnidad;
       lote?: string;
+      fechaElaboracion?: string;
       fechaVencimiento?: string;
       codigoQR?: string;
     }
@@ -1007,6 +1014,9 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
 
       if (patch.lote !== undefined && patch.lote.trim()) {
         lotesUpdated[targetIdx].codigoLote = patch.lote.trim();
+      }
+      if (patch.fechaElaboracion !== undefined) {
+        lotesUpdated[targetIdx].fechaElaboracion = patch.fechaElaboracion.trim() || undefined;
       }
       if (patch.fechaVencimiento !== undefined) {
         lotesUpdated[targetIdx].fechaVencimiento = targetVenc;
@@ -1059,11 +1069,30 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
 
   const handleEditExistingFromQr = (insumo: InsumoInventario, scanned: ParsedAgroQrData) => {
     handleOpenEdit(insumo);
+    const useExact =
+      isFullDayDate(scanned.fechaElaboracion) ||
+      isFullDayDate(scanned.fechaVencimiento) ||
+      isFullDayDate(insumo.fechaElaboracion) ||
+      isFullDayDate(insumo.fechaVencimiento);
+    if (useExact) setUsarDiaExacto(true);
     setFormFito((prev) => ({
       ...prev,
       codigoQR: mergeCodigoQr(prev.codigoQR, scanned.codigoQR) || '',
       lote: scanned.lote || prev.lote,
-      fechaVencimiento: prev.fechaVencimiento || scanned.fechaVencimiento || '',
+      fechaElaboracion:
+        prev.fechaElaboracion ||
+        (scanned.fechaElaboracion
+          ? useExact
+            ? toDayValue(scanned.fechaElaboracion)
+            : toMonthValue(scanned.fechaElaboracion)
+          : ''),
+      fechaVencimiento:
+        prev.fechaVencimiento ||
+        (scanned.fechaVencimiento
+          ? useExact
+            ? toDayValue(scanned.fechaVencimiento)
+            : toMonthValue(scanned.fechaVencimiento)
+          : ''),
     }));
   };
 
@@ -1074,7 +1103,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     const validUnidad = (['Kg', 'Litros', 'cc', 'ml', 'gramos'].includes(item.unidad as string))
       ? (item.unidad as any)
       : (item.unidad === 'kg' ? 'Kg' : item.unidad === 'L' ? 'Litros' : 'Kg');
-    const hasExactDay = isFullDayDate(item.fechaElaboracion) || isFullDayDate(item.fechaVencimiento);
+    const resolvedFab = resolveFechaElaboracionProducto(item);
+    const hasExactDay = isFullDayDate(resolvedFab) || isFullDayDate(item.fechaVencimiento);
     setUsarDiaExacto(hasExactDay);
     const sinVenc = isProductoSinVencimiento(item);
     setIngredienteManualOverride(
@@ -1097,9 +1127,9 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       estadoFertilizante: item.estadoFertilizante || 'granulado',
       solubilidadFertilizante: item.solubilidadFertilizante || 'soluble',
       composicionFertilizante: item.composicionFertilizante || '',
-      fechaElaboracion: hasExactDay ? (item.fechaElaboracion || '') : toMonthValue(item.fechaElaboracion),
+      fechaElaboracion: hasExactDay ? toDayValue(resolvedFab) : toMonthValue(resolvedFab),
       sinVencimiento: sinVenc,
-      fechaVencimiento: sinVenc ? '' : (hasExactDay ? (item.fechaVencimiento || '') : toMonthValue(item.fechaVencimiento)),
+      fechaVencimiento: sinVenc ? '' : (hasExactDay ? toDayValue(item.fechaVencimiento) : toMonthValue(item.fechaVencimiento)),
       destinosUso: item.destinosUso && item.destinosUso.length > 0 ? item.destinosUso : ['kiwi'],
       autorizadoKiwi: kiwiInfo.autorizadoKiwi,
       estadoAutorizacionKiwi: kiwiInfo.estadoAutorizacionKiwi,
@@ -1272,6 +1302,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
             ...l,
             id: l.id || `${editingInsumo.id}-lote-${idx + 1}`,
             codigoLote: (l.codigoLote || '').trim() || `LT-${idx + 1}`,
+            fechaElaboracion: l.fechaElaboracion?.trim() || undefined,
             stockActual: Math.max(0, roundAgroDecimal(Number(l.stockActual) || 0, 4)),
             sinVencimiento: l.sinVencimiento === true || !(l.fechaVencimiento && l.fechaVencimiento.trim()),
             fechaVencimiento:
@@ -1883,9 +1914,33 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                       <span className="text-stone-400 block text-[10px] flex items-center gap-1">
                         <Calendar className="w-3 h-3 text-stone-400" /> F. Fabricación:
                       </span>
-                      <strong className="font-mono text-stone-800 dark:text-stone-200">
-                        {formatProductDateLabel(item.fechaElaboracion, 'No registrada')}
-                      </strong>
+                      {(() => {
+                        const fechaFab = resolveFechaElaboracionProducto(item);
+                        if (fechaFab) {
+                          return (
+                            <strong className="font-mono text-stone-800 dark:text-stone-200">
+                              {formatProductDateLabel(fechaFab)}
+                            </strong>
+                          );
+                        }
+                        if (canEdit) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEdit(item)}
+                              title="Agregar fecha de fabricación en la ficha del producto"
+                              className="font-mono font-bold text-amber-800 dark:text-amber-300 hover:underline cursor-pointer text-left"
+                            >
+                              Sin fecha · Agregar
+                            </button>
+                          );
+                        }
+                        return (
+                          <strong className="font-mono text-stone-500 dark:text-stone-400">
+                            No registrada
+                          </strong>
+                        );
+                      })()}
                     </div>
                     <div className="p-1.5 bg-stone-50 dark:bg-stone-800/70 rounded-lg">
                       <span className="text-stone-400 block text-[10px] flex items-center gap-1">
@@ -1956,6 +2011,14 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                             >
                               <div className="min-w-0 truncate">
                                 <span className="font-mono font-bold">{lote.codigoLote}</span>
+                                {lote.fechaElaboracion && (
+                                  <>
+                                    <span className="mx-1 opacity-50">·</span>
+                                    <span className="text-[10px] opacity-85">
+                                      Fab {formatProductDateLabel(lote.fechaElaboracion)}
+                                    </span>
+                                  </>
+                                )}
                                 <span className="mx-1 opacity-50">·</span>
                                 <span className="text-[10px]">
                                   {lote.sinVencimiento
@@ -3291,6 +3354,11 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                           ...prev,
                           stockActual: total,
                           lote: first?.codigoLote || prev.lote,
+                          fechaElaboracion: first?.fechaElaboracion
+                            ? usarDiaExacto
+                              ? toDayValue(first.fechaElaboracion)
+                              : toMonthValue(first.fechaElaboracion)
+                            : prev.fechaElaboracion,
                           sinVencimiento: first ? Boolean(first.sinVencimiento) : prev.sinVencimiento,
                           fechaVencimiento: first && !first.sinVencimiento ? (first.fechaVencimiento || '') : '',
                         }));
@@ -3318,7 +3386,21 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                               className="w-full p-1.5 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded font-mono text-[11px] dark:text-stone-100"
                             />
                           </div>
-                          <div className="sm:col-span-4">
+                          <div className="sm:col-span-3">
+                            <label className="block text-[10px] font-bold text-stone-500 mb-0.5">Fabricación:</label>
+                            <input
+                              type="month"
+                              value={toMonthValue(lot.fechaElaboracion)}
+                              onChange={(e) => {
+                                const next = editingLotes.map((x, i) =>
+                                  i === idx ? { ...x, fechaElaboracion: e.target.value } : x
+                                );
+                                syncEditingLotes(next);
+                              }}
+                              className="w-full p-1 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded font-mono text-[11px] dark:text-stone-100"
+                            />
+                          </div>
+                          <div className="sm:col-span-3">
                             <label className="block text-[10px] font-bold text-stone-500 mb-0.5">Vencimiento:</label>
                             <div className="flex items-center gap-1.5">
                               {lot.sinVencimiento ? (
@@ -3359,7 +3441,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                               </label>
                             </div>
                           </div>
-                          <div className="sm:col-span-3">
+                          <div className="sm:col-span-2">
                             <label className="block text-[10px] font-bold text-stone-500 mb-0.5">
                               Stock ({formFito.unidad}):
                             </label>
@@ -3376,7 +3458,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                               className="w-full p-1.5 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded font-mono font-bold text-[11px] tabular-nums dark:text-stone-100"
                             />
                           </div>
-                          <div className="sm:col-span-2 flex justify-end pt-3 sm:pt-0">
+                          <div className="sm:col-span-1 flex justify-end pt-3 sm:pt-0">
                             <button
                               type="button"
                               onClick={() => {

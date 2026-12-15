@@ -345,6 +345,8 @@ export function parseAgroQrPayload(
       }
       const qLot = getParam('lote', 'lot', 'batch', 'l');
       if (qLot && !result.lote) result.lote = qLot;
+      const qElab = getParam('elab', 'elaboracion', 'fabricacion', 'fab', 'mfg');
+      if (qElab && !result.fechaElaboracion) result.fechaElaboracion = parseDateCandidate(qElab);
       const qExp = getParam('vto', 'vencimiento', 'exp', 'expiry');
       if (qExp && !result.fechaVencimiento) result.fechaVencimiento = parseDateCandidate(qExp);
 
@@ -382,6 +384,11 @@ export function parseAgroQrPayload(
 
     const lotLine = trimmed.match(/^(?:lote|lot|batch|lt)\s*[:=#-]?\s*([A-Za-z0-9._/-]+)$/i);
     if (lotLine && !result.lote) result.lote = lotLine[1].trim();
+
+    const elabLine = trimmed.match(/^(?:f\.?\s*(?:fab|elab)|elab(?:oraci[oó]n)?|fabricaci[oó]n|mfg|mfd|fecha\s+fab(?:ricaci[oó]n)?)\s*[:=-]\s*(.+)$/i);
+    if (elabLine && !result.fechaElaboracion) {
+      result.fechaElaboracion = parseDateCandidate(elabLine[1]);
+    }
 
     const expLine = trimmed.match(/^(?:vto|venc(?:imiento)?|exp(?:iry)?|caducidad)\s*[:=-]\s*(.+)$/i);
     if (expLine && !result.fechaVencimiento) {
