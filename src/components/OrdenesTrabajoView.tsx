@@ -41,6 +41,7 @@ import {
   formatResumenLotesConsumidos,
 } from '../utils/fefoInventario';
 import { formatProductDateLabel } from '../utils/productDates';
+import { ExportDocButtons } from './ExportDocButtons';
 import {
   FileCheck2,
   Plus,
@@ -54,7 +55,6 @@ import {
   Package,
   FlaskConical,
   Info,
-  Download,
   Wind,
   Calendar,
   Wrench,
@@ -1076,14 +1076,11 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
             </div>
 
             <div className="flex items-center gap-2 flex-wrap self-start sm:self-center">
-              <button
-                type="button"
-                onClick={() => exportOrdenesTrabajoPDF(ordenesFitosanitarias, explotacion)}
-                className="px-3.5 py-2 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 rounded-xl text-xs font-bold shadow-2xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-              >
-                <Download className="w-4 h-4 text-purple-800 dark:text-purple-300" />
-                <span>Exportar PDF ({ordenesFitosanitarias.length})</span>
-              </button>
+              <ExportDocButtons
+                count={ordenesFitosanitarias.length}
+                accentClassName="text-purple-800 dark:text-purple-300"
+                onExport={(fmt) => exportOrdenesTrabajoPDF(ordenesFitosanitarias, explotacion, fmt)}
+              />
 
               {canEdit && (
                 <button
@@ -1220,15 +1217,11 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
 
                       {/* Acciones */}
                       <div className="flex flex-wrap items-center gap-1.5 self-start sm:self-center">
-                        <button
-                          type="button"
-                          onClick={() => exportOrdenIndividualPDF(orden, explotacion)}
-                          className="px-2.5 py-1.5 bg-purple-50 dark:bg-purple-950/50 hover:bg-purple-100 dark:hover:bg-purple-900/60 text-purple-900 dark:text-purple-200 border border-purple-200 dark:border-purple-800 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
-                          title="Descargar orden individual con receta en orden de nebulizador (PDF)"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>PDF Orden</span>
-                        </button>
+                        <ExportDocButtons
+                          compact
+                          accentClassName="text-purple-800 dark:text-purple-300"
+                          onExport={(fmt) => exportOrdenIndividualPDF(orden, explotacion, fmt)}
+                        />
 
                         <button
                           type="button"
@@ -1523,14 +1516,11 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
             </div>
 
             <div className="flex items-center gap-2 flex-wrap self-start sm:self-center">
-              <button
-                type="button"
-                onClick={() => exportOrdenesMaterialesRiegoPDF(ordenesMaterialesRiego, explotacion)}
-                className="px-3.5 py-2 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 rounded-xl text-xs font-bold shadow-2xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-              >
-                <Download className="w-4 h-4 text-blue-800 dark:text-blue-300" />
-                <span>Exportar PDF ({ordenesMaterialesRiego.length})</span>
-              </button>
+              <ExportDocButtons
+                count={ordenesMaterialesRiego.length}
+                accentClassName="text-blue-800 dark:text-blue-300"
+                onExport={(fmt) => exportOrdenesMaterialesRiegoPDF(ordenesMaterialesRiego, explotacion, fmt)}
+              />
 
               {canEdit && (
                 <button
@@ -3635,22 +3625,19 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 <Printer className="w-4 h-4 text-emerald-400" />
                 <span>Vista Previa Imprimible · Orden {printingOrden.codigoReceta}</span>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => exportOrdenIndividualPDF(printingOrden, explotacion)}
-                  className="px-3 py-1.5 bg-purple-800 hover:bg-purple-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Descargar PDF</span>
-                </button>
+              <div className="flex items-center gap-2 flex-wrap">
+                <ExportDocButtons
+                  compact
+                  accentClassName="text-purple-800 dark:text-purple-300"
+                  onExport={(fmt) => exportOrdenIndividualPDF(printingOrden, explotacion, fmt)}
+                />
                 <button
                   type="button"
                   onClick={() => window.print()}
                   className="px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  <span>Imprimir Orden</span>
+                  <span>Imprimir Carta</span>
                 </button>
                 <button
                   type="button"
@@ -3663,8 +3650,8 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
               </div>
             </div>
 
-            {/* Hoja Blanca A4 */}
-            <div className="print-sheet bg-white text-stone-900 rounded-2xl border border-stone-300 shadow-2xl p-6 sm:p-8 space-y-5 text-xs">
+            {/* Hoja Blanca Tamaño Carta */}
+            <div className="print-sheet max-w-[215.9mm] mx-auto bg-white text-stone-900 rounded-2xl border border-stone-300 shadow-2xl p-6 sm:p-8 space-y-5 text-xs">
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b-2 border-stone-900 pb-4">
                 <div>
                   <div className="text-[10px] font-black uppercase tracking-widest text-purple-900">

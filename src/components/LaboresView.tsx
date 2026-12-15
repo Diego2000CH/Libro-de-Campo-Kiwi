@@ -15,13 +15,13 @@ import {
   FileText, 
   Calendar,
   AlertTriangle,
-  Download,
   Camera,
   X,
   MapPin,
   ChevronLeft,
   ChevronRight
 } from 'lucide-react';
+import { ExportDocButtons } from './ExportDocButtons';
 
 interface LaboresViewProps {
   labores: RegistroLabor[];
@@ -80,9 +80,10 @@ export const LaboresView: React.FC<LaboresViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap self-start sm:self-center">
-          <button
-            type="button"
-            onClick={() => {
+          <ExportDocButtons
+            count={laboresFiltradas.length}
+            accentClassName="text-emerald-800 dark:text-emerald-300"
+            onExport={(fmt) => {
               const parts: string[] = [];
               if (selectedTipo !== 'todos') parts.push(selectedTipo);
               if (selectedParcelaId !== 'todas') {
@@ -90,13 +91,9 @@ export const LaboresView: React.FC<LaboresViewProps> = ({
                 if (pName) parts.push(pName);
               }
               if (searchTerm) parts.push(`"${searchTerm}"`);
-              exportLaboresPDF(laboresFiltradas, explotacion, parts.length ? parts.join(' · ') : undefined);
+              exportLaboresPDF(laboresFiltradas, explotacion, parts.length ? parts.join(' · ') : undefined, fmt);
             }}
-            className="px-3.5 py-2 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 rounded-xl text-xs font-bold shadow-2xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-          >
-            <Download className="w-4 h-4 text-emerald-800 dark:text-emerald-300" />
-            <span>Exportar PDF ({laboresFiltradas.length})</span>
-          </button>
+          />
 
           {canEdit && (
             <>

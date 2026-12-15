@@ -28,7 +28,6 @@ import {
   Clock,
   CloudSun,
   Copy,
-  Download,
   Droplet,
   Edit3,
   Plus,
@@ -46,6 +45,7 @@ import {
   X,
 } from 'lucide-react';
 import { exportControlHeladasPDF } from '../utils/pdfExport';
+import { ExportDocButtons } from './ExportDocButtons';
 import { compressImageToDataUrl } from '../utils/imageCompress';
 import { combinarCatalogoFenologico } from '../utils/fenologiaHelper';
 import {
@@ -866,21 +866,19 @@ export const ControlHeladasView: React.FC<ControlHeladasViewProps> = ({
               <span>Configurar Umbrales</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={() =>
+          <ExportDocButtons
+            count={controlesFiltrados.length}
+            accentClassName="text-cyan-700 dark:text-cyan-400"
+            onExport={(fmt) =>
               exportControlHeladasPDF(
                 controlesFiltrados,
                 config,
                 explotacion,
-                filtroAnio !== 'todos' ? `Año ${filtroAnio}` : undefined
+                filtroAnio !== 'todos' ? `Año ${filtroAnio}` : undefined,
+                fmt
               )
             }
-            className="px-3 py-2 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-200 dark:border-stone-800 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
-          >
-            <Download className="w-3.5 h-3.5 text-cyan-700 dark:text-cyan-400" />
-            <span>Exportar PDF</span>
-          </button>
+          />
           {canEdit && (
             <button
               type="button"

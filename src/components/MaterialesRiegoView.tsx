@@ -26,10 +26,10 @@ import {
   Calendar, 
   Layers,
   Sparkles,
-  Download,
   BellOff,
   RotateCcw
 } from 'lucide-react';
+import { ExportDocButtons } from './ExportDocButtons';
 import { isInsumoStockBajoActivo } from '../utils/alertasHuerto';
 import { NumericInput } from './NumericInput';
 import { roundAgroDecimal } from '../utils/numberPrecision';
@@ -327,18 +327,15 @@ export const MaterialesRiegoView: React.FC<MaterialesRiegoViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap self-start sm:self-center">
-          <button
-            type="button"
-            onClick={() => {
+          <ExportDocButtons
+            count={materialesFiltrados.length}
+            accentClassName="text-blue-900 dark:text-blue-200"
+            onExport={(fmt) => {
               const catName = CATEGORIAS_MATERIALES.find((c) => c.id === selectedCategoria)?.label;
               const filtro = selectedCategoria !== 'todos' || searchTerm ? `${catName || 'Todos'}${searchTerm ? ` · "${searchTerm}"` : ''}` : undefined;
-              exportBodegaRiegoMaterialesPDF(materialesFiltrados, explotacion, filtro);
+              exportBodegaRiegoMaterialesPDF(materialesFiltrados, explotacion, filtro, fmt);
             }}
-            className="px-3.5 py-2 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 rounded-xl text-xs font-bold shadow-2xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-          >
-            <Download className="w-4 h-4 text-blue-900 dark:text-blue-200" />
-            <span>Exportar PDF ({materialesFiltrados.length})</span>
-          </button>
+          />
 
           {canEdit && (
             <button

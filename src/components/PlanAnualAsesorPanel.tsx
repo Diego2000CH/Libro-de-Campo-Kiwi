@@ -8,11 +8,11 @@ import {
 } from '../types/campo';
 import { evaluarVentanaPulverizacion } from '../utils/pulverizacionHelper';
 import { exportPlanAnualAsesorPDF } from '../utils/pdfExport';
+import { ExportDocButtons } from './ExportDocButtons';
 import {
   Calendar,
   CalendarClock,
   CloudRain,
-  Download,
   Edit3,
   FlaskConical,
   History,
@@ -417,14 +417,11 @@ export const PlanAnualAsesorPanel: React.FC<PlanAnualAsesorPanelProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap self-start sm:self-center">
-          <button
-            type="button"
-            onClick={() => exportPlanAnualAsesorPDF(tareasHuerto, explotacion)}
-            className="px-3.5 py-2 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 rounded-xl text-xs font-bold shadow-2xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-          >
-            <Download className="w-4 h-4 text-emerald-800 dark:text-emerald-300" />
-            <span>Exportar Plan PDF ({planesAsesor.length})</span>
-          </button>
+          <ExportDocButtons
+            count={planesAsesor.length}
+            accentClassName="text-emerald-800 dark:text-emerald-300"
+            onExport={(fmt) => exportPlanAnualAsesorPDF(tareasHuerto, explotacion, fmt)}
+          />
 
           {canEdit && (
             <button

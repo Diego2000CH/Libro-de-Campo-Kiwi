@@ -16,7 +16,6 @@ import {
   Eye,
   Camera,
   X,
-  Download,
   ImagePlus,
   Edit3,
   Trash2,
@@ -27,6 +26,7 @@ import {
 } from 'lucide-react';
 import { compressImageToDataUrl } from '../utils/imageCompress';
 import { exportMonitoreosPDF } from '../utils/pdfExport';
+import { ExportDocButtons } from './ExportDocButtons';
 import { PsaBioseguridadPanel } from './PsaBioseguridadPanel';
 
 interface MonitoreoViewProps {
@@ -350,14 +350,11 @@ export const MonitoreoView: React.FC<MonitoreoViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap self-start sm:self-center">
-          <button
-            type="button"
-            onClick={() => exportMonitoreosPDF(monitoreos, explotacion)}
-            className="px-3.5 py-2 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 rounded-xl text-xs font-bold shadow-2xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Download className="w-4 h-4 text-rose-800 dark:text-rose-300" />
-            <span>Exportar PDF ({monitoreos.length})</span>
-          </button>
+          <ExportDocButtons
+            count={monitoreos.length}
+            accentClassName="text-rose-800 dark:text-rose-300"
+            onExport={(fmt) => exportMonitoreosPDF(monitoreos, explotacion, fmt)}
+          />
 
           {canEdit && (
             <>

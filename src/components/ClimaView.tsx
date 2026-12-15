@@ -27,7 +27,6 @@ import {
   Plus,
   Trash2,
   Snowflake,
-  Download,
   CheckSquare,
   Square,
   Smartphone,
@@ -36,6 +35,7 @@ import {
   Camera,
   X
 } from 'lucide-react';
+import { ExportDocButtons } from './ExportDocButtons';
 import { calcularGradosDiaPeriodo } from '../utils/agroClimaCalculos';
 import { exportEventualidadesPDF } from '../utils/pdfExport';
 import { ConfigAlertaUv } from '../types/campo';
@@ -1568,20 +1568,18 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
               ))}
             </select>
 
-            <button
-              type="button"
-              onClick={() =>
+            <ExportDocButtons
+              count={eventualidadesFiltradas.length}
+              accentClassName="text-cyan-800 dark:text-cyan-300"
+              onExport={(fmt) =>
                 exportEventualidadesPDF(
                   eventualidadesFiltradas,
                   explotacion,
-                  filtroAnio === 'todos' ? undefined : `Año ${filtroAnio}`
+                  filtroAnio === 'todos' ? undefined : `Año ${filtroAnio}`,
+                  fmt
                 )
               }
-              className="px-3.5 py-2 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-            >
-              <Download className="w-3.5 h-3.5 text-cyan-800 dark:text-cyan-300" />
-              <span>PDF ({eventualidadesFiltradas.length})</span>
-            </button>
+            />
 
             {canEdit && onAddEventualidad && (
               <button

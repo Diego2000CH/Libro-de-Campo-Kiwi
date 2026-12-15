@@ -25,6 +25,7 @@ import { exportDataAsJSON, getStoredData, getStoredSectoresRiego } from '../util
 import { estimarEtapaKiwiPorFrioYGradosDia, normalizarCondicionHorasFrio } from '../utils/agroClimaCalculos';
 import { obtenerEtapaFenologicaActiva } from '../utils/fenologiaHelper';
 import {
+  DocExportFormat,
   esItemFitosanitario,
   esItemMaterialRiego,
   exportBodegaFitosanitariosPDF,
@@ -60,6 +61,7 @@ export const InformeOficialView: React.FC<InformeOficialViewProps> = ({
   const [selectedSections, setSelectedSections] = useState<PdfSectionKey[]>(
     () => PDF_SECTIONS_META.map((s) => s.key)
   );
+  const [downloadFormat, setDownloadFormat] = useState<DocExportFormat>('pdf');
   const [pdfFeedback, setPdfFeedback] = useState<string | null>(null);
 
   const resolvedData: Partial<AppStateData> = useMemo(
@@ -105,15 +107,21 @@ export const InformeOficialView: React.FC<InformeOficialViewProps> = ({
     );
   };
 
-  const handleExportTodoPDF = () => {
-    exportLibroCompletoPDF(resolvedData, undefined, sectoresRiego);
-    notifyPdf('PDF completo del huerto generado y descargado (todos los módulos).');
+  const fmtLabel = downloadFormat === 'word' ? 'Word (.doc Carta)' : 'PDF (Tamaño Carta)';
+
+  const handleExportTodoPDF = (formatOverride?: DocExportFormat) => {
+    const fmt = formatOverride || downloadFormat;
+    const lbl = fmt === 'word' ? 'Word (.doc Carta)' : 'PDF (Tamaño Carta)';
+    exportLibroCompletoPDF(resolvedData, undefined, sectoresRiego, fmt);
+    notifyPdf(`Documento completo en ${lbl} generado y descargado (todos los módulos).`);
   };
 
-  const handleExportSeleccionPDF = () => {
+  const handleExportSeleccionPDF = (formatOverride?: DocExportFormat) => {
     if (selectedSections.length === 0) return;
-    exportLibroCompletoPDF(resolvedData, selectedSections, sectoresRiego);
-    notifyPdf(`PDF personalizado generado con ${selectedSections.length} módulo(s).`);
+    const fmt = formatOverride || downloadFormat;
+    const lbl = fmt === 'word' ? 'Word (.doc Carta)' : 'PDF (Tamaño Carta)';
+    exportLibroCompletoPDF(resolvedData, selectedSections, sectoresRiego, fmt);
+    notifyPdf(`Documento personalizado en ${lbl} generado con ${selectedSections.length} módulo(s).`);
   };
 
   const handlePrint = () => {
@@ -195,21 +203,30 @@ export const InformeOficialView: React.FC<InformeOficialViewProps> = ({
             Resolución SAG N° 2433 / GlobalGAP IFA v6
           </div>
           <h1 className="text-xl sm:text-2xl font-black text-stone-900 dark:text-stone-100 tracking-tight">
-            Informes Oficiales & Exportación PDF Integral
+            Informes Oficiales &amp; Exportación Tamaño Carta / Word
           </h1>
           <p className="text-xs text-stone-500 dark:text-stone-400">
-            Descarga reportes PDF descargables de cualquier módulo o del huerto completo, además del cuaderno oficial imprimible para SAG y GlobalGAP.
+            Descarga reportes oficiales en tamaño Carta (21,6 × 27,9 cm) listos para imprimir en PDF o editar en Word (.doc).
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={handleExportTodoPDF}
+            onClick={() => handleExportTodoPDF('pdf')}
             className="px-3.5 py-2 bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
           >
             <Download className="w-4 h-4" />
-            <span>Exportar Todo a PDF</span>
+            <span>Todo en PDF Carta</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleExportTodoPDF('word')}
+            className="px-3.5 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+          >
+            <FileText className="w-4 h-4" />
+            <span>Todo en Word (.doc)</span>
           </button>
 
           <button
@@ -218,7 +235,7 @@ export const InformeOficialView: React.FC<InformeOficialViewProps> = ({
             className="px-3.5 py-2 bg-stone-800 hover:bg-stone-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
           >
             <Printer className="w-4 h-4" />
-            <span>Imprimir Cuaderno</span>
+            <span>Imprimir Carta</span>
           </button>
 
           <button
@@ -249,69 +266,94 @@ export const InformeOficialView: React.FC<InformeOficialViewProps> = ({
         </div>
       </div>
 
-      {/* CENTRO DE EXPORTACIÓN PDF INTEGRAL */}
+      {/* CENTRO DE EXPORTACIÓN CARTA / WORD */}
       <div className="no-print bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-5 shadow-2xs space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-stone-200 dark:border-stone-800 pb-4">
           <div>
             <h2 className="text-base font-black text-stone-900 dark:text-stone-100 flex items-center gap-2">
               <FileText className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-              <span>Centro de Exportación PDF por Módulos</span>
+              <span>Centro de Exportación por Módulos (Tamaño Carta)</span>
             </h2>
             <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
-              Descarga informes PDF directos de tus bodegas y maquinaria, o selecciona qué módulos combinar en un único documento.
+              Elige si deseas descargar en PDF directo a imprimir o en Word (.doc), y exporta módulos individuales o combinados.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center p-1 rounded-xl bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700">
+              <button
+                type="button"
+                onClick={() => setDownloadFormat('pdf')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  downloadFormat === 'pdf'
+                    ? 'bg-emerald-800 text-white shadow-2xs'
+                    : 'text-stone-700 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white'
+                }`}
+              >
+                PDF Carta
+              </button>
+              <button
+                type="button"
+                onClick={() => setDownloadFormat('word')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  downloadFormat === 'word'
+                    ? 'bg-blue-900 text-white shadow-2xs'
+                    : 'text-stone-700 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white'
+                }`}
+              >
+                Word (.doc Carta)
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => {
-                exportBodegaFitosanitariosPDF(itemsFito, explotacion);
-                notifyPdf(`PDF de Bodega Fitosanitarios descargado (${itemsFito.length} productos).`);
+                exportBodegaFitosanitariosPDF(itemsFito, explotacion, undefined, downloadFormat);
+                notifyPdf(`${fmtLabel} de Bodega Fitosanitarios descargado (${itemsFito.length} productos).`);
               }}
               className="px-3 py-2 bg-stone-50 dark:bg-stone-800/70 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 text-stone-800 dark:text-stone-200 hover:text-emerald-950 dark:hover:text-emerald-100 border border-stone-200 dark:border-stone-800 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
             >
               <FlaskConical className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
-              <span>Bodega Fitosanitarios PDF</span>
+              <span>Bodega Fitosanitarios</span>
               <span className="font-mono tabular-nums text-stone-500 dark:text-stone-400">({itemsFito.length})</span>
             </button>
 
             <button
               type="button"
               onClick={() => {
-                exportBodegaRiegoMaterialesPDF(itemsRiegoMat, explotacion);
-                notifyPdf(`PDF de Bodega Riego & Materiales descargado (${itemsRiegoMat.length} artículos).`);
+                exportBodegaRiegoMaterialesPDF(itemsRiegoMat, explotacion, undefined, downloadFormat);
+                notifyPdf(`${fmtLabel} de Bodega Riego & Materiales descargado (${itemsRiegoMat.length} artículos).`);
               }}
               className="px-3 py-2 bg-stone-50 dark:bg-stone-800/70 hover:bg-blue-50 dark:hover:bg-blue-950/60 text-stone-800 dark:text-stone-200 hover:text-blue-950 dark:hover:text-blue-100 border border-stone-200 dark:border-stone-800 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
             >
               <Wrench className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
-              <span>Bodega Riego & Materiales PDF</span>
+              <span>Bodega Riego &amp; Mat.</span>
               <span className="font-mono tabular-nums text-stone-500 dark:text-stone-400">({itemsRiegoMat.length})</span>
             </button>
 
             <button
               type="button"
               onClick={() => {
-                exportMaquinariaPDF(maquinariasList, mantencionesList, explotacion);
-                notifyPdf(`PDF de Maquinaria y Mantenciones descargado (${maquinariasList.length} equipos).`);
+                exportMaquinariaPDF(maquinariasList, mantencionesList, explotacion, undefined, downloadFormat);
+                notifyPdf(`${fmtLabel} de Maquinaria y Mantenciones descargado (${maquinariasList.length} equipos).`);
               }}
               className="px-3 py-2 bg-stone-50 dark:bg-stone-800/70 hover:bg-amber-50 dark:hover:bg-amber-950/60 text-stone-800 dark:text-stone-200 hover:text-amber-950 dark:hover:text-amber-100 border border-stone-200 dark:border-stone-800 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
             >
               <Tractor className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
-              <span>Maquinaria & Mantenciones PDF</span>
+              <span>Maquinaria &amp; Mant.</span>
               <span className="font-mono tabular-nums text-stone-500 dark:text-stone-400">({maquinariasList.length})</span>
             </button>
 
             <button
               type="button"
               onClick={() => {
-                exportPsaBioseguridadPDF(focosPsaList, bioseguridadLogsList, parcelas, explotacion);
-                notifyPdf(`PDF de Sanidad Psa & Bioseguridad descargado (${focosPsaList.length} focos · ${bioseguridadLogsList.length} desinfecciones).`);
+                exportPsaBioseguridadPDF(focosPsaList, bioseguridadLogsList, parcelas, explotacion, downloadFormat);
+                notifyPdf(`${fmtLabel} de Sanidad Psa & Bioseguridad descargado (${focosPsaList.length} focos · ${bioseguridadLogsList.length} desinfecciones).`);
               }}
               className="px-3 py-2 bg-stone-50 dark:bg-stone-800/70 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-stone-800 dark:text-stone-200 hover:text-rose-950 dark:hover:text-rose-100 border border-stone-200 dark:border-stone-800 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
             >
               <ShieldAlert className="w-3.5 h-3.5 text-rose-700 dark:text-rose-400" />
-              <span>Psa &amp; Bioseguridad PDF</span>
+              <span>Psa &amp; Bioseguridad</span>
               <span className="font-mono tabular-nums text-stone-500 dark:text-stone-400">
                 ({focosPsaList.length + bioseguridadLogsList.length})
               </span>
@@ -326,11 +368,11 @@ export const InformeOficialView: React.FC<InformeOficialViewProps> = ({
           </div>
         )}
 
-        {/* Selector de módulos para PDF combinado */}
+        {/* Selector de módulos para documento combinado */}
         <div className="space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="text-xs font-bold text-stone-700 dark:text-stone-300">
-              Armar PDF Combinado ({selectedSections.length} de {PDF_SECTIONS_META.length} módulos seleccionados):
+              Armar Documento Combinado ({selectedSections.length} de {PDF_SECTIONS_META.length} módulos seleccionados):
             </div>
             <div className="flex items-center gap-2 flex-wrap">
               <button
@@ -350,11 +392,20 @@ export const InformeOficialView: React.FC<InformeOficialViewProps> = ({
               <button
                 type="button"
                 disabled={selectedSections.length === 0}
-                onClick={handleExportSeleccionPDF}
+                onClick={() => handleExportSeleccionPDF('pdf')}
                 className="px-3.5 py-1.5 bg-emerald-800 hover:bg-emerald-700 disabled:bg-stone-300 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Exportar Selección a PDF ({selectedSections.length})</span>
+                <span>PDF Carta ({selectedSections.length})</span>
+              </button>
+              <button
+                type="button"
+                disabled={selectedSections.length === 0}
+                onClick={() => handleExportSeleccionPDF('word')}
+                className="px-3.5 py-1.5 bg-blue-900 hover:bg-blue-800 disabled:bg-stone-300 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Word (.doc) ({selectedSections.length})</span>
               </button>
             </div>
           </div>
@@ -397,8 +448,8 @@ export const InformeOficialView: React.FC<InformeOficialViewProps> = ({
         </div>
       </div>
 
-      {/* DOCUMENTO OFICIAL IMPRIMIBLE */}
-      <div className="print-sheet bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-6 sm:p-10 shadow-sm space-y-6 text-stone-900 dark:text-stone-100 print:border-none print:shadow-none print:p-0">
+      {/* DOCUMENTO OFICIAL IMPRIMIBLE (TAMAÑO CARTA) */}
+      <div className="print-sheet max-w-[215.9mm] mx-auto bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-6 sm:p-10 shadow-sm space-y-6 text-stone-900 dark:text-stone-100 print:border-none print:shadow-none print:p-0">
         {/* Encabezado Oficial */}
         <div className="border-b-2 border-stone-900 pb-4 flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
           <div>

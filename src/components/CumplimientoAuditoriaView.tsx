@@ -39,6 +39,8 @@ import {
 import { compressImageToDataUrl } from '../utils/imageCompress';
 import { createBlankPlanillaBpa, PREFORMED_BPA_TEMPLATE_ITEMS } from '../utils/storage';
 import { getLotesEfectivosInsumo, isLoteVencido } from '../utils/fefoInventario';
+import { exportAuditoriaBpaPDF } from '../utils/pdfExport';
+import { ExportDocButtons } from './ExportDocButtons';
 
 interface CumplimientoAuditoriaViewProps {
   usuarios: UsuarioPredio[];
@@ -814,6 +816,25 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
                     </button>
                   </>
                 )}
+
+                <ExportDocButtons
+                  compact
+                  count={planillaBpa.items.length}
+                  accentClassName="text-emerald-800 dark:text-emerald-300"
+                  onExport={(fmt) =>
+                    exportAuditoriaBpaPDF(
+                      {
+                        planillaBpa,
+                        analisisLaboratorio,
+                        registrosEnvases,
+                        calibracionesEquipo,
+                        fundoNombre,
+                        activeUserName,
+                      },
+                      fmt
+                    )
+                  }
+                />
 
                 <button
                   type="button"

@@ -42,7 +42,6 @@ import {
   Info,
   Layers,
   Leaf,
-  Download,
   BellOff,
   RotateCcw,
   Wand2,
@@ -50,6 +49,7 @@ import {
   QrCode,
   Camera
 } from 'lucide-react';
+import { ExportDocButtons } from './ExportDocButtons';
 import { isInsumoStockBajoActivo } from '../utils/alertasHuerto';
 import { NumericInput } from './NumericInput';
 import {
@@ -547,40 +547,6 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       ...(typeof item.reingresoHoras === 'number'
         ? { tiempoReingresoHoras: item.reingresoHoras }
         : {}),
-    }));
-  };
-
-  const applyPresetProductoKiwi = (preset: {
-    nombreComercial: string;
-    categoriaFito: CategoriaFitosanitario;
-    ingredienteActivo: string;
-    fabricante: string;
-    unidad: 'Kg' | 'Litros' | 'cc' | 'ml' | 'gramos';
-    dosisRecomendadaHa: string;
-    observaciones: string;
-    estadoAutorizacionKiwi: EstadoAutorizacionKiwi;
-    autorizadoKiwiDetalle: string;
-    reingresoHoras: number;
-  }) => {
-    setIngredienteManualOverride(true);
-    setCarenciaManualOverride(true);
-    setKiwiManualOverride(true);
-    setFormFito((prev) => ({
-      ...prev,
-      nombreComercial: preset.nombreComercial,
-      categoriaFito: preset.categoriaFito,
-      ingredienteActivo: preset.ingredienteActivo,
-      fabricante: preset.fabricante,
-      numeroRegistroSAG: 'Sin registro (Uso Huerto)',
-      unidad: preset.unidad,
-      tieneCarencia: false,
-      periodoCarenciaDias: 0,
-      tiempoReingresoHoras: preset.reingresoHoras,
-      dosisRecomendadaHa: preset.dosisRecomendadaHa,
-      observaciones: preset.observaciones,
-      autorizadoKiwi: true,
-      estadoAutorizacionKiwi: preset.estadoAutorizacionKiwi,
-      autorizadoKiwiDetalle: preset.autorizadoKiwiDetalle,
     }));
   };
 
@@ -1457,18 +1423,15 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap self-start sm:self-center">
-          <button
-            type="button"
-            onClick={() => {
+          <ExportDocButtons
+            count={fitoFiltrados.length}
+            accentClassName="text-emerald-800 dark:text-emerald-300"
+            onExport={(fmt) => {
               const catName = CATEGORIAS_FITOSANITARIOS.find((c) => c.id === selectedCategoria)?.label;
               const filtro = selectedCategoria !== 'todos' || searchTerm ? `${catName || 'Todos'}${searchTerm ? ` · "${searchTerm}"` : ''}` : undefined;
-              exportBodegaFitosanitariosPDF(fitoFiltrados, explotacion, filtro);
+              exportBodegaFitosanitariosPDF(fitoFiltrados, explotacion, filtro, fmt);
             }}
-            className="px-3.5 py-2 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 rounded-xl text-xs font-bold shadow-2xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-          >
-            <Download className="w-4 h-4 text-emerald-800 dark:text-emerald-300" />
-            <span>Exportar PDF ({fitoFiltrados.length})</span>
-          </button>
+          />
 
           {canEdit && (
             <>
@@ -2220,102 +2183,6 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
               <button onClick={() => setIsNewModalOpen(false)} className="text-emerald-200 hover:text-white cursor-pointer">✕</button>
             </div>
             <form onSubmit={handleGuardarNuevo} className="p-5 space-y-3.5 text-xs max-h-[85vh] overflow-y-auto">
-              {/* Accesos rápidos para Productos Comunes en Kiwi sin Reg. SAG obligatorio */}
-              <div className="p-2.5 rounded-xl bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700/80 space-y-1.5">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                  Carga rápida — Insumos frecuentes de poda y bioseguridad en Kiwis
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      applyPresetProductoKiwi({
-                        nombreComercial: 'Permanganato de Potasio (KMnO4)',
-                        categoriaFito: 'desinfectante',
-                        ingredienteActivo:
-                          'Permanganato de Potasio (KMnO4) — Desinfectante oxidante de tijeras y herramientas de poda',
-                        fabricante: 'Insumo Químico Agrícola',
-                        unidad: 'Kg',
-                        dosisRecomendadaHa: '1–2 g/L solución desinfección',
-                        observaciones: 'Preparación de solución desinfectante para tijeras y serruchos de poda contra Psa.',
-                        estadoAutorizacionKiwi: 'exento',
-                        autorizadoKiwiDetalle:
-                          'Desinfectante oxidante para tijeras y herramientas de poda contra Psa en kiwi (0 días carencia).',
-                        reingresoHoras: 0,
-                      })
-                    }
-                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-stone-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 font-bold text-[11px] cursor-pointer transition-colors"
-                  >
-                    🧴 Permanganato de Potasio (Tijeras)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      applyPresetProductoKiwi({
-                        nombreComercial: 'Podastik Max',
-                        categoriaFito: 'protector_poda',
-                        ingredienteActivo:
-                          'Pasta protectora y sellante de cortes de poda (barrera física + fungicida/cúprico)',
-                        fabricante: 'Línea Protección de Poda',
-                        unidad: 'Kg',
-                        dosisRecomendadaHa: 'Aplicación directa con brocha sobre corte',
-                        observaciones: 'Sellado de heridas gruesas de poda invernal/verde para prevenir Psa y hongos de madera.',
-                        estadoAutorizacionKiwi: 'autorizado',
-                        autorizadoKiwiDetalle:
-                          'Pasta protectora y sellante de heridas de poda recomendada en kiwis contra Psa.',
-                        reingresoHoras: 4,
-                      })
-                    }
-                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-stone-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 font-bold text-[11px] cursor-pointer transition-colors"
-                  >
-                    🩹 Podastik Max (Pasta Poda)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      applyPresetProductoKiwi({
-                        nombreComercial: 'Amonio Cuaternario 5ta Gen.',
-                        categoriaFito: 'desinfectante',
-                        ingredienteActivo:
-                          'Amonio Cuaternario (Cloruro de Benzalconio / Didecildimetilamonio)',
-                        fabricante: 'Sanitizante Agrícola',
-                        unidad: 'Litros',
-                        dosisRecomendadaHa: '5–10 cc/L agua (tijeras, calzado y equipos)',
-                        observaciones: 'Pediluvio, desinfección de tijeras de poda, neumáticos de tractor y bins.',
-                        estadoAutorizacionKiwi: 'exento',
-                        autorizadoKiwiDetalle:
-                          'Sanitizante agrícola de herramientas, maquinaria y pediluvios contra Psa en kiwi (0 días carencia).',
-                        reingresoHoras: 0,
-                      })
-                    }
-                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-stone-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 font-bold text-[11px] cursor-pointer transition-colors"
-                  >
-                    🧴 Amonio Cuaternario
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      applyPresetProductoKiwi({
-                        nombreComercial: '',
-                        categoriaFito: 'otro_kiwi',
-                        ingredienteActivo: '',
-                        fabricante: 'Uso Interno Huerto',
-                        unidad: 'Litros',
-                        dosisRecomendadaHa: '',
-                        observaciones: 'Insumo de apoyo en manejo de huerto de kiwi sin registro plaguicida SAG.',
-                        estadoAutorizacionKiwi: 'exento',
-                        autorizadoKiwiDetalle:
-                          'Insumo auxiliar de manejo en huerto de kiwi sin residuo en fruta.',
-                        reingresoHoras: 0,
-                      })
-                    }
-                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-stone-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 font-bold text-[11px] cursor-pointer transition-colors"
-                  >
-                    🥝 Otro Insumo (Sin Reg. SAG)
-                  </button>
-                </div>
-              </div>
-
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Categoría del Producto:</label>
