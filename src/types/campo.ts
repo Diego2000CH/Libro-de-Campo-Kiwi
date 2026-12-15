@@ -702,6 +702,7 @@ export interface RegistroMantencionMaquinaria {
   maquinariaNombre: string;
   fecha: string;
   horometro: number;
+  sinHorometro?: boolean;
   tipoMantencion: string; // 'Cambio aceite motor y filtros', 'Calibración pastillas nebulizador', 'Engrase general', etc.
   tallerOMecanico: string;
   costoCLP: number;
@@ -710,6 +711,8 @@ export interface RegistroMantencionMaquinaria {
   fotoEvidenciaDataUrl?: string;
 }
 
+export type ModalidadMantencionMaquinaria = 'horometro' | 'calendario' | 'esporadica';
+
 export interface MaquinariaEquipo {
   id: string;
   codigoInterno: string; // 'TRAC-01', 'PULV-01', etc.
@@ -717,10 +720,14 @@ export interface MaquinariaEquipo {
   tipo: 'tractor' | 'pulverizador' | 'atomizador' | 'bomba_espalda' | 'camioneta' | 'coloso' | 'desbrozadora' | 'generador' | 'motobomba' | 'otro';
   marcaModelo: string;
   patenteOSerie: string;
+  sinPatente?: boolean;
   anio: number;
+  tieneHorometro?: boolean; // false para carros, colosos, bombas manuales o equipos sin marcador
   horometroActual: number; // o Kilómetros
   horometroUltimaMantencion: number;
-  frecuenciaMantencionHoras: number; // ej. 250 horas
+  frecuenciaMantencionHoras: number; // ej. 250 horas (0 si no controla por horas)
+  modalidadMantencion?: ModalidadMantencionMaquinaria; // 'horometro' (default legado), 'calendario' (ej. anual), 'esporadica'
+  frecuenciaMantencionMeses?: number; // ej. 12 para mantención anual, 6 semestral
   estado: 'operativo' | 'mantencion_proxima' | 'en_taller' | 'fuera_servicio';
   operadorAsignado: string;
   fechaUltimaMantencion: string;

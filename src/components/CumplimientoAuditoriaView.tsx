@@ -38,7 +38,7 @@ import {
 } from 'lucide-react';
 import { compressImageToDataUrl } from '../utils/imageCompress';
 import { createBlankPlanillaBpa, PREFORMED_BPA_TEMPLATE_ITEMS } from '../utils/storage';
-import { diasHastaVencimientoProducto } from '../utils/productDates';
+import { getLotesEfectivosInsumo, isLoteVencido } from '../utils/fefoInventario';
 
 interface CumplimientoAuditoriaViewProps {
   usuarios: UsuarioPredio[];
@@ -169,10 +169,9 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
       (u) => u.fechaVencimientoCarnetSAG && Date.parse(u.fechaVencimientoCarnetSAG) < hoyMs
     );
 
-    const productosVencidos = inventario.filter((i) => {
-      const dias = diasHastaVencimientoProducto(i);
-      return dias !== null && dias < 0;
-    });
+    const alertasVencidosFefo = inventario.flatMap((item) =>
+      getLotesEfectivosInsumo(item).filter((l) => l.stockActual > 0 && isLoteVencido(l))
+    );
 
     const ultimoAgua = analisisLaboratorio
       .filter((a) => a.tipo === 'agua')
@@ -231,13 +230,13 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
       {
         id: 'auto_bodega',
         titulo: 'Bodega libre de productos vencidos',
-        ok: inventario.length > 0 && productosVencidos.length === 0,
+        ok: inventario.length > 0 && alertasVencidosFefo.length === 0,
         detalle:
           inventario.length === 0
             ? 'Bodega aún sin productos ingresados.'
-            : productosVencidos.length > 0
-            ? `${productosVencidos.length} insumo(s) con fecha vencida en inventario.`
-            : `${inventario.length} insumo(s) vigentes sin fechas vencidas.`,
+            : alertasVencidosFefo.length > 0
+            ? `${alertasVencidosFefo.length} lote(s) con fecha vencida y stock en inventario.`
+            : `${inventario.length} insumo(s) vigentes sin lotes vencidos con stock.`,
       },
       {
         id: 'auto_agua',

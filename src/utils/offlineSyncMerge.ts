@@ -5,6 +5,7 @@ import {
   PlanillaAuditoriaBPA,
 } from '../types/campo';
 import { roundAgroDecimal } from './numberPrecision';
+import { sincronizarResumenLotesInsumo } from './fefoInventario';
 
 export const OFFLINE_BASE_STATE_KEY = 'fundo_offline_base_state_v1';
 export const OFFLINE_PENDING_QUEUE_KEY = 'fundo_offline_pending_queue_v1';
@@ -34,7 +35,12 @@ const MODULE_DESCRIPTORS: Array<{
     key: 'ordenesTrabajo',
     modulo: 'Órdenes de Trabajo',
     labelOf: (x) =>
-      `${String(x.numeroOrden || 'OT')} · ${String(x.parcelaNombre || x.nombreInsumo || 'Orden')}`,
+      `${String(x.codigoReceta || 'OT')} · ${String(
+        (Array.isArray(x.parcelasNombres) && x.parcelasNombres[0]) ||
+          x.nombreSectorNoKiwi ||
+          x.nombreInsumo ||
+          'Orden'
+      )}`,
   },
   {
     key: 'labores',
@@ -50,7 +56,10 @@ const MODULE_DESCRIPTORS: Array<{
   {
     key: 'registrosPozo',
     modulo: 'Control Pozo DGA',
-    labelOf: (x) => `${String(x.fecha || '')} · ${String(x.lecturaFlujometroM3 ?? '')} m³`,
+    labelOf: (x) =>
+      `${String(x.fecha || '')} · ${String(
+        x.metrosCubicosExtraidos ?? x.lecturaFinalM3 ?? x.lecturaInicialM3 ?? ''
+      )} m³`,
   },
   {
     key: 'parcelas',
@@ -95,12 +104,16 @@ const MODULE_DESCRIPTORS: Array<{
   {
     key: 'cosechasLote',
     modulo: 'Cosecha & Despacho',
-    labelOf: (x) => `${String(x.loteCodigo || 'Lote')} · ${String(x.parcelaNombre || '')}`,
+    labelOf: (x) =>
+      `${String(x.numeroGuiaDespacho || 'Guía')} · ${String(
+        x.parcelaNombre || x.packingDestino || ''
+      )}`,
   },
   {
     key: 'liquidacionesPacking',
     modulo: 'Liquidación Packing',
-    labelOf: (x) => String(x.numeroGuia || x.clientePacking || 'Liquidación'),
+    labelOf: (x) =>
+      String(x.numeroGuiaDespacho || x.packingExportadora || 'Liquidación'),
   },
   {
     key: 'analisisLaboratorio',
@@ -145,12 +158,16 @@ const MODULE_DESCRIPTORS: Array<{
   {
     key: 'aplicacionesPolen',
     modulo: 'Polen Asistido',
-    labelOf: (x) => `${String(x.parcelaNombre || '')} (${String(x.fecha || '')})`,
+    labelOf: (x) =>
+      `${String(
+        (Array.isArray(x.parcelasNombres) && x.parcelasNombres[0]) || 'Aplicación polen'
+      )} (${String(x.fecha || '')})`,
   },
   {
     key: 'planesCargaRaleo',
     modulo: 'Carga & Raleo',
-    labelOf: (x) => `${String(x.parcelaNombre || '')} (${String(x.fecha || '')})`,
+    labelOf: (x) =>
+      `${String(x.parcelaNombre || '')} (${String(x.fechaPlanificacion || '')})`,
   },
   {
     key: 'evaluacionesCuajaSemillas',
@@ -208,7 +225,7 @@ export function stableEqual(a: unknown, b: unknown): boolean {
 }
 
 function stripTransientFieldsForDiff(state: Partial<AppStateData>): Partial<AppStateData> {
-  const { ultimaActualizacion: _u, activeUserId: _a, ...rest } = state;
+  const { ultimaActualizacion: _u, activeUserId: _a, clima: _c, ...rest } = state;
   return rest;
 }
 
@@ -555,11 +572,7 @@ function mergeInsumoItem(
     );
     merged.lotes = mergedLotes;
     if (mergedLotes.length > 0 && (deltaStockLocal !== 0 || deltaStockRemote !== 0)) {
-      const totalLotes = roundAgroDecimal(
-        mergedLotes.reduce((acc, l) => acc + Math.max(0, Number(l.stockActual) || 0), 0),
-        4
-      );
-      merged.stockActual = totalLotes;
+      return sincronizarResumenLotesInsumo(merged);
     }
   }
 

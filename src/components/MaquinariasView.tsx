@@ -1,28 +1,79 @@
 import React, { useState } from 'react';
-import { MaquinariaEquipo, RegistroMantencionMaquinaria, ExplotacionAgricola } from '../types/campo';
+import {
+  MaquinariaEquipo,
+  ModalidadMantencionMaquinaria,
+  RegistroMantencionMaquinaria,
+  ExplotacionAgricola,
+} from '../types/campo';
 import { exportMaquinariaPDF } from '../utils/pdfExport';
-import { 
-  Tractor, 
-  Plus, 
-  Wrench, 
-  AlertTriangle, 
-  CheckCircle2, 
-  Clock, 
-  Edit3, 
-  Trash2, 
-  ShieldCheck, 
+import {
+  Tractor,
+  Plus,
+  Wrench,
+  Clock,
+  Edit3,
+  Trash2,
   Calendar,
-  Fuel,
   User,
   History,
-  TrendingUp,
   Search,
-  Filter,
   Camera,
   X,
-  Download
+  Download,
+  CheckCircle2,
 } from 'lucide-react';
 import { compressImageToDataUrl } from '../utils/imageCompress';
+
+function todayIsoLocal(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function addMonthsIso(isoDate: string, months: number): string {
+  const match = String(isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const base = match
+    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+    : new Date();
+  const origDay = base.getDate();
+  const target = new Date(base.getFullYear(), base.getMonth() + Math.max(1, months), 1);
+  const lastDayOfTargetMonth = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+  target.setDate(Math.min(origDay, lastDayOfTargetMonth));
+  const y = target.getFullYear();
+  const m = String(target.getMonth() + 1).padStart(2, '0');
+  const d = String(target.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function diffDaysFromToday(isoDate?: string): number | null {
+  if (!isoDate) return null;
+  const match = String(isoDate).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  const target = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((target.getTime() - today.getTime()) / 86400000);
+}
+
+function getEffectiveModalidad(m: Partial<MaquinariaEquipo>): ModalidadMantencionMaquinaria {
+  if (m.modalidadMantencion) return m.modalidadMantencion;
+  if (m.tieneHorometro === false) return 'calendario';
+  return 'horometro';
+}
+
+function getPatenteDisplay(m: MaquinariaEquipo): string {
+  const raw = (m.patenteOSerie || '').trim();
+  const sinPat = m.sinPatente === true || !raw || /^s\/n$/i.test(raw) || /^sin patente$/i.test(raw);
+  if (sinPat) {
+    if (raw && !/^s\/n$/i.test(raw) && !/^sin patente$/i.test(raw)) {
+      return `Sin patente (Serie: ${raw})`;
+    }
+    return 'Sin patente';
+  }
+  return raw;
+}
 
 interface MaquinariasViewProps {
   maquinarias: MaquinariaEquipo[];
@@ -66,13 +117,17 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
     tipo: 'tractor',
     marcaModelo: '',
     patenteOSerie: '',
+    sinPatente: false,
     anio: new Date().getFullYear(),
+    tieneHorometro: true,
     horometroActual: 0,
     horometroUltimaMantencion: 0,
     frecuenciaMantencionHoras: 250,
+    modalidadMantencion: 'horometro',
+    frecuenciaMantencionMeses: 12,
     estado: 'operativo',
     operadorAsignado: '',
-    fechaUltimaMantencion: new Date().toISOString().split('T')[0],
+    fechaUltimaMantencion: todayIsoLocal(),
     fechaProximaMantencion: '',
     observaciones: ''
   });
@@ -82,7 +137,7 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
 
   // Formulario de Mantención
   const [mantencionForm, setMantencionForm] = useState({
-    fecha: new Date().toISOString().split('T')[0],
+    fecha: todayIsoLocal(),
     horometro: 0,
     tipoMantencion: '',
     tallerOMecanico: '',
@@ -94,24 +149,60 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
 
   // Filtrado
   const filteredMaquinarias = maquinarias.filter((m) => {
-    const matchSearch = m.nombre.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      m.codigoInterno.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      m.marcaModelo.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      m.patenteOSerie.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      m.operadorAsignado.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchTipo = tipoFilter === 'todos' || m.tipo === tipoFilter;
+    const q = searchTerm.toLowerCase();
+    const matchSearch =
+      !q ||
+      m.nombre.toLowerCase().includes(q) ||
+      m.codigoInterno.toLowerCase().includes(q) ||
+      m.marcaModelo.toLowerCase().includes(q) ||
+      getPatenteDisplay(m).toLowerCase().includes(q) ||
+      m.operadorAsignado.toLowerCase().includes(q);
+    const matchTipo =
+      tipoFilter === 'todos' ||
+      (tipoFilter === 'motobomba'
+        ? m.tipo === 'motobomba' || m.tipo === 'generador'
+        : tipoFilter === 'implementos'
+        ? ['coloso', 'desbrozadora', 'bomba_espalda', 'otro'].includes(m.tipo)
+        : tipoFilter === 'pulverizador'
+        ? m.tipo === 'pulverizador' || m.tipo === 'atomizador'
+        : m.tipo === tipoFilter);
     return matchSearch && matchTipo;
   });
 
   // Estadísticas
   const totalEquipos = maquinarias.length;
   const operativos = maquinarias.filter((m) => m.estado === 'operativo').length;
-  const enMantencion = maquinarias.filter((m) => m.estado === 'mantencion_proxima' || m.estado === 'en_taller').length;
+  const enMantencion = maquinarias.filter((m) => {
+    if (m.estado === 'mantencion_proxima' || m.estado === 'en_taller') return true;
+    const mod = getEffectiveModalidad(m);
+    if (mod === 'calendario') {
+      const d = diffDaysFromToday(m.fechaProximaMantencion);
+      return d !== null && d <= 30;
+    }
+    if (mod === 'horometro' && m.tieneHorometro !== false && (m.frecuenciaMantencionHoras || 0) > 0) {
+      const rest = (m.horometroUltimaMantencion || 0) + m.frecuenciaMantencionHoras - (m.horometroActual || 0);
+      return rest <= 25;
+    }
+    return false;
+  }).length;
 
   // Apertura de modal de edición
   const handleOpenEdit = (m: MaquinariaEquipo) => {
     setSelectedMaquinaria(m);
-    setMaquinariaForm({ ...m });
+    const mod = getEffectiveModalidad(m);
+    const rawPat = (m.patenteOSerie || '').trim();
+    const isSinPat =
+      m.sinPatente === true || !rawPat || /^s\/n$/i.test(rawPat) || /^sin patente$/i.test(rawPat);
+    setMaquinariaForm({
+      ...m,
+      sinPatente: isSinPat,
+      patenteOSerie: isSinPat && (/^sin patente$/i.test(rawPat) || /^s\/n$/i.test(rawPat)) ? '' : rawPat,
+      tieneHorometro: m.tieneHorometro !== false,
+      modalidadMantencion: mod,
+      frecuenciaMantencionMeses: m.frecuenciaMantencionMeses || 12,
+      frecuenciaMantencionHoras:
+        mod === 'horometro' ? m.frecuenciaMantencionHoras || 250 : m.frecuenciaMantencionHoras || 0,
+    });
     setIsEditModalOpen(true);
   };
 
@@ -125,10 +216,20 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
   // Apertura de modal mantención
   const handleOpenMantencion = (m: MaquinariaEquipo) => {
     setSelectedMaquinaria(m);
+    const mod = getEffectiveModalidad(m);
+    const meses = m.frecuenciaMantencionMeses || 12;
+    const suggestedTitle =
+      mod === 'calendario'
+        ? meses === 12
+          ? 'Mantención preventiva anual'
+          : `Mantención preventiva (cada ${meses} meses)`
+        : mod === 'esporadica'
+        ? 'Mantención / revisión general'
+        : `Mantención preventiva ${m.frecuenciaMantencionHoras || 250} hrs`;
     setMantencionForm({
-      fecha: new Date().toISOString().split('T')[0],
-      horometro: m.horometroActual,
-      tipoMantencion: `Mantención preventiva ${m.frecuenciaMantencionHoras} hrs`,
+      fecha: todayIsoLocal(),
+      horometro: m.tieneHorometro === false ? 0 : m.horometroActual,
+      tipoMantencion: suggestedTitle,
       tallerOMecanico: '',
       costoCLP: 0,
       repuestosUtilizados: '',
@@ -138,29 +239,60 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
     setIsMantencionModalOpen(true);
   };
 
+  const buildNormalizedMaquinaria = (baseId: string): MaquinariaEquipo => {
+    const usaHorometro = maquinariaForm.tieneHorometro !== false;
+    const modalidad: ModalidadMantencionMaquinaria =
+      !usaHorometro && maquinariaForm.modalidadMantencion === 'horometro'
+        ? 'calendario'
+        : maquinariaForm.modalidadMantencion || (usaHorometro ? 'horometro' : 'calendario');
+    const sinPat = Boolean(maquinariaForm.sinPatente);
+    const rawPat = (maquinariaForm.patenteOSerie || '').trim();
+    const patenteFinal = sinPat ? (rawPat || 'Sin patente') : (rawPat || 'Sin patente');
+    const freqHoras =
+      modalidad === 'horometro'
+        ? Math.max(1, Number(maquinariaForm.frecuenciaMantencionHoras) || 250)
+        : 0;
+    const freqMeses =
+      modalidad === 'calendario'
+        ? Math.max(1, Number(maquinariaForm.frecuenciaMantencionMeses) || 12)
+        : undefined;
+    const fechaUlt = (maquinariaForm.fechaUltimaMantencion || '').trim() || todayIsoLocal();
+    const fechaProx =
+      modalidad === 'calendario'
+        ? (maquinariaForm.fechaProximaMantencion || '').trim() ||
+          addMonthsIso(fechaUlt, freqMeses || 12)
+        : modalidad === 'esporadica'
+        ? 'Según demanda'
+        : `Al cumplir ${(Number(maquinariaForm.horometroUltimaMantencion) || 0) + freqHoras} hrs`;
+
+    return {
+      id: baseId,
+      codigoInterno: (maquinariaForm.codigoInterno || '').trim() || `EQ-${Date.now()}`,
+      nombre: (maquinariaForm.nombre || '').trim(),
+      tipo: (maquinariaForm.tipo as MaquinariaEquipo['tipo']) || 'tractor',
+      marcaModelo: (maquinariaForm.marcaModelo || '').trim(),
+      patenteOSerie: patenteFinal,
+      sinPatente: sinPat || (!rawPat || /^sin patente$/i.test(patenteFinal)),
+      anio: Number(maquinariaForm.anio) || new Date().getFullYear(),
+      tieneHorometro: usaHorometro,
+      horometroActual: usaHorometro ? Number(maquinariaForm.horometroActual) || 0 : 0,
+      horometroUltimaMantencion: usaHorometro ? Number(maquinariaForm.horometroUltimaMantencion) || 0 : 0,
+      frecuenciaMantencionHoras: freqHoras,
+      modalidadMantencion: modalidad,
+      ...(freqMeses ? { frecuenciaMantencionMeses: freqMeses } : {}),
+      estado: (maquinariaForm.estado as MaquinariaEquipo['estado']) || 'operativo',
+      operadorAsignado: (maquinariaForm.operadorAsignado || '').trim() || 'Sin asignar',
+      fechaUltimaMantencion: fechaUlt,
+      fechaProximaMantencion: fechaProx,
+      observaciones: (maquinariaForm.observaciones || '').trim()
+    };
+  };
+
   // Guardar nueva maquinaria
   const handleSaveNewMaquinaria = (e: React.FormEvent) => {
     e.preventDefault();
     if (!maquinariaForm.nombre || !maquinariaForm.codigoInterno) return;
-
-    const nueva: MaquinariaEquipo = {
-      id: `maq-${Date.now()}`,
-      codigoInterno: maquinariaForm.codigoInterno || `EQ-${Date.now()}`,
-      nombre: maquinariaForm.nombre,
-      tipo: (maquinariaForm.tipo as any) || 'tractor',
-      marcaModelo: maquinariaForm.marcaModelo || '',
-      patenteOSerie: maquinariaForm.patenteOSerie || 'S/N',
-      anio: Number(maquinariaForm.anio) || new Date().getFullYear(),
-      horometroActual: Number(maquinariaForm.horometroActual) || 0,
-      horometroUltimaMantencion: Number(maquinariaForm.horometroUltimaMantencion) || 0,
-      frecuenciaMantencionHoras: Number(maquinariaForm.frecuenciaMantencionHoras) || 250,
-      estado: (maquinariaForm.estado as any) || 'operativo',
-      operadorAsignado: maquinariaForm.operadorAsignado || 'Operador Asignado',
-      fechaUltimaMantencion: maquinariaForm.fechaUltimaMantencion || new Date().toISOString().split('T')[0],
-      fechaProximaMantencion: maquinariaForm.fechaProximaMantencion || 'Según horómetro',
-      observaciones: maquinariaForm.observaciones || ''
-    };
-
+    const nueva = buildNormalizedMaquinaria(`maq-${Date.now()}`);
     onAddMaquinaria(nueva);
     setIsNewModalOpen(false);
   };
@@ -168,13 +300,8 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
   // Guardar edición de maquinaria
   const handleSaveEditMaquinaria = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedMaquinaria) return;
-
-    const actualizada: MaquinariaEquipo = {
-      ...selectedMaquinaria,
-      ...maquinariaForm as MaquinariaEquipo
-    };
-
+    if (!selectedMaquinaria || !maquinariaForm.nombre || !maquinariaForm.codigoInterno) return;
+    const actualizada = buildNormalizedMaquinaria(selectedMaquinaria.id);
     onUpdateMaquinaria(actualizada);
     setIsEditModalOpen(false);
     setSelectedMaquinaria(null);
@@ -185,14 +312,15 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
     e.preventDefault();
     if (!selectedMaquinaria) return;
 
-    const proximaMantencionHoras = selectedMaquinaria.horometroUltimaMantencion + selectedMaquinaria.frecuenciaMantencionHoras;
-    const horasRestantes = proximaMantencionHoras - nuevoHorometroValor;
-    
+    const mod = getEffectiveModalidad(selectedMaquinaria);
     let nuevoEstado = selectedMaquinaria.estado;
-    if (horasRestantes <= 0) {
-      nuevoEstado = 'mantencion_proxima';
-    } else if (horasRestantes <= 30 && nuevoEstado === 'operativo') {
-      nuevoEstado = 'mantencion_proxima';
+    if (mod === 'horometro' && (selectedMaquinaria.frecuenciaMantencionHoras || 0) > 0) {
+      const proximaMantencionHoras =
+        selectedMaquinaria.horometroUltimaMantencion + selectedMaquinaria.frecuenciaMantencionHoras;
+      const horasRestantes = proximaMantencionHoras - nuevoHorometroValor;
+      if (horasRestantes <= 0 || (horasRestantes <= 30 && nuevoEstado === 'operativo')) {
+        nuevoEstado = 'mantencion_proxima';
+      }
     }
 
     const actualizada: MaquinariaEquipo = {
@@ -211,28 +339,40 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
     e.preventDefault();
     if (!selectedMaquinaria) return;
 
+    const usaHorometro = selectedMaquinaria.tieneHorometro !== false;
+    const mod = getEffectiveModalidad(selectedMaquinaria);
+    const hVal = usaHorometro ? Number(mantencionForm.horometro) || 0 : 0;
+
     const nuevoRegistro: RegistroMantencionMaquinaria = {
       id: `mant-${Date.now()}`,
       maquinariaId: selectedMaquinaria.id,
       maquinariaNombre: `${selectedMaquinaria.codigoInterno} - ${selectedMaquinaria.nombre}`,
       fecha: mantencionForm.fecha,
-      horometro: Number(mantencionForm.horometro),
-      tipoMantencion: mantencionForm.tipoMantencion,
-      tallerOMecanico: mantencionForm.tallerOMecanico,
+      horometro: hVal,
+      sinHorometro: !usaHorometro,
+      tipoMantencion: mantencionForm.tipoMantencion.trim() || 'Mantención / Revisión',
+      tallerOMecanico: mantencionForm.tallerOMecanico.trim() || 'Mantención interna',
       costoCLP: 0,
       repuestosUtilizados: mantencionForm.repuestosUtilizados,
       observaciones: mantencionForm.observaciones,
       fotoEvidenciaDataUrl: mantencionForm.fotoEvidenciaDataUrl || undefined
     };
 
-    // Al registrar mantención, se actualiza la maquinaria:
-    // horometroUltimaMantencion = horometro del servicio
-    // estado vuelve a 'operativo'
+    const nextFechaProx =
+      mod === 'calendario'
+        ? addMonthsIso(mantencionForm.fecha, selectedMaquinaria.frecuenciaMantencionMeses || 12)
+        : mod === 'esporadica'
+        ? 'Según demanda'
+        : selectedMaquinaria.fechaProximaMantencion;
+
     const maquinariaActualizada: MaquinariaEquipo = {
       ...selectedMaquinaria,
-      horometroActual: Math.max(selectedMaquinaria.horometroActual, Number(mantencionForm.horometro)),
-      horometroUltimaMantencion: Number(mantencionForm.horometro),
+      horometroActual: usaHorometro
+        ? Math.max(selectedMaquinaria.horometroActual, hVal)
+        : selectedMaquinaria.horometroActual,
+      horometroUltimaMantencion: usaHorometro ? hVal : selectedMaquinaria.horometroUltimaMantencion,
       fechaUltimaMantencion: mantencionForm.fecha,
+      fechaProximaMantencion: nextFechaProx,
       estado: 'operativo'
     };
 
@@ -255,7 +395,7 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
             Control de Maquinarias, Tractores & Nebulizadores
           </h1>
           <p className="text-xs text-stone-500 dark:text-stone-400">
-            Control de horómetros reales, planes de mantención preventiva cada 250 horas, calibraciones de turbo-atomizadores y asignación de operarios.
+            Control flexible por horómetro, calendario anual/periódico o mantenciones a demanda (incluye equipos internos sin patente).
           </p>
         </div>
 
@@ -279,20 +419,25 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
           {canEdit && (
             <button
               onClick={() => {
+                const hoy = todayIsoLocal();
                 setMaquinariaForm({
                   codigoInterno: 'EQ-0' + (maquinarias.length + 1),
                   nombre: '',
                   tipo: 'tractor',
                   marcaModelo: '',
                   patenteOSerie: '',
+                  sinPatente: false,
                   anio: new Date().getFullYear(),
+                  tieneHorometro: true,
                   horometroActual: 0,
                   horometroUltimaMantencion: 0,
                   frecuenciaMantencionHoras: 250,
+                  modalidadMantencion: 'horometro',
+                  frecuenciaMantencionMeses: 12,
                   estado: 'operativo',
                   operadorAsignado: '',
-                  fechaUltimaMantencion: new Date().toISOString().split('T')[0],
-                  fechaProximaMantencion: 'Al cumplir 250 hrs',
+                  fechaUltimaMantencion: hoy,
+                  fechaProximaMantencion: addMonthsIso(hoy, 12),
                   observaciones: ''
                 });
                 setIsNewModalOpen(true);
@@ -311,13 +456,13 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
         <div className="p-4 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs">
           <div className="text-[10px] text-stone-400 font-bold uppercase">Total Equipos Activos</div>
           <div className="text-2xl font-black text-stone-900 dark:text-stone-100 mt-1">{totalEquipos}</div>
-          <div className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">Tractores, nebulizadores y vehículos</div>
+          <div className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">Tractores, implementos y equipos</div>
         </div>
 
         <div className="p-4 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs">
           <div className="text-[10px] text-stone-400 font-bold uppercase">Estado Operativo</div>
           <div className="text-2xl font-black text-emerald-800 dark:text-emerald-300 mt-1">{operativos} / {totalEquipos}</div>
-          <div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium mt-0.5">Listos para labores fitosanitarias</div>
+          <div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium mt-0.5">Listos para labores del huerto</div>
         </div>
 
         <div className="p-4 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs">
@@ -325,7 +470,7 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
           <div className={`text-2xl font-black mt-1 ${enMantencion > 0 ? 'text-amber-800 dark:text-amber-300' : 'text-stone-700 dark:text-stone-300'}`}>
             {enMantencion}
           </div>
-          <div className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">Próximos a superar umbral horómetro</div>
+          <div className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">Equipos con servicio próximo o vencido</div>
         </div>
 
         <div className="p-4 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs">
@@ -341,7 +486,7 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
           <Search className="w-4 h-4 text-stone-400 absolute left-3 top-2.5" />
           <input
             type="text"
-            placeholder="Buscar por código, modelo, operario..."
+            placeholder="Buscar por código, patente, modelo..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="w-full pl-9 pr-3 py-1.5 bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-800 rounded-xl text-xs focus:outline-none focus:ring-1 focus:ring-emerald-600 dark:text-stone-100"
@@ -389,16 +534,45 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
           >
             Bombas & Motores
           </button>
+          <button
+            onClick={() => setTipoFilter('implementos')}
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+              tipoFilter === 'implementos' ? 'bg-emerald-800 text-white' : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-400 hover:bg-stone-200 dark:hover:bg-stone-700'
+            }`}
+          >
+            Carros & Implementos
+          </button>
         </div>
       </div>
 
       {/* Grid de Maquinarias */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filteredMaquinarias.map((m) => {
-          const proximaMantencionHoras = m.horometroUltimaMantencion + m.frecuenciaMantencionHoras;
+          const usaHorometro = m.tieneHorometro !== false;
+          const modalidad = getEffectiveModalidad(m);
+          const freqHrs = m.frecuenciaMantencionHoras || 250;
+          const proximaMantencionHoras = m.horometroUltimaMantencion + freqHrs;
           const horasRestantes = proximaMantencionHoras - m.horometroActual;
-          const porcentajeUso = Math.min(100, Math.max(0, ((m.horometroActual - m.horometroUltimaMantencion) / m.frecuenciaMantencionHoras) * 100));
-          const necesitaAtencion = horasRestantes <= 25 || m.estado === 'mantencion_proxima';
+          const porcentajeUsoHoras =
+            freqHrs > 0
+              ? Math.min(100, Math.max(0, ((m.horometroActual - m.horometroUltimaMantencion) / freqHrs) * 100))
+              : 0;
+
+          const diasCal = modalidad === 'calendario' ? diffDaysFromToday(m.fechaProximaMantencion) : null;
+          const mesesCal = m.frecuenciaMantencionMeses || 12;
+          const totalDiasPeriodo = Math.max(30, mesesCal * 30);
+          const porcentajeCal =
+            diasCal !== null
+              ? Math.min(100, Math.max(0, ((totalDiasPeriodo - diasCal) / totalDiasPeriodo) * 100))
+              : 0;
+
+          const necesitaAtencion =
+            m.estado === 'mantencion_proxima' ||
+            m.estado === 'en_taller' ||
+            (modalidad === 'horometro' && usaHorometro && freqHrs > 0 && horasRestantes <= 25) ||
+            (modalidad === 'calendario' && diasCal !== null && diasCal <= 30);
+
+          const patenteLabel = getPatenteDisplay(m);
 
           return (
             <div
@@ -411,7 +585,7 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
                 {/* Header de la tarjeta */}
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-md bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 border border-stone-200 dark:border-stone-800">
                         {m.codigoInterno}
                       </span>
@@ -422,15 +596,21 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
                           ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-800/80'
                           : 'bg-rose-100 dark:bg-rose-950/60 text-rose-900 dark:text-rose-200 border border-rose-200 dark:border-rose-800/80'
                       }`}>
-                        {m.estado === 'operativo' ? 'Operativo' : m.estado === 'mantencion_proxima' ? 'Mantención Próxima' : m.estado}
+                        {m.estado === 'operativo' ? 'Operativo' : m.estado === 'mantencion_proxima' ? 'Mantención Próxima' : m.estado.replace('_', ' ')}
                       </span>
                     </div>
                     <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100 mt-2">{m.nombre}</h3>
-                    <p className="text-xs text-stone-500 dark:text-stone-400">{m.marcaModelo} · {m.anio} · Pat/Serie: <strong className="font-mono text-stone-700 dark:text-stone-300">{m.patenteOSerie}</strong></p>
+                    <p className="text-xs text-stone-500 dark:text-stone-400">
+                      {m.marcaModelo ? `${m.marcaModelo} · ` : ''}
+                      {m.anio} ·{' '}
+                      <strong className="font-mono text-stone-700 dark:text-stone-300">
+                        {patenteLabel}
+                      </strong>
+                    </p>
                   </div>
 
                   {canEdit && (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         onClick={() => handleOpenEdit(m)}
                         className="px-2.5 py-1 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-700 dark:text-stone-300 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
@@ -451,42 +631,109 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
                   )}
                 </div>
 
-                {/* Horómetro Actual */}
+                {/* Horómetro y Progreso de Mantención */}
                 <div className="mt-4 p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-100 dark:border-stone-800">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-stone-500 dark:text-stone-400 font-medium flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5 text-stone-400" />
-                      Horómetro Actual:
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <span className="text-base font-black font-mono text-stone-900 dark:text-stone-100">{m.horometroActual} hrs</span>
-                      {canEdit && (
-                        <button
-                          onClick={() => handleOpenHorometro(m)}
-                          className="px-2 py-0.5 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded text-[11px] font-bold text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
-                          title="Actualizar horómetro"
-                        >
-                          Ajustar
-                        </button>
-                      )}
+                  {usaHorometro ? (
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-stone-500 dark:text-stone-400 font-medium flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5 text-stone-400" />
+                        Horómetro Actual:
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-base font-black font-mono text-stone-900 dark:text-stone-100">{m.horometroActual} hrs</span>
+                        {canEdit && (
+                          <button
+                            onClick={() => handleOpenHorometro(m)}
+                            className="px-2 py-0.5 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded text-[11px] font-bold text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
+                            title="Actualizar horómetro"
+                          >
+                            Ajustar
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-stone-500 dark:text-stone-400 font-medium flex items-center gap-1">
+                        <Calendar className="w-3.5 h-3.5 text-stone-400" />
+                        Control del Equipo:
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-stone-200/70 dark:bg-stone-700/70 text-[10px] font-bold text-stone-700 dark:text-stone-200">
+                        Sin horómetro
+                      </span>
+                    </div>
+                  )}
 
-                  {/* Barra de progreso de mantención */}
-                  <div className="mt-2.5">
-                    <div className="flex justify-between text-[10px] text-stone-500 dark:text-stone-400 font-medium mb-1">
-                      <span>Últ. Mantención: {m.horometroUltimaMantencion}h</span>
-                      <span>Próxima: {proximaMantencionHoras}h ({horasRestantes > 0 ? `quedan ${horasRestantes}h` : `¡VENCIDA por ${Math.abs(horasRestantes)}h!`})</span>
+                  {modalidad === 'horometro' && usaHorometro && freqHrs > 0 && (
+                    <div className="mt-2.5">
+                      <div className="flex justify-between text-[10px] text-stone-500 dark:text-stone-400 font-medium mb-1">
+                        <span>Últ. Mantención: {m.horometroUltimaMantencion}h</span>
+                        <span>
+                          Próxima: {proximaMantencionHoras}h (
+                          {horasRestantes > 0
+                            ? `quedan ${horasRestantes}h`
+                            : `¡VENCIDA por ${Math.abs(horasRestantes)}h!`}
+                          )
+                        </span>
+                      </div>
+                      <div className="w-full bg-stone-200 dark:bg-stone-700 h-2 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            horasRestantes <= 0
+                              ? 'bg-rose-600'
+                              : horasRestantes <= 25
+                              ? 'bg-amber-600'
+                              : 'bg-emerald-600'
+                          }`}
+                          style={{ width: `${porcentajeUsoHoras}%` }}
+                        />
+                      </div>
                     </div>
-                    <div className="w-full bg-stone-200 dark:bg-stone-700 h-2 rounded-full overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all ${
-                          horasRestantes <= 0 ? 'bg-rose-600' : horasRestantes <= 25 ? 'bg-amber-600' : 'bg-emerald-600'
-                        }`}
-                        style={{ width: `${porcentajeUso}%` }}
-                      />
+                  )}
+
+                  {modalidad === 'calendario' && (
+                    <div className="mt-2.5">
+                      <div className="flex justify-between text-[10px] text-stone-500 dark:text-stone-400 font-medium mb-1 gap-2">
+                        <span>
+                          {mesesCal === 12 ? 'Mantención anual' : `Cada ${mesesCal} meses`}
+                        </span>
+                        <span className="text-right">
+                          Próxima: {m.fechaProximaMantencion || 'Por definir'}
+                          {diasCal !== null && (
+                            <>
+                              {' '}
+                              ({diasCal > 0
+                                ? `en ${diasCal}d`
+                                : diasCal === 0
+                                ? '¡Hoy!'
+                                : `¡Vencida ${Math.abs(diasCal)}d!`})
+                            </>
+                          )}
+                        </span>
+                      </div>
+                      <div className="w-full bg-stone-200 dark:bg-stone-700 h-2 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            diasCal !== null && diasCal < 0
+                              ? 'bg-rose-600'
+                              : diasCal !== null && diasCal <= 30
+                              ? 'bg-amber-600'
+                              : 'bg-emerald-600'
+                          }`}
+                          style={{ width: `${porcentajeCal}%` }}
+                        />
+                      </div>
                     </div>
-                  </div>
+                  )}
+
+                  {modalidad === 'esporadica' && (
+                    <div className="mt-2 text-[11px] text-stone-600 dark:text-stone-300 flex items-center justify-between">
+                      <span>Plan de mantención:</span>
+                      <span className="font-semibold text-stone-700 dark:text-stone-200">
+                        Según demanda (sin plazo fijo)
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Detalles de Operación */}
@@ -495,13 +742,13 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
                     <span className="flex items-center gap-1 text-stone-400 text-[11px]">
                       <User className="w-3 h-3" /> Operador habitual:
                     </span>
-                    <span className="font-medium text-stone-900 dark:text-stone-100">{m.operadorAsignado}</span>
+                    <span className="font-medium text-stone-900 dark:text-stone-100">{m.operadorAsignado || 'Sin asignar'}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="flex items-center gap-1 text-stone-400 text-[11px]">
                       <Calendar className="w-3 h-3" /> Último Servicio:
                     </span>
-                    <span className="font-mono text-[11px] text-stone-700 dark:text-stone-300">{m.fechaUltimaMantencion}</span>
+                    <span className="font-mono text-[11px] text-stone-700 dark:text-stone-300">{m.fechaUltimaMantencion || 'Sin registros'}</span>
                   </div>
                   {m.observaciones && (
                     <p className="text-[11px] text-stone-500 dark:text-stone-400 italic mt-1 bg-stone-50/70 dark:bg-stone-800/70 p-1.5 rounded-lg border border-stone-100 dark:border-stone-800">
@@ -557,7 +804,9 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
                 <tr key={reg.id} className="hover:bg-stone-50 dark:hover:bg-stone-800/70 transition-colors">
                   <td className="px-4 py-3 font-mono font-medium whitespace-nowrap">{reg.fecha}</td>
                   <td className="px-4 py-3 font-bold text-stone-900 dark:text-stone-100 whitespace-nowrap">{reg.maquinariaNombre}</td>
-                  <td className="px-4 py-3 font-mono font-semibold text-blue-950 dark:text-blue-100">{reg.horometro} hrs</td>
+                  <td className="px-4 py-3 font-mono font-semibold text-blue-950 dark:text-blue-100">
+                    {reg.sinHorometro ? 'Por fecha' : `${reg.horometro} hrs`}
+                  </td>
                   <td className="px-4 py-3">
                     <span className="font-medium text-stone-900 dark:text-stone-100">{reg.tipoMantencion}</span>
                     {reg.observaciones && <p className="text-[10px] text-stone-400 mt-0.5">{reg.observaciones}</p>}
@@ -595,18 +844,37 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
         </div>
       </div>
 
-      {/* MODAL: Nueva Maquinaria */}
-      {isNewModalOpen && (
+      {/* MODAL: Nueva / Editar Maquinaria */}
+      {(isNewModalOpen || (isEditModalOpen && selectedMaquinaria)) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-stone-900/60 dark:bg-black/75 backdrop-blur-xs">
-          <div className="bg-white dark:bg-stone-900 rounded-2xl shadow-xl w-full max-w-lg border border-stone-200 dark:border-stone-800 overflow-hidden">
-            <div className="bg-emerald-950 text-white p-4 flex items-center justify-between">
+          <div className="bg-white dark:bg-stone-900 rounded-2xl shadow-xl w-full max-w-lg border border-stone-200 dark:border-stone-800 overflow-hidden max-h-[92vh] flex flex-col">
+            <div className={`${isEditModalOpen ? 'bg-stone-900' : 'bg-emerald-950'} text-white p-4 flex items-center justify-between shrink-0`}>
               <h3 className="font-bold text-sm flex items-center gap-2">
-                <Tractor className="w-4 h-4 text-emerald-400" />
-                Registrar Nueva Maquinaria o Equipo
+                {isEditModalOpen ? (
+                  <Edit3 className="w-4 h-4 text-emerald-400" />
+                ) : (
+                  <Tractor className="w-4 h-4 text-emerald-400" />
+                )}
+                {isEditModalOpen && selectedMaquinaria
+                  ? `Editar Ficha: ${selectedMaquinaria.codigoInterno}`
+                  : 'Registrar Nueva Maquinaria o Equipo'}
               </h3>
-              <button onClick={() => setIsNewModalOpen(false)} className="text-emerald-200 hover:text-white cursor-pointer">✕</button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsNewModalOpen(false);
+                  setIsEditModalOpen(false);
+                }}
+                className="text-stone-300 hover:text-white cursor-pointer"
+              >
+                ✕
+              </button>
             </div>
-            <form onSubmit={handleSaveNewMaquinaria} className="p-5 space-y-3 text-xs">
+
+            <form
+              onSubmit={isEditModalOpen ? handleSaveEditMaquinaria : handleSaveNewMaquinaria}
+              className="p-5 space-y-3 text-xs overflow-y-auto"
+            >
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Código Interno:</label>
@@ -615,7 +883,7 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
                     value={maquinariaForm.codigoInterno || ''}
                     onChange={(e) => setMaquinariaForm({ ...maquinariaForm, codigoInterno: e.target.value })}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold dark:text-stone-100"
-                    placeholder="TRAC-02"
+                    placeholder="EQ-01"
                     required
                   />
                 </div>
@@ -623,7 +891,22 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Tipo de Equipo:</label>
                   <select
                     value={maquinariaForm.tipo || 'tractor'}
-                    onChange={(e) => setMaquinariaForm({ ...maquinariaForm, tipo: e.target.value as any })}
+                    onChange={(e) => {
+                      const nextTipo = e.target.value as MaquinariaEquipo['tipo'];
+                      const sueleNoTenerPatente = ['coloso', 'desbrozadora', 'bomba_espalda', 'motobomba', 'generador', 'pulverizador', 'atomizador'].includes(nextTipo);
+                      const sueleNoTenerHorometro = ['coloso', 'bomba_espalda', 'desbrozadora'].includes(nextTipo);
+                      setMaquinariaForm((prev) => ({
+                        ...prev,
+                        tipo: nextTipo,
+                        ...(isNewModalOpen
+                          ? {
+                              sinPatente: sueleNoTenerPatente,
+                              tieneHorometro: !sueleNoTenerHorometro,
+                              modalidadMantencion: sueleNoTenerHorometro ? 'calendario' : prev.modalidadMantencion,
+                            }
+                          : {}),
+                      }));
+                    }}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-medium dark:text-stone-100"
                   >
                     <option value="tractor">Tractor Agrícola</option>
@@ -633,8 +916,9 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
                     <option value="camioneta">Camioneta de Operaciones</option>
                     <option value="coloso">Carro / Coloso Cosecha</option>
                     <option value="desbrozadora">Desbrozadora / Trituradora</option>
-                    <option value="motobomba">Motobomba / Generador</option>
-                    <option value="otro">Otro Equipo</option>
+                    <option value="generador">Generador Eléctrico</option>
+                    <option value="motobomba">Motobomba / Bomba Riego</option>
+                    <option value="otro">Otro Equipo / Implemento</option>
                   </select>
                 </div>
               </div>
@@ -646,12 +930,12 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
                   value={maquinariaForm.nombre || ''}
                   onChange={(e) => setMaquinariaForm({ ...maquinariaForm, nombre: e.target.value })}
                   className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-medium dark:text-stone-100"
-                  placeholder="ej. Tractor John Deere 5075E 4WD Frutero"
+                  placeholder="ej. Tractor frutero, Coloso cosechero, Trituradora..."
                   required
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Marca y Modelo:</label>
                   <input
@@ -659,58 +943,248 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
                     value={maquinariaForm.marcaModelo || ''}
                     onChange={(e) => setMaquinariaForm({ ...maquinariaForm, marcaModelo: e.target.value })}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
-                    placeholder="John Deere 5075E"
+                    placeholder="Opcional"
                   />
                 </div>
                 <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Patente / N° Serie:</label>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                    {maquinariaForm.sinPatente ? 'N° Serie / Chasis (opc.):' : 'Patente / N° Serie:'}
+                  </label>
                   <input
                     type="text"
                     value={maquinariaForm.patenteOSerie || ''}
                     onChange={(e) => setMaquinariaForm({ ...maquinariaForm, patenteOSerie: e.target.value })}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
-                    placeholder="JD-5075-882"
+                    placeholder={maquinariaForm.sinPatente ? 'Opcional (Sin patente)' : 'Ej. KJ-5512 o Serie'}
                   />
                 </div>
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Año:</label>
                   <input
                     type="number"
-                    value={maquinariaForm.anio ?? 2020}
-                    onChange={(e) => setMaquinariaForm({ ...maquinariaForm, anio: parseInt(e.target.value) || 2020 })}
+                    value={maquinariaForm.anio ?? new Date().getFullYear()}
+                    onChange={(e) => setMaquinariaForm({ ...maquinariaForm, anio: parseInt(e.target.value, 10) || new Date().getFullYear() })}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Horómetro Actual:</label>
+              <div className="flex flex-wrap gap-3 p-2.5 rounded-xl bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-800">
+                <label className="inline-flex items-center gap-2 cursor-pointer font-semibold text-stone-700 dark:text-stone-200">
                   <input
-                    type="number"
-                    value={maquinariaForm.horometroActual ?? 0}
-                    onChange={(e) => setMaquinariaForm({ ...maquinariaForm, horometroActual: parseFloat(e.target.value) || 0 })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold dark:text-stone-100"
+                    type="checkbox"
+                    checked={Boolean(maquinariaForm.sinPatente)}
+                    onChange={(e) =>
+                      setMaquinariaForm({
+                        ...maquinariaForm,
+                        sinPatente: e.target.checked,
+                      })
+                    }
+                    className="rounded border-stone-300 text-emerald-700 focus:ring-emerald-600"
                   />
-                </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Horómetro Últ. Mant.:</label>
+                  <span>No tiene patente (uso interno)</span>
+                </label>
+
+                <label className="inline-flex items-center gap-2 cursor-pointer font-semibold text-stone-700 dark:text-stone-200">
                   <input
-                    type="number"
-                    value={maquinariaForm.horometroUltimaMantencion ?? 0}
-                    onChange={(e) => setMaquinariaForm({ ...maquinariaForm, horometroUltimaMantencion: parseFloat(e.target.value) || 0 })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
+                    type="checkbox"
+                    checked={maquinariaForm.tieneHorometro !== false}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setMaquinariaForm((prev) => ({
+                        ...prev,
+                        tieneHorometro: checked,
+                        modalidadMantencion:
+                          !checked && (prev.modalidadMantencion || 'horometro') === 'horometro'
+                            ? 'calendario'
+                            : prev.modalidadMantencion,
+                      }));
+                    }}
+                    className="rounded border-stone-300 text-emerald-700 focus:ring-emerald-600"
                   />
+                  <span>Tiene horómetro (cuenta horas)</span>
+                </label>
+              </div>
+
+              {/* Esquema de Mantención */}
+              <div className="p-3 rounded-xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-900/60 space-y-2.5">
+                <label className="block font-bold text-stone-800 dark:text-stone-200">
+                  Esquema de Mantención:
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={maquinariaForm.tieneHorometro === false}
+                    onClick={() =>
+                      setMaquinariaForm((prev) => ({
+                        ...prev,
+                        modalidadMantencion: 'horometro',
+                        frecuenciaMantencionHoras: prev.frecuenciaMantencionHoras || 250,
+                      }))
+                    }
+                    className={`px-2.5 py-2 rounded-lg text-[11px] font-bold border text-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                      getEffectiveModalidad(maquinariaForm) === 'horometro'
+                        ? 'bg-amber-800 text-white border-amber-800'
+                        : 'bg-white dark:bg-stone-800 text-stone-700 dark:text-stone-300 border-stone-300 dark:border-stone-700'
+                    }`}
+                  >
+                    Por Horómetro (hrs)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMaquinariaForm((prev) => {
+                        const ult = prev.fechaUltimaMantencion || todayIsoLocal();
+                        const meses = prev.frecuenciaMantencionMeses || 12;
+                        return {
+                          ...prev,
+                          modalidadMantencion: 'calendario',
+                          frecuenciaMantencionMeses: meses,
+                          fechaUltimaMantencion: ult,
+                          fechaProximaMantencion:
+                            prev.fechaProximaMantencion && /^\d{4}-\d{2}-\d{2}$/.test(prev.fechaProximaMantencion)
+                              ? prev.fechaProximaMantencion
+                              : addMonthsIso(ult, meses),
+                        };
+                      })
+                    }
+                    className={`px-2.5 py-2 rounded-lg text-[11px] font-bold border text-center transition-colors cursor-pointer ${
+                      getEffectiveModalidad(maquinariaForm) === 'calendario'
+                        ? 'bg-emerald-800 text-white border-emerald-800'
+                        : 'bg-white dark:bg-stone-800 text-stone-700 dark:text-stone-300 border-stone-300 dark:border-stone-700'
+                    }`}
+                  >
+                    Anual / Por Fecha
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMaquinariaForm((prev) => ({
+                        ...prev,
+                        modalidadMantencion: 'esporadica',
+                      }))
+                    }
+                    className={`px-2.5 py-2 rounded-lg text-[11px] font-bold border text-center transition-colors cursor-pointer ${
+                      getEffectiveModalidad(maquinariaForm) === 'esporadica'
+                        ? 'bg-stone-800 text-white border-stone-800'
+                        : 'bg-white dark:bg-stone-800 text-stone-700 dark:text-stone-300 border-stone-300 dark:border-stone-700'
+                    }`}
+                  >
+                    Esporádica / Sin plazo
+                  </button>
                 </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Frecuencia Mant. (hrs):</label>
-                  <input
-                    type="number"
-                    value={maquinariaForm.frecuenciaMantencionHoras ?? 250}
-                    onChange={(e) => setMaquinariaForm({ ...maquinariaForm, frecuenciaMantencionHoras: parseInt(e.target.value) || 250 })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
-                  />
-                </div>
+
+                {maquinariaForm.tieneHorometro !== false && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+                    <div>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Horómetro Actual:</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={maquinariaForm.horometroActual ?? 0}
+                        onChange={(e) => setMaquinariaForm({ ...maquinariaForm, horometroActual: parseFloat(e.target.value) || 0 })}
+                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold dark:text-stone-100"
+                      />
+                    </div>
+                    {getEffectiveModalidad(maquinariaForm) === 'horometro' && (
+                      <>
+                        <div>
+                          <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Horóm. Últ. Mant.:</label>
+                          <input
+                            type="number"
+                            step="0.5"
+                            value={maquinariaForm.horometroUltimaMantencion ?? 0}
+                            onChange={(e) => setMaquinariaForm({ ...maquinariaForm, horometroUltimaMantencion: parseFloat(e.target.value) || 0 })}
+                            className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Cada (hrs):</label>
+                          <input
+                            type="number"
+                            min="10"
+                            value={maquinariaForm.frecuenciaMantencionHoras || 250}
+                            onChange={(e) => setMaquinariaForm({ ...maquinariaForm, frecuenciaMantencionHoras: parseInt(e.target.value, 10) || 250 })}
+                            className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
+                          />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {getEffectiveModalidad(maquinariaForm) === 'calendario' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                    <div>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Frecuencia:</label>
+                      <select
+                        value={maquinariaForm.frecuenciaMantencionMeses || 12}
+                        onChange={(e) => {
+                          const meses = parseInt(e.target.value, 10) || 12;
+                          const ult = maquinariaForm.fechaUltimaMantencion || todayIsoLocal();
+                          setMaquinariaForm({
+                            ...maquinariaForm,
+                            frecuenciaMantencionMeses: meses,
+                            fechaProximaMantencion: addMonthsIso(ult, meses),
+                          });
+                        }}
+                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-medium dark:text-stone-100"
+                      >
+                        <option value={12}>1 vez al año (12 meses)</option>
+                        <option value={6}>Cada 6 meses (semestral)</option>
+                        <option value={3}>Cada 3 meses</option>
+                        <option value={24}>Cada 2 años (24 meses)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Últ. Mantención:</label>
+                      <input
+                        type="date"
+                        value={maquinariaForm.fechaUltimaMantencion || ''}
+                        onChange={(e) => {
+                          const ult = e.target.value;
+                          const meses = maquinariaForm.frecuenciaMantencionMeses || 12;
+                          setMaquinariaForm({
+                            ...maquinariaForm,
+                            fechaUltimaMantencion: ult,
+                            fechaProximaMantencion: ult ? addMonthsIso(ult, meses) : '',
+                          });
+                        }}
+                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Próxima Mantención:</label>
+                      <input
+                        type="date"
+                        value={
+                          maquinariaForm.fechaProximaMantencion && /^\d{4}-\d{2}-\d{2}$/.test(maquinariaForm.fechaProximaMantencion)
+                            ? maquinariaForm.fechaProximaMantencion
+                            : addMonthsIso(maquinariaForm.fechaUltimaMantencion || todayIsoLocal(), maquinariaForm.frecuenciaMantencionMeses || 12)
+                        }
+                        onChange={(e) => setMaquinariaForm({ ...maquinariaForm, fechaProximaMantencion: e.target.value })}
+                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {getEffectiveModalidad(maquinariaForm) === 'esporadica' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 items-center">
+                    <div>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Últ. Revisión (opcional):</label>
+                      <input
+                        type="date"
+                        value={maquinariaForm.fechaUltimaMantencion || ''}
+                        onChange={(e) => setMaquinariaForm({ ...maquinariaForm, fechaUltimaMantencion: e.target.value })}
+                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
+                      />
+                    </div>
+                    <p className="text-[11px] text-stone-600 dark:text-stone-400">
+                      Sin vencimiento periódico ni alertas automáticas; solo registra servicios cuando los realices.
+                    </p>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -721,14 +1195,14 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
                     value={maquinariaForm.operadorAsignado || ''}
                     onChange={(e) => setMaquinariaForm({ ...maquinariaForm, operadorAsignado: e.target.value })}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
-                    placeholder="Nombre del operario"
+                    placeholder="Opcional (o Sin asignar)"
                   />
                 </div>
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Estado Operativo:</label>
                   <select
                     value={maquinariaForm.estado || 'operativo'}
-                    onChange={(e) => setMaquinariaForm({ ...maquinariaForm, estado: e.target.value as any })}
+                    onChange={(e) => setMaquinariaForm({ ...maquinariaForm, estado: e.target.value as MaquinariaEquipo['estado'] })}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-medium dark:text-stone-100"
                   >
                     <option value="operativo">Operativo 100%</option>
@@ -746,183 +1220,26 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
                   onChange={(e) => setMaquinariaForm({ ...maquinariaForm, observaciones: e.target.value })}
                   rows={2}
                   className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
-                  placeholder="Detalles sobre filtros, calibraciones de toberas, etc."
+                  placeholder="Detalles sobre filtros, engrase, calibraciones, etc."
                 />
               </div>
 
               <div className="pt-2 flex justify-end gap-2 border-t border-stone-200 dark:border-stone-800">
                 <button
                   type="button"
-                  onClick={() => setIsNewModalOpen(false)}
+                  onClick={() => {
+                    setIsNewModalOpen(false);
+                    setIsEditModalOpen(false);
+                  }}
                   className="px-3 py-1.5 border border-stone-300 dark:border-stone-700 rounded-lg text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800/70 cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 bg-emerald-800 hover:bg-emerald-700 text-white font-bold rounded-lg shadow-xs cursor-pointer"
+                  className={`px-4 py-1.5 ${isEditModalOpen ? 'bg-stone-900 hover:bg-stone-800' : 'bg-emerald-800 hover:bg-emerald-700'} text-white font-bold rounded-lg shadow-xs cursor-pointer`}
                 >
-                  Guardar Maquinaria
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: Editar Maquinaria */}
-      {isEditModalOpen && selectedMaquinaria && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-stone-900/60 dark:bg-black/75 backdrop-blur-xs">
-          <div className="bg-white dark:bg-stone-900 rounded-2xl shadow-xl w-full max-w-lg border border-stone-200 dark:border-stone-800 overflow-hidden">
-            <div className="bg-stone-900 text-white p-4 flex items-center justify-between">
-              <h3 className="font-bold text-sm flex items-center gap-2">
-                <Edit3 className="w-4 h-4 text-emerald-400" />
-                Editar Ficha: {selectedMaquinaria.codigoInterno}
-              </h3>
-              <button onClick={() => setIsEditModalOpen(false)} className="text-stone-300 hover:text-white cursor-pointer">✕</button>
-            </div>
-            <form onSubmit={handleSaveEditMaquinaria} className="p-5 space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Código Interno:</label>
-                  <input
-                    type="text"
-                    value={maquinariaForm.codigoInterno || ''}
-                    onChange={(e) => setMaquinariaForm({ ...maquinariaForm, codigoInterno: e.target.value })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold dark:text-stone-100"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Estado Operativo:</label>
-                  <select
-                    value={maquinariaForm.estado || 'operativo'}
-                    onChange={(e) => setMaquinariaForm({ ...maquinariaForm, estado: e.target.value as any })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-medium dark:text-stone-100"
-                  >
-                    <option value="operativo">Operativo 100%</option>
-                    <option value="mantencion_proxima">Mantención Próxima</option>
-                    <option value="en_taller">En Taller / Reparación</option>
-                    <option value="fuera_servicio">Fuera de Servicio</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Nombre Descriptivo:</label>
-                <input
-                  type="text"
-                  value={maquinariaForm.nombre || ''}
-                  onChange={(e) => setMaquinariaForm({ ...maquinariaForm, nombre: e.target.value })}
-                  className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-medium dark:text-stone-100"
-                  required
-                />
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Marca y Modelo:</label>
-                  <input
-                    type="text"
-                    value={maquinariaForm.marcaModelo || ''}
-                    onChange={(e) => setMaquinariaForm({ ...maquinariaForm, marcaModelo: e.target.value })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Patente / Serie:</label>
-                  <input
-                    type="text"
-                    value={maquinariaForm.patenteOSerie || ''}
-                    onChange={(e) => setMaquinariaForm({ ...maquinariaForm, patenteOSerie: e.target.value })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Año:</label>
-                  <input
-                    type="number"
-                    value={maquinariaForm.anio ?? 2020}
-                    onChange={(e) => setMaquinariaForm({ ...maquinariaForm, anio: parseInt(e.target.value) || 2020 })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Horómetro Actual:</label>
-                  <input
-                    type="number"
-                    value={maquinariaForm.horometroActual ?? 0}
-                    onChange={(e) => setMaquinariaForm({ ...maquinariaForm, horometroActual: parseFloat(e.target.value) || 0 })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold dark:text-stone-100"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Horómetro Mantención:</label>
-                  <input
-                    type="number"
-                    value={maquinariaForm.horometroUltimaMantencion ?? 0}
-                    onChange={(e) => setMaquinariaForm({ ...maquinariaForm, horometroUltimaMantencion: parseFloat(e.target.value) || 0 })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Frecuencia (hrs):</label>
-                  <input
-                    type="number"
-                    value={maquinariaForm.frecuenciaMantencionHoras ?? 250}
-                    onChange={(e) => setMaquinariaForm({ ...maquinariaForm, frecuenciaMantencionHoras: parseInt(e.target.value) || 250 })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Operador Asignado:</label>
-                  <input
-                    type="text"
-                    value={maquinariaForm.operadorAsignado || ''}
-                    onChange={(e) => setMaquinariaForm({ ...maquinariaForm, operadorAsignado: e.target.value })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Fecha Últ. Mantención:</label>
-                  <input
-                    type="date"
-                    value={maquinariaForm.fechaUltimaMantencion || ''}
-                    onChange={(e) => setMaquinariaForm({ ...maquinariaForm, fechaUltimaMantencion: e.target.value })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Observaciones:</label>
-                <textarea
-                  value={maquinariaForm.observaciones || ''}
-                  onChange={(e) => setMaquinariaForm({ ...maquinariaForm, observaciones: e.target.value })}
-                  rows={2}
-                  className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
-                />
-              </div>
-
-              <div className="pt-2 flex justify-end gap-2 border-t border-stone-200 dark:border-stone-800">
-                <button
-                  type="button"
-                  onClick={() => setIsEditModalOpen(false)}
-                  className="px-3 py-1.5 border border-stone-300 dark:border-stone-700 rounded-lg text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800/70 cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-1.5 bg-stone-900 hover:bg-stone-800 text-white font-bold rounded-lg shadow-xs cursor-pointer"
-                >
-                  Guardar Cambios
+                  {isEditModalOpen ? 'Guardar Cambios' : 'Guardar Maquinaria'}
                 </button>
               </div>
             </form>
@@ -993,8 +1310,8 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
               </h3>
               <button onClick={() => setIsMantencionModalOpen(false)} className="text-amber-200 hover:text-white cursor-pointer">✕</button>
             </div>
-            <form onSubmit={handleSaveMantencion} className="p-5 space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-2">
+            <form onSubmit={handleSaveMantencion} className="p-5 space-y-3 text-xs max-h-[82vh] overflow-y-auto">
+              <div className={`grid ${selectedMaquinaria.tieneHorometro !== false ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Fecha de Mantención:</label>
                   <input
@@ -1005,16 +1322,18 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
                     required
                   />
                 </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Horómetro al Servicio:</label>
-                  <input
-                    type="number"
-                    value={mantencionForm.horometro}
-                    onChange={(e) => setMantencionForm({ ...mantencionForm, horometro: parseFloat(e.target.value) || 0 })}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-amber-900 dark:text-amber-200"
-                    required
-                  />
-                </div>
+                {selectedMaquinaria.tieneHorometro !== false && (
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Horómetro al Servicio:</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      value={mantencionForm.horometro}
+                      onChange={(e) => setMantencionForm({ ...mantencionForm, horometro: parseFloat(e.target.value) || 0 })}
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold text-amber-900 dark:text-amber-200"
+                    />
+                  </div>
+                )}
               </div>
 
               <div>
@@ -1024,20 +1343,19 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
                   value={mantencionForm.tipoMantencion}
                   onChange={(e) => setMantencionForm({ ...mantencionForm, tipoMantencion: e.target.value })}
                   className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-medium dark:text-stone-100"
-                  placeholder="ej. Cambio de aceite motor 15W40, filtro aceite y petróleo"
+                  placeholder="ej. Mantención anual, cambio de aceite, revisión general"
                   required
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Taller o Mecánico Responsable:</label>
+                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Taller o Mecánico Responsable (opcional):</label>
                 <input
                   type="text"
                   value={mantencionForm.tallerOMecanico}
                   onChange={(e) => setMantencionForm({ ...mantencionForm, tallerOMecanico: e.target.value })}
                   className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
-                  placeholder="ej. Mecánico Central / Concesionario"
-                  required
+                  placeholder="ej. Mantención interna en predio / Taller externo"
                 />
               </div>
 
@@ -1090,7 +1408,12 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
               <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/80 rounded-xl text-[11px] text-emerald-900 dark:text-emerald-200 flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>
-                  Al registrar este servicio, el horómetro de mantención se actualizará automáticamente y el equipo pasará a estado <strong>Operativo</strong>.
+                  {getEffectiveModalidad(selectedMaquinaria) === 'horometro'
+                    ? 'Al registrar este servicio, el horómetro de mantención se actualizará automáticamente y el equipo pasará a estado '
+                    : getEffectiveModalidad(selectedMaquinaria) === 'calendario'
+                    ? 'Al registrar este servicio, se actualizará la fecha de última mantención, se reprogramará la próxima fecha según su periodicidad y el equipo pasará a estado '
+                    : 'Al registrar este servicio, se guardará el historial técnico de la fecha indicada y el equipo pasará a estado '}
+                  <strong>Operativo</strong>.
                 </span>
               </div>
 
@@ -1127,8 +1450,13 @@ export const MaquinariasView: React.FC<MaquinariasViewProps> = ({
                 ¿Estás seguro de que deseas eliminar la maquinaria <strong>{maquinariaToDelete.nombre}</strong> ({maquinariaToDelete.codigoInterno})?
               </p>
               <div className="p-2.5 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-400 text-[11px] space-y-1">
-                <div><strong>Patente / Serie:</strong> {maquinariaToDelete.patenteOSerie}</div>
-                <div><strong>Horómetro:</strong> {maquinariaToDelete.horometroActual} hrs</div>
+                <div><strong>Patente / Serie:</strong> {getPatenteDisplay(maquinariaToDelete)}</div>
+                <div>
+                  <strong>Control:</strong>{' '}
+                  {maquinariaToDelete.tieneHorometro === false
+                    ? 'Sin horómetro (por fecha)'
+                    : `${maquinariaToDelete.horometroActual} hrs`}
+                </div>
               </div>
               <div className="flex justify-end gap-2 pt-2 border-t border-stone-200 dark:border-stone-800">
                 <button

@@ -741,19 +741,43 @@ function renderMaquinariaSection(
   ];
 
   const bodyMaq = maquinarias.map((m) => {
-    const proxHrs = (m.horometroUltimaMantencion || 0) + (m.frecuenciaMantencionHoras || 250);
+    const usaHorometro = m.tieneHorometro !== false;
+    const modalidad =
+      m.modalidadMantencion || (usaHorometro ? 'horometro' : 'calendario');
+    const patenteTxt =
+      m.sinPatente || !m.patenteOSerie || m.patenteOSerie === 'S/N'
+        ? m.patenteOSerie &&
+          m.patenteOSerie !== 'Sin patente' &&
+          m.patenteOSerie !== 'S/N'
+          ? `Sin patente\n(${m.patenteOSerie})`
+          : 'Sin patente'
+        : str(m.patenteOSerie);
+
+    let servicioTxt = '';
+    if (modalidad === 'esporadica') {
+      servicioTxt = `Últ: ${str(m.fechaUltimaMantencion, 'Sin registros')}\nSegún demanda (sin plazo fijo)`;
+    } else if (modalidad === 'calendario') {
+      const meses = m.frecuenciaMantencionMeses || 12;
+      const freqLabel = meses === 12 ? 'Anual (1 vez/año)' : `Cada ${meses} meses`;
+      servicioTxt = `Últ: ${str(m.fechaUltimaMantencion, '—')}\nPróx: ${str(m.fechaProximaMantencion, '—')} · ${freqLabel}`;
+    } else {
+      const freq = m.frecuenciaMantencionHoras || 250;
+      const proxHrs = (m.horometroUltimaMantencion || 0) + freq;
+      servicioTxt = `Últ: ${num(m.horometroUltimaMantencion, 1)}h (${str(
+        m.fechaUltimaMantencion
+      )})\nPróx: ${num(proxHrs, 1)}h · c/${freq}h`;
+    }
+
     return [
       m.codigoInterno,
       m.nombre,
       str(m.tipo).replace(/_/g, ' '),
-      `${str(m.marcaModelo)} (${m.anio || '—'})`,
-      str(m.patenteOSerie),
-      `${num(m.horometroActual, 1)} hrs`,
-      `Últ: ${num(m.horometroUltimaMantencion, 1)}h (${str(
-        m.fechaUltimaMantencion
-      )})\nPróx: ${num(proxHrs, 1)}h · c/${m.frecuenciaMantencionHoras}h`,
+      `${str(m.marcaModelo, '—')} (${m.anio || '—'})`,
+      patenteTxt,
+      usaHorometro ? `${num(m.horometroActual, 1)} hrs` : 'Sin horómetro',
+      servicioTxt,
       ESTADO_MAQ_LABEL[m.estado] || m.estado,
-      `Operador: ${str(m.operadorAsignado)}\n${str(m.observaciones, '')}`.trim() || '—',
+      `Operador: ${str(m.operadorAsignado, '—')}\n${str(m.observaciones, '')}`.trim() || '—',
     ];
   });
 
@@ -787,7 +811,7 @@ function renderMaquinariaSection(
   const bodyMant = mantenciones.map((r) => [
     r.fecha,
     r.maquinariaNombre,
-    `${num(r.horometro, 1)} hrs`,
+    r.sinHorometro ? 'Por fecha' : `${num(r.horometro, 1)} hrs`,
     r.tipoMantencion,
     str(r.tallerOMecanico),
     str(r.repuestosUtilizados),
@@ -2256,7 +2280,7 @@ export function exportMaquinariaPDF(
     .map((m) => ({
       fecha: m.fecha,
       titulo: `${m.maquinariaNombre} · ${m.tipoMantencion}`,
-      detalle: `Horómetro: ${num(m.horometro, 0)} hrs · Taller: ${str(m.tallerOMecanico)}. ${str(m.repuestosUtilizados, '')}`,
+      detalle: `${m.sinHorometro ? 'Control por fecha' : `Horómetro: ${num(m.horometro, 0)} hrs`} · Taller: ${str(m.tallerOMecanico)}. ${str(m.repuestosUtilizados, '')}`,
       dataUrl: m.fotoEvidenciaDataUrl!,
     }));
   renderPhotoEvidenceGallery(

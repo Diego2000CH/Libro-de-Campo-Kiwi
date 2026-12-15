@@ -56,9 +56,34 @@ function deconfuseOcrText(normText: string): string {
     .split(' ')
     .map((tok) => {
       if (!tok || /^\d+$/.test(tok)) return tok;
-      return tok.replace(/0/g, 'o').replace(/1/g, 'i').replace(/5/g, 's');
+      return tok
+        .replace(/0/g, 'o')
+        .replace(/1/g, 'i')
+        .replace(/5/g, 's')
+        .replace(/7/g, 't')
+        .replace(/rn/g, 'm');
     })
     .join(' ');
+}
+
+function levenshteinBoundedOcr(a: string, b: string, maxDist = 2): number {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
+  const dp = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    let prev = dp[0];
+    dp[0] = i;
+    let rowMin = dp[0];
+    for (let j = 1; j <= b.length; j += 1) {
+      const tmp = dp[j];
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+      prev = tmp;
+      if (dp[j] < rowMin) rowMin = dp[j];
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+  }
+  return dp[b.length];
 }
 
 function extractPackagingFromOcr(raw: string): {
@@ -110,11 +135,27 @@ function extractLotAndExpFromOcr(raw: string): {
   };
 }
 
+const CONNECTOR_TOKENS = new Set(['de', 'del', 'la', 'el', 'y', 'en', 'con', 'para']);
+
 export function matchCatalogoChileFromOcr(ocrText: string) {
   const baseNorm = normalizeOcrText(ocrText);
   if (baseNorm.length < 3) return null;
+  if (
+    baseNorm.includes('generativelanguage') ||
+    baseNorm.includes('permission denied') ||
+    baseNorm.includes('ingreso inteligente') ||
+    baseNorm.includes('tomar nueva foto') ||
+    baseNorm.includes('switch nordox boronatrocalcita')
+  ) {
+    return null;
+  }
+  const deconfText = deconfuseOcrText(baseNorm);
   const norm = ` ${baseNorm} `;
-  const normDeconf = ` ${deconfuseOcrText(baseNorm)} `;
+  const normDeconf = ` ${deconfText} `;
+
+  const rawTokens = baseNorm.split(' ').filter((t) => t.length >= 3);
+  const deconfTokens = deconfText.split(' ').filter((t) => t.length >= 3);
+  const allOcrTokens = Array.from(new Set([...rawTokens, ...deconfTokens]));
 
   let best: { entry: (typeof CATALOGO_AGROQUIMICOS_CHILE)[number]; alias: string; score: number } | null = null;
   for (const entry of CATALOGO_AGROQUIMICOS_CHILE) {
@@ -124,7 +165,46 @@ export function matchCatalogoChileFromOcr(ocrText: string) {
       const exactHit = norm.includes(` ${alias} `);
       const deconfHit = !exactHit && alias.length >= 4 && normDeconf.includes(` ${alias} `);
       if (exactHit || deconfHit) {
-        const sc = (exactHit ? 550 : 480) + alias.length * 15;
+        const sc = (exactHit ? 620 : 540) + alias.length * 15;
+        if (!best || sc > best.score) {
+          best = { entry, alias: aliasRaw, score: sc };
+        }
+        continue;
+      }
+
+      // Tolerancia difusa por tokens para etiquetas curvas o con reflejo (ej. "amon10 cuaternar1o")
+      const sigAliasTokens = alias
+        .split(' ')
+        .filter((t) => t.length >= 3 && !CONNECTOR_TOKENS.has(t));
+      if (sigAliasTokens.length === 0) continue;
+
+      const hasLongToken = sigAliasTokens.some((t) => t.length >= 6);
+      if (!hasLongToken) continue;
+
+      let matched = 0;
+      let totalDist = 0;
+      for (const at of sigAliasTokens) {
+        if (allOcrTokens.includes(at)) {
+          matched += 1;
+          continue;
+        }
+        if (at.length >= 6) {
+          const maxD = at.length >= 9 ? 2 : 1;
+          let bestDist = maxD + 1;
+          for (const ot of allOcrTokens) {
+            const d = levenshteinBoundedOcr(at, ot, maxD);
+            if (d < bestDist) bestDist = d;
+            if (bestDist === 0) break;
+          }
+          if (bestDist <= maxD) {
+            matched += 1;
+            totalDist += bestDist;
+          }
+        }
+      }
+
+      if (matched === sigAliasTokens.length) {
+        const sc = 470 + alias.length * 10 - totalDist * 45;
         if (!best || sc > best.score) {
           best = { entry, alias: aliasRaw, score: sc };
         }
@@ -194,28 +274,31 @@ export async function identificarProductoPorOcrFallback(params: {
   }
 
   let bestRawText = '';
+  const allCollectedTexts: string[] = [];
 
   const evaluateText = async (text: string) => {
-    if (!text || text.trim().length < 3) return null;
-    if (text.length > bestRawText.length) bestRawText = text;
-    const packaging = extractPackagingFromOcr(text);
-    const lotExp = extractLotAndExpFromOcr(text);
-    const sagMatch = await findBestSagMatchFromOcrText(text);
+    const clean = (text || '').trim();
+    if (clean.length < 3) return null;
+    allCollectedTexts.push(clean);
+    if (clean.length > bestRawText.length) bestRawText = clean;
+    const packaging = extractPackagingFromOcr(clean);
+    const lotExp = extractLotAndExpFromOcr(clean);
+    const sagMatch = await findBestSagMatchFromOcrText(clean);
     if (sagMatch) {
       return {
         identificado: true,
-        ocrText: text,
+        ocrText: clean,
         sagMatch,
         catalogoMatch: null,
         packaging,
         lotExp,
       };
     }
-    const catalogoMatch = matchCatalogoChileFromOcr(text);
+    const catalogoMatch = matchCatalogoChileFromOcr(clean);
     if (catalogoMatch) {
       return {
         identificado: true,
-        ocrText: text,
+        ocrText: clean,
         sagMatch: null,
         catalogoMatch,
         packaging,
@@ -225,9 +308,9 @@ export async function identificarProductoPorOcrFallback(params: {
     return null;
   };
 
-  // Pase 0: Recorte central / alto contraste generado en el dispositivo (ideal para envases con fondo complejo)
+  // Pase 0: Recorte central / alto contraste y binarizado generado en el dispositivo
   const auxBufs = (params.auxBase64Images || [])
-    .slice(0, 2)
+    .slice(0, 3)
     .map((b64) => Buffer.from(b64, 'base64'))
     .filter((b) => b.length > 100);
 
@@ -250,12 +333,31 @@ export async function identificarProductoPorOcrFallback(params: {
   const sparseMatch = await evaluateText(sparseText);
   if (sparseMatch) return sparseMatch;
 
-  // Pase 2: Combinar texto de todos los fragmentos leídos por si marca y N° SAG salieron en distintos pases
-  if (bestRawText) {
-    const combinedMatch = await evaluateText(
-      [uprightText, sparseText, bestRawText].filter(Boolean).join('\n')
-    );
-    if (combinedMatch) return combinedMatch;
+  // Pase 2: Combinar texto de todos los fragmentos leídos por si palabras o N° SAG salieron en distintos pases
+  if (allCollectedTexts.length > 1) {
+    const combinedText = Array.from(new Set(allCollectedTexts)).join('\n');
+    const combinedSag = await findBestSagMatchFromOcrText(combinedText);
+    if (combinedSag) {
+      return {
+        identificado: true,
+        ocrText: combinedText,
+        sagMatch: combinedSag,
+        catalogoMatch: null,
+        packaging: extractPackagingFromOcr(combinedText),
+        lotExp: extractLotAndExpFromOcr(combinedText),
+      };
+    }
+    const combinedCat = matchCatalogoChileFromOcr(combinedText);
+    if (combinedCat) {
+      return {
+        identificado: true,
+        ocrText: combinedText,
+        sagMatch: null,
+        catalogoMatch: combinedCat,
+        packaging: extractPackagingFromOcr(combinedText),
+        lotExp: extractLotAndExpFromOcr(combinedText),
+      };
+    }
   }
 
   // Pase 3: envases verticales o fotografías tomadas de lado (-90° y +90°)

@@ -155,7 +155,6 @@ async function withAttemptTimeout<T>(promise: Promise<T>, timeoutMs = 10000): Pr
 }
 
 const GEMINI_MODEL_PRIORITY = [
-  'gemini-3.1-flash-lite',
   'gemini-3.5-flash-lite',
   'gemini-4-hydrogen',
 ] as const;

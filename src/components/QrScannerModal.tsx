@@ -267,29 +267,120 @@ function exportCanvasAsJpegDataUrl(
   return dataUrl;
 }
 
-function buildCenterLabelCropDataUrl(sourceCanvas: HTMLCanvasElement): string | null {
+function buildOcrAuxCropDataUrls(sourceCanvas: HTMLCanvasElement): string[] {
   const sw = sourceCanvas.width;
   const sh = sourceCanvas.height;
-  if (sw < 120 || sh < 120) return null;
-  const cw = Math.round(sw * 0.64);
+  if (sw < 120 || sh < 120) return [];
+  const cw = Math.round(sw * 0.68);
   const ch = Math.round(sh * 0.72);
   const sx = Math.round((sw - cw) / 2);
   const sy = Math.round((sh - ch) / 2);
 
-  const scale = Math.min(2, Math.max(1, 1200 / Math.max(cw, ch)));
-  const out = document.createElement('canvas');
-  out.width = Math.max(1, Math.round(cw * scale));
-  out.height = Math.max(1, Math.round(ch * scale));
-  const ctx = out.getContext('2d');
-  if (!ctx) return null;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, out.width, out.height);
-  if ('filter' in ctx) {
-    ctx.filter = 'grayscale(1) contrast(1.65) brightness(1.06)';
+  const scale = Math.min(2, Math.max(1, 1100 / Math.max(cw, ch)));
+  const w = Math.max(1, Math.round(cw * scale));
+  const h = Math.max(1, Math.round(ch * scale));
+
+  const out: string[] = [];
+
+  // 1) Recorte central normalizado a escala de grises y alto contraste por píxeles (compatible con todos los navegadores móviles)
+  const contrastCanvas = document.createElement('canvas');
+  contrastCanvas.width = w;
+  contrastCanvas.height = h;
+  const cCtx = contrastCanvas.getContext('2d', { willReadFrequently: true });
+  if (!cCtx) return [];
+
+  cCtx.fillStyle = '#ffffff';
+  cCtx.fillRect(0, 0, w, h);
+  cCtx.drawImage(sourceCanvas, sx, sy, cw, ch, 0, 0, w, h);
+
+  try {
+    const imgData = cCtx.getImageData(0, 0, w, h);
+    const data = imgData.data;
+    const totalPixels = w * h;
+    const lum = new Uint8Array(totalPixels);
+    let minL = 255;
+    let maxL = 0;
+
+    for (let i = 0, p = 0; i < data.length; i += 4, p += 1) {
+      const y = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+      lum[p] = y;
+      if (y < minL) minL = y;
+      if (y > maxL) maxL = y;
+    }
+
+    const span = Math.max(30, maxL - minL);
+    for (let i = 0, p = 0; i < data.length; i += 4, p += 1) {
+      const stretched = Math.min(255, Math.max(0, Math.round(((lum[p] - minL) * 255) / span)));
+      const boosted = Math.min(255, Math.max(0, Math.round((stretched - 128) * 1.45 + 134)));
+      data[i] = boosted;
+      data[i + 1] = boosted;
+      data[i + 2] = boosted;
+      data[i + 3] = 255;
+    }
+    cCtx.putImageData(imgData, 0, 0);
+    const contrastUrl = contrastCanvas.toDataURL('image/jpeg', 0.88);
+    if (contrastUrl.length <= 2_200_000) out.push(contrastUrl);
+
+    // 2) Binarización adaptativa local sobre recorte más ceñido (ideal para envases cilíndricos blancos con texto verde/oscuro y brillos)
+    const bx = Math.round(w * 0.12);
+    const by = Math.round(h * 0.15);
+    const bw = Math.max(60, Math.round(w * 0.76));
+    const bh = Math.max(60, Math.round(h * 0.7));
+    const binCanvas = document.createElement('canvas');
+    binCanvas.width = bw;
+    binCanvas.height = bh;
+    const bCtx = binCanvas.getContext('2d', { willReadFrequently: true });
+    if (bCtx) {
+      bCtx.drawImage(contrastCanvas, bx, by, bw, bh, 0, 0, bw, bh);
+      const bImg = bCtx.getImageData(0, 0, bw, bh);
+      const bData = bImg.data;
+      const gray = new Uint8Array(bw * bh);
+      const integral = new Float64Array((bw + 1) * (bh + 1));
+
+      for (let y = 0; y < bh; y += 1) {
+        let rowSum = 0;
+        for (let x = 0; x < bw; x += 1) {
+          const idx = (y * bw + x) * 4;
+          const v = bData[idx];
+          gray[y * bw + x] = v;
+          rowSum += v;
+          integral[(y + 1) * (bw + 1) + (x + 1)] =
+            integral[y * (bw + 1) + (x + 1)] + rowSum;
+        }
+      }
+
+      const radius = Math.max(10, Math.round(Math.min(bw, bh) * 0.04));
+      for (let y = 0; y < bh; y += 1) {
+        const y0 = Math.max(0, y - radius);
+        const y1 = Math.min(bh - 1, y + radius);
+        for (let x = 0; x < bw; x += 1) {
+          const x0 = Math.max(0, x - radius);
+          const x1 = Math.min(bw - 1, x + radius);
+          const area = (x1 - x0 + 1) * (y1 - y0 + 1);
+          const sum =
+            integral[(y1 + 1) * (bw + 1) + (x1 + 1)] -
+            integral[y0 * (bw + 1) + (x1 + 1)] -
+            integral[(y1 + 1) * (bw + 1) + x0] +
+            integral[y0 * (bw + 1) + x0];
+          const localMean = sum / Math.max(1, area);
+          const val = gray[y * bw + x] < localMean * 0.87 ? 0 : 255;
+          const idx = (y * bw + x) * 4;
+          bData[idx] = val;
+          bData[idx + 1] = val;
+          bData[idx + 2] = val;
+          bData[idx + 3] = 255;
+        }
+      }
+      bCtx.putImageData(bImg, 0, 0);
+      const binUrl = binCanvas.toDataURL('image/png');
+      if (binUrl.length <= 2_200_000) out.push(binUrl);
+    }
+  } catch {
+    const fallbackUrl = contrastCanvas.toDataURL('image/jpeg', 0.86);
+    if (fallbackUrl.length <= 2_200_000) out.push(fallbackUrl);
   }
-  ctx.drawImage(sourceCanvas, sx, sy, cw, ch, 0, 0, out.width, out.height);
-  const url = out.toDataURL('image/jpeg', 0.88);
-  return url.length <= 2_200_000 ? url : null;
+
+  return out;
 }
 
 async function drawFileToCanvas(file: File, targetCanvas: HTMLCanvasElement, maxDim = 1600): Promise<boolean> {
@@ -649,7 +740,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
 
       if (data?.quotaExceeded) {
         setPhotoError(
-          'Se alcanzó el límite diario gratuito de la IA visual (cuota 429) y no se pudo leer automáticamente el envase. Revisa o actualiza a una clave con facturación en Settings → Secrets, o enfoca bien de frente el nombre comercial / N° SAG para detectarlo por lectura directa.'
+          'Se alcanzó el límite temporal del análisis visual automático y no se pudo leer el envase por texto directo. Acerca bien la etiqueta de frente o selecciona el producto abajo en el Registro SAG Chile.'
         );
         setParsedResult({
           ...baseParsed,
@@ -680,7 +771,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
         )
       ) {
         setPhotoError(
-          'Permiso denegado en la API visual de Google (PERMISSION_DENIED). Si cambiaste la clave GEMINI_API_KEY en Settings → Secrets, vuelve a publicar/actualizar la app; también verifica que la clave no tenga restricciones de dominio ni APIs deshabilitadas. Mientras tanto, puedes acercar más la etiqueta o buscar el producto abajo en el Registro SAG.'
+          'No se pudo completar la identificación automática con esta fotografía (revisa que la etiqueta se vea nítida y de frente, o busca el producto abajo en el Registro SAG Chile).'
         );
         setParsedResult({
           ...baseParsed,
@@ -852,11 +943,11 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
         )
       ) {
         setPhotoError(
-          'Permiso denegado en la API de IA externa (PERMISSION_DENIED). Revisa la clave GEMINI_API_KEY en Settings → Secrets. Mientras tanto, puedes buscar el producto abajo en el Registro Oficial SAG Chile.'
+          'La consulta externa del código no estuvo disponible. Selecciona el producto abajo en el Registro Oficial SAG Chile.'
         );
       } else if (data?.quotaExceeded) {
         setPhotoError(
-          'Se alcanzó el límite diario gratuito del servicio de IA para consultar códigos externos. Puedes actualizar tu clave en Settings → Secrets o seleccionar el producto abajo en el Registro SAG.'
+          'Límite temporal de consultas externas alcanzado. Selecciona el producto abajo en el Registro Oficial SAG Chile.'
         );
       } else if (data?.busy) {
         setServerRetryKind('qr');
@@ -1209,8 +1300,8 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     }
 
     const dataUrl = exportCanvasAsJpegDataUrl(canvas, 1600, 0.86);
-    const auxCrop = buildCenterLabelCropDataUrl(canvas);
-    void handleIdentifyProductFromImageDataUrl(dataUrl, auxCrop ? [auxCrop] : []);
+    const auxCrops = buildOcrAuxCropDataUrls(canvas);
+    void handleIdentifyProductFromImageDataUrl(dataUrl, auxCrops);
   };
 
   const handlePhotoUpload = async (
@@ -1234,15 +1325,15 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       if (!forceProductVision && scanMode !== 'photo' && !pendingLinkQrRef.current) {
         const decoded = await decodeFrameMultiPass(canvas, true);
         if (decoded?.raw) {
-          void handleDecodedRaw(decoded.raw, decoded.format);
+          await handleDecodedRaw(decoded.raw, decoded.format);
           return;
         }
       }
 
       // Analizar etiqueta / envase del producto con IA visual + OCR local + SAG
       const jpegDataUrl = exportCanvasAsJpegDataUrl(canvas, 1600, 0.86);
-      const auxCrop = buildCenterLabelCropDataUrl(canvas);
-      void handleIdentifyProductFromImageDataUrl(jpegDataUrl, auxCrop ? [auxCrop] : []);
+      const auxCrops = buildOcrAuxCropDataUrls(canvas);
+      await handleIdentifyProductFromImageDataUrl(jpegDataUrl, auxCrops);
     } catch {
       setPhotoError(
         'No se pudo leer ese archivo de imagen. Prueba con una fotografía JPG o PNG nítida del envase.'

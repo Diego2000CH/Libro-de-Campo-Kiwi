@@ -940,6 +940,97 @@ const OCR_STOP_WORDS = new Set([
   'bodega',
   'claridad',
   'asegurate',
+  'frontal',
+  'superior',
+  'inferior',
+  'anterior',
+  'posterior',
+  'lateral',
+  'reverso',
+  'frente',
+  'modo',
+  'empleo',
+  'advertencias',
+  'telefono',
+  'emergencia',
+  'toxicologico',
+  'formula',
+  'general',
+  'liquido',
+  'solido',
+  'foto',
+  'escaner',
+  'ingresar',
+  'buscar',
+  'revisar',
+  'siguiente',
+  'cerrar',
+  'cancelar',
+  'guardar',
+  'unidad',
+  'cantidad',
+  'llega',
+  'sugerida',
+  'oficial',
+  'servidor',
+  'clave',
+  'secrets',
+  'settings',
+  'http',
+  'google',
+  'gemini',
+  'generativelanguage',
+  'desinfectante',
+  'sanitizante',
+  'herramientas',
+  'tijeras',
+]);
+
+// Palabras comerciales ambiguas cuando aparecen aisladas como marca de 1 palabra sin respaldo de ingrediente activo ni N° SAG
+const GENERIC_SINGLE_BRAND_WORDS = new Set([
+  'frontal',
+  'solo',
+  'total',
+  'control',
+  'alta',
+  'baja',
+  'medio',
+  'verde',
+  'blanco',
+  'negro',
+  'poder',
+  'super',
+  'campo',
+  'max',
+  'punto',
+  'fuerte',
+  'rapido',
+  'seguro',
+  'activo',
+  'primo',
+  'vip',
+  'base',
+  'oro',
+  'plus',
+  'duo',
+  'star',
+  'extra',
+  'ultra',
+  'mega',
+  'delta',
+  'alfa',
+  'omega',
+  'beta',
+  'force',
+  'action',
+  'pro',
+  'bio',
+  'eco',
+  'agro',
+  'pack',
+  'fix',
+  'top',
+  'mix',
 ]);
 
 function levenshteinBounded(a: string, b: string, maxDist = 2): number {
@@ -993,6 +1084,14 @@ export async function findBestSagMatchFromOcrText(
   const normOcr = normalizeText(raw);
   if (!normOcr || normOcr.length < 3) return null;
 
+  // Evitar falsos positivos si alguien sube una captura de pantalla de error de la misma app sin etiqueta legible
+  const looksLikeAppErrorScreenshot =
+    (normOcr.includes('generativelanguage') ||
+      normOcr.includes('permission_denied') ||
+      normOcr.includes('ingreso inteligente') ||
+      normOcr.includes('tomar nueva foto')) &&
+    !sagNumMatches.length;
+
   const baseTokens = normOcr
     .split(' ')
     .map((t) => t.trim())
@@ -1018,67 +1117,79 @@ export async function findBestSagMatchFromOcrText(
   for (const entry of memoryEntries) {
     let score = 0;
 
+    const brandTokens = (entry.strippedNombre || entry.normNombre)
+      .split(' ')
+      .filter((t) => t.length >= 3 && !/^\d+$/.test(t));
+    const isSingleGenericBrand =
+      brandTokens.length === 1 &&
+      (OCR_STOP_WORDS.has(brandTokens[0]) || GENERIC_SINGLE_BRAND_WORDS.has(brandTokens[0]));
+
+    // Calcular coincidencia de ingrediente activo como respaldo de marca
+    let substanceHits = 0;
+    if (entry.normSustancias) {
+      const subTokens = entry.normSustancias
+        .split(' ')
+        .filter((t) => t.length >= 5 && !OCR_STOP_WORDS.has(t));
+      substanceHits = subTokens.filter((st) => ocrTokens.includes(st)).length;
+    }
+
     // Coincidencia exacta de nombre comercial completo en el texto OCR
     if (
+      !looksLikeAppErrorScreenshot &&
       entry.normNombre.length >= 4 &&
       !OCR_STOP_WORDS.has(entry.normNombre) &&
+      (!isSingleGenericBrand || substanceHits > 0) &&
       paddedOcr.includes(` ${entry.normNombre} `)
     ) {
       score = 1200 + entry.normNombre.length * 10;
     } else if (
+      !looksLikeAppErrorScreenshot &&
       entry.strippedNombre.length >= 4 &&
       !OCR_STOP_WORDS.has(entry.strippedNombre) &&
+      (!isSingleGenericBrand || substanceHits > 0) &&
       paddedOcr.includes(` ${entry.strippedNombre} `)
     ) {
       score = 950 + entry.strippedNombre.length * 10;
-    } else {
+    } else if (brandTokens.length > 0 && !looksLikeAppErrorScreenshot) {
       // Coincidencia por tokens de marca (ej. ["switch"] o ["moon", "privilege"] o ["serenade"])
-      const brandTokens = (entry.strippedNombre || entry.normNombre)
-        .split(' ')
-        .filter((t) => t.length >= 3 && !/^\d+$/.test(t));
-
-      if (brandTokens.length > 0) {
-        let matchedCount = 0;
-        let fuzzyPenalty = 0;
-        for (const bt of brandTokens) {
-          if (ocrTokens.includes(bt)) {
+      let matchedCount = 0;
+      let fuzzyPenalty = 0;
+      for (const bt of brandTokens) {
+        if (ocrTokens.includes(bt)) {
+          matchedCount += 1;
+        } else if (bt.length >= 5) {
+          const close = ocrTokens.some((ot) => levenshteinBounded(bt, ot, 1) <= 1);
+          if (close) {
             matchedCount += 1;
-          } else if (bt.length >= 5) {
-            const close = ocrTokens.some((ot) => levenshteinBounded(bt, ot, 1) <= 1);
-            if (close) {
-              matchedCount += 1;
-              fuzzyPenalty += 120;
-            }
+            fuzzyPenalty += 120;
           }
         }
+      }
 
-        if (matchedCount === brandTokens.length) {
-          const primaryLen = brandTokens[0].length;
-          // Evitar falsos positivos de palabras genéricas cortas (ej. "pro", "bio")
-          if (brandTokens.length >= 2 || primaryLen >= 5 || !OCR_STOP_WORDS.has(brandTokens[0])) {
-            score = 680 + matchedCount * 90 + primaryLen * 12 - fuzzyPenalty;
-          }
-        } else if (brandTokens.length >= 2 && matchedCount >= 1) {
-          const firstMatched =
-            ocrTokens.includes(brandTokens[0]) &&
-            brandTokens[0].length >= 5 &&
-            !OCR_STOP_WORDS.has(brandTokens[0]);
-          if (firstMatched) {
-            score = 520 + brandTokens[0].length * 10;
-          }
+      if (matchedCount === brandTokens.length) {
+        const primaryLen = brandTokens[0].length;
+        // Evitar falsos positivos de palabras genéricas cortas o ambiguas (ej. "pro", "bio", "frontal", "total")
+        const singleWordOk =
+          brandTokens.length >= 2 ||
+          (!isSingleGenericBrand && (primaryLen >= 6 || (primaryLen >= 5 && substanceHits > 0)));
+        if (singleWordOk) {
+          score = 680 + matchedCount * 90 + primaryLen * 12 - fuzzyPenalty;
+        }
+      } else if (brandTokens.length >= 2 && matchedCount >= 1) {
+        const firstMatched =
+          ocrTokens.includes(brandTokens[0]) &&
+          brandTokens[0].length >= 5 &&
+          !OCR_STOP_WORDS.has(brandTokens[0]) &&
+          !GENERIC_SINGLE_BRAND_WORDS.has(brandTokens[0]);
+        if (firstMatched) {
+          score = 520 + brandTokens[0].length * 10;
         }
       }
     }
 
-    // Bonus si también aparece parte de la sustancia activa o titular en el texto OCR
-    if (score > 0 && entry.normSustancias) {
-      const subTokens = entry.normSustancias
-        .split(' ')
-        .filter((t) => t.length >= 5 && !OCR_STOP_WORDS.has(t));
-      const bonusHits = subTokens.filter((st) => ocrTokens.includes(st)).length;
-      if (bonusHits > 0) {
-        score += Math.min(250, bonusHits * 80);
-      }
+    // Bonus si también aparece parte de la sustancia activa en el texto OCR
+    if (score > 0 && substanceHits > 0) {
+      score += Math.min(250, substanceHits * 80);
     }
 
     if (score > bestScore) {

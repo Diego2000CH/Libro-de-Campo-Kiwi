@@ -1938,7 +1938,60 @@ export default function App() {
       notifyPermissionDenied('edit', 'ordenes');
       return;
     }
-    setOrdenesTrabajo((prev) => prev.map((o) => (o.id === ordenActualizada.id ? ordenActualizada : o)));
+    const prevOrden = ordenesTrabajo.find((o) => o.id === ordenActualizada.id);
+    let ordenFinal = ordenActualizada;
+
+    // Si se cancela mediante edición una orden que ya había descontado Bodega, reponer los lotes FEFO consumidos
+    if (prevOrden && prevOrden.descontadoInventario && ordenActualizada.estado === 'cancelada') {
+      if (prevOrden.lotesConsumidos && prevOrden.lotesConsumidos.length > 0) {
+        const refs = prevOrden.lotesConsumidos;
+        setInventario((prev) => revertirDeduccionFefoInventario(prev, refs));
+      } else {
+        const cantidadesAReponer = new Map<string, number>();
+        if (prevOrden.productos && prevOrden.productos.length > 0) {
+          for (const prod of prevOrden.productos) {
+            if (prod.insumoId && prod.totalProductoRequerido > 0) {
+              cantidadesAReponer.set(
+                prod.insumoId,
+                roundAgroDecimal((cantidadesAReponer.get(prod.insumoId) || 0) + prod.totalProductoRequerido, 4)
+              );
+            }
+          }
+        } else if (prevOrden.insumoId && prevOrden.totalProductoRequerido > 0) {
+          cantidadesAReponer.set(
+            prevOrden.insumoId,
+            roundAgroDecimal(prevOrden.totalProductoRequerido, 4)
+          );
+        }
+        if (cantidadesAReponer.size > 0) {
+          setInventario((prev) =>
+            prev.map((item) => {
+              const restoreAmount = cantidadesAReponer.get(item.id);
+              if (restoreAmount && restoreAmount > 0) {
+                const nuevoStock = roundAgroDecimal(item.stockActual + restoreAmount, 4);
+                return {
+                  ...item,
+                  stockActual: nuevoStock,
+                  consumoHistoricoAcumulado: Math.max(
+                    0,
+                    roundAgroDecimal((item.consumoHistoricoAcumulado || 0) - restoreAmount, 4)
+                  ),
+                };
+              }
+              return item;
+            })
+          );
+        }
+      }
+      ordenFinal = {
+        ...ordenActualizada,
+        descontadoInventario: false,
+        fechaDescuentoBodega: undefined,
+        lotesConsumidos: undefined,
+      };
+    }
+
+    setOrdenesTrabajo((prev) => prev.map((o) => (o.id === ordenFinal.id ? ordenFinal : o)));
   };
 
   const handleOpenNewLabor = () => {
@@ -1985,11 +2038,50 @@ export default function App() {
     }
     const existingLabor = labores.find((l) => l.id === laborToSave.id);
 
+    let laborFinalToSave = laborToSave;
+
     // Revertir deducción anterior (si es edición) y descontar lotes FEFO de forma atómica
     if (
       (existingLabor && existingLabor.insumoId && existingLabor.totalInsumoUtilizado) ||
       (laborToSave.insumoId && laborToSave.totalInsumoUtilizado)
     ) {
+      let invPreview = inventario;
+      if (existingLabor) {
+        if (existingLabor.lotesConsumidos && existingLabor.lotesConsumidos.length > 0) {
+          invPreview = revertirDeduccionFefoInventario(invPreview, existingLabor.lotesConsumidos);
+        } else if (existingLabor.insumoId && existingLabor.totalInsumoUtilizado) {
+          const restoreAmt = Number(existingLabor.totalInsumoUtilizado);
+          invPreview = invPreview.map((item) =>
+            item.id === existingLabor.insumoId
+              ? {
+                  ...item,
+                  stockActual: roundAgroDecimal(item.stockActual + restoreAmt, 4),
+                  consumoHistoricoAcumulado: Math.max(
+                    0,
+                    roundAgroDecimal((item.consumoHistoricoAcumulado || 0) - restoreAmt, 4)
+                  ),
+                }
+              : item
+          );
+        }
+      }
+
+      if (laborToSave.insumoId && laborToSave.totalInsumoUtilizado) {
+        const cantidad = Number(laborToSave.totalInsumoUtilizado);
+        const refsToDeduct =
+          laborToSave.lotesConsumidos && laborToSave.lotesConsumidos.length > 0
+            ? laborToSave.lotesConsumidos
+            : construirPlanesDeduccionFefo(invPreview, [{ insumoId: laborToSave.insumoId, cantidad }])
+                .lotesConsumidosTotales;
+        if (refsToDeduct.length > 0) {
+          laborFinalToSave = {
+            ...laborToSave,
+            lotesConsumidos: refsToDeduct,
+            loteAsignado: laborToSave.loteAsignado || refsToDeduct[0].codigoLote,
+          };
+        }
+      }
+
       setInventario((prev) => {
         let next = prev;
         if (existingLabor) {
@@ -2012,18 +2104,18 @@ export default function App() {
           }
         }
 
-        if (laborToSave.insumoId && laborToSave.totalInsumoUtilizado) {
-          const cantidad = Number(laborToSave.totalInsumoUtilizado);
+        if (laborFinalToSave.insumoId && laborFinalToSave.totalInsumoUtilizado) {
+          const cantidad = Number(laborFinalToSave.totalInsumoUtilizado);
           const refsToDeduct =
-            laborToSave.lotesConsumidos && laborToSave.lotesConsumidos.length > 0
-              ? laborToSave.lotesConsumidos
-              : construirPlanesDeduccionFefo(next, [{ insumoId: laborToSave.insumoId, cantidad }])
+            laborFinalToSave.lotesConsumidos && laborFinalToSave.lotesConsumidos.length > 0
+              ? laborFinalToSave.lotesConsumidos
+              : construirPlanesDeduccionFefo(next, [{ insumoId: laborFinalToSave.insumoId, cantidad }])
                   .lotesConsumidosTotales;
           if (refsToDeduct.length > 0) {
             next = aplicarDeduccionFefoInventario(next, refsToDeduct);
           } else {
             next = next.map((item) =>
-              item.id === laborToSave.insumoId
+              item.id === laborFinalToSave.insumoId
                 ? {
                     ...item,
                     stockActual: Math.max(0, roundAgroDecimal(item.stockActual - cantidad, 4)),
@@ -2041,13 +2133,13 @@ export default function App() {
     }
 
     setLabores((prev) => {
-      const idx = prev.findIndex((l) => l.id === laborToSave.id);
+      const idx = prev.findIndex((l) => l.id === laborFinalToSave.id);
       if (idx >= 0) {
         const copy = [...prev];
-        copy[idx] = laborToSave;
+        copy[idx] = laborFinalToSave;
         return copy;
       }
-      return [laborToSave, ...prev];
+      return [laborFinalToSave, ...prev];
     });
 
     setEditingLabor(null);
@@ -2754,7 +2846,12 @@ export default function App() {
           theme={theme}
           onToggleTheme={toggleTheme}
         />
-        <OfflineIndicator hasPendingSync={pendingOfflineSync} onRetrySync={handleForceSync} />
+        <OfflineIndicator
+          hasPendingSync={pendingOfflineSync}
+          pendingChanges={pendingOfflineQueue}
+          syncState={syncState}
+          onRetrySync={handleForceSync}
+        />
       </>
     );
   }

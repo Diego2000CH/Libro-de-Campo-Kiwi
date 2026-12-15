@@ -125,20 +125,89 @@ export function generarAlertasProactivasHuerto(params: {
     }
   }
 
-  // 3. Maquinarias con mantención próxima o vencida por horómetro
+  // 3. Maquinarias con mantención próxima o vencida (por horómetro o calendario)
   for (const m of maquinarias) {
-    const proximoHorometro = (m.horometroUltimaMantencion || 0) + (m.frecuenciaMantencionHoras || 250);
+    if (m.estado === 'en_taller' || m.estado === 'fuera_servicio') {
+      alertas.push({
+        id: `maq-crit-${m.id}`,
+        severidad: 'critica',
+        categoria: 'Maquinaria',
+        titulo: `Equipo no disponible: ${m.nombre}`,
+        detalle: `Estado actual: ${m.estado.replace('_', ' ')}.`,
+        tabDestino: 'maquinarias',
+      });
+      continue;
+    }
+
+    const modalidad =
+      m.modalidadMantencion || (m.tieneHorometro === false ? 'calendario' : 'horometro');
+
+    if (modalidad === 'esporadica') {
+      if (m.estado === 'mantencion_proxima') {
+        alertas.push({
+          id: `maq-prox-${m.id}`,
+          severidad: 'advertencia',
+          categoria: 'Maquinaria',
+          titulo: `Revisión sugerida: ${m.nombre}`,
+          detalle: 'Marcado para revisión o mantención próxima.',
+          tabDestino: 'maquinarias',
+        });
+      }
+      continue;
+    }
+
+    if (modalidad === 'calendario') {
+      const d = diasHasta(m.fechaProximaMantencion);
+      if (d !== null && d < 0) {
+        alertas.push({
+          id: `maq-crit-${m.id}`,
+          severidad: 'critica',
+          categoria: 'Maquinaria',
+          titulo: `Mantención programada vencida: ${m.nombre}`,
+          detalle: `Venció el ${m.fechaProximaMantencion} (hace ${Math.abs(d)} días).`,
+          tabDestino: 'maquinarias',
+        });
+      } else if (m.estado === 'mantencion_proxima' || (d !== null && d <= 30)) {
+        alertas.push({
+          id: `maq-prox-${m.id}`,
+          severidad: 'advertencia',
+          categoria: 'Maquinaria',
+          titulo: `Mantención próxima: ${m.nombre}`,
+          detalle:
+            d !== null
+              ? `Faltan ${d} días para servicio programado (${m.fechaProximaMantencion}).`
+              : 'Equipo marcado con mantención próxima.',
+          tabDestino: 'maquinarias',
+        });
+      }
+      continue;
+    }
+
+    // Modalidad por horómetro
+    const freqHrs = Number(m.frecuenciaMantencionHoras) || 0;
+    if (m.tieneHorometro === false || freqHrs <= 0) {
+      if (m.estado === 'mantencion_proxima') {
+        alertas.push({
+          id: `maq-prox-${m.id}`,
+          severidad: 'advertencia',
+          categoria: 'Maquinaria',
+          titulo: `Mantención próxima: ${m.nombre}`,
+          detalle: 'Equipo marcado con mantención próxima.',
+          tabDestino: 'maquinarias',
+        });
+      }
+      continue;
+    }
+
+    const proximoHorometro = (m.horometroUltimaMantencion || 0) + freqHrs;
     const restantes = proximoHorometro - (m.horometroActual || 0);
-    if (m.estado === 'en_taller' || m.estado === 'fuera_servicio' || restantes <= 0) {
+    if (restantes <= 0) {
       alertas.push({
         id: `maq-crit-${m.id}`,
         severidad: 'critica',
         categoria: 'Maquinaria',
         titulo: `Mantención requerida: ${m.nombre}`,
-        detalle:
-          restantes <= 0
-            ? `Superó el horómetro objetivo (${m.horometroActual} / ${proximoHorometro} hrs).`
-            : `Estado actual: ${m.estado.replace('_', ' ')}.`,
+        detalle: `Superó el horómetro objetivo (${m.horometroActual} / ${proximoHorometro} hrs).`,
         tabDestino: 'maquinarias',
       });
     } else if (m.estado === 'mantencion_proxima' || restantes <= 25) {

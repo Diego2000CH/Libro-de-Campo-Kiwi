@@ -997,26 +997,77 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
   ) => {
     const existing = inventario.find((i) => i.id === insumoId);
     if (!existing) return;
-    const nextStock =
-      typeof patch.stockActual === 'number' && Number.isFinite(patch.stockActual)
-        ? roundAgroDecimal(Math.max(0, patch.stockActual), 4)
-        : existing.stockActual;
-    const nextVenc =
+
+    const currentStock = Math.max(0, roundAgroDecimal(Number(existing.stockActual) || 0, 4));
+    const hasStockPatch =
+      typeof patch.stockActual === 'number' && Number.isFinite(patch.stockActual);
+    const nextStock = hasStockPatch
+      ? roundAgroDecimal(Math.max(0, patch.stockActual as number), 4)
+      : currentStock;
+    const delta = hasStockPatch ? roundAgroDecimal(nextStock - currentStock, 4) : 0;
+
+    let lotesUpdated = getLotesEfectivosInsumo(existing).map((l) => ({ ...l }));
+    const targetLoteCode = (patch.lote !== undefined ? patch.lote : existing.lote || '').trim();
+    const targetVenc =
       patch.fechaVencimiento !== undefined
         ? patch.fechaVencimiento.trim() || undefined
         : existing.fechaVencimiento;
 
-    onUpdateInsumo({
+    if (lotesUpdated.length > 0) {
+      let targetIdx = targetLoteCode
+        ? lotesUpdated.findIndex(
+            (l) => l.codigoLote.trim().toLowerCase() === targetLoteCode.toLowerCase()
+          )
+        : -1;
+      if (targetIdx < 0) {
+        targetIdx = lotesUpdated.length === 1 ? 0 : lotesUpdated.length - 1;
+      }
+
+      if (patch.lote !== undefined && patch.lote.trim()) {
+        lotesUpdated[targetIdx].codigoLote = patch.lote.trim();
+      }
+      if (patch.fechaVencimiento !== undefined) {
+        lotesUpdated[targetIdx].fechaVencimiento = targetVenc;
+        lotesUpdated[targetIdx].sinVencimiento = !targetVenc;
+      }
+
+      if (hasStockPatch) {
+        if (lotesUpdated.length === 1) {
+          lotesUpdated[0].stockActual = nextStock;
+        } else if (delta > 0) {
+          lotesUpdated[targetIdx].stockActual = roundAgroDecimal(
+            lotesUpdated[targetIdx].stockActual + delta,
+            4
+          );
+        } else if (delta < 0) {
+          let restante = Math.abs(delta);
+          const indicesOrden = [
+            targetIdx,
+            ...lotesUpdated.map((_, idx) => idx).filter((idx) => idx !== targetIdx).reverse(),
+          ];
+          for (const idx of indicesOrden) {
+            if (restante <= 0) break;
+            const disponible = Math.max(0, lotesUpdated[idx].stockActual);
+            const quitar = Math.min(disponible, restante);
+            if (quitar > 0) {
+              lotesUpdated[idx].stockActual = roundAgroDecimal(disponible - quitar, 4);
+              restante = roundAgroDecimal(restante - quitar, 4);
+            }
+          }
+        }
+      }
+    }
+
+    const synced = sincronizarResumenLotesInsumo({
       ...existing,
-      stockActual: nextStock,
       unidad: patch.unidad || existing.unidad,
-      lote: patch.lote !== undefined ? patch.lote.trim() || existing.lote : existing.lote,
-      fechaVencimiento: nextVenc,
-      sinVencimiento: !nextVenc,
+      lotes: lotesUpdated,
       codigoQR: patch.codigoQR ? mergeCodigoQr(existing.codigoQR, patch.codigoQR) : existing.codigoQR,
       alertaStockOculta:
         nextStock > (existing.stockMinimo || 0) ? false : existing.alertaStockOculta,
     });
+
+    onUpdateInsumo(synced);
   };
 
   const handleAutoUndoCreateFromQr = (insumoId: string) => {
