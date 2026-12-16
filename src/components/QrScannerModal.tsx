@@ -1457,11 +1457,18 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     const qty = Number(qtyInput);
     const validQty = Number.isFinite(qty) && qty > 0 ? qty : 1;
 
+    const isNoSag = selectedUnknownSag?.origenRegistro === 'kiwi_no_sag';
+    const resolvedSagReg = selectedUnknownSag
+      ? isNoSag
+        ? 'Sin registro (Uso Huerto)'
+        : selectedUnknownSag.numeroRegistroFormateado
+      : parsedResult.numeroRegistroSAG;
+
     const existing = findMatchingInsumoInInventario(
       {
         rawText: parsedResult.codigoQR ? parsedResult.rawText : '',
         gtin: parsedResult.gtin,
-        numeroRegistroSAG: selectedUnknownSag?.numeroRegistroFormateado,
+        numeroRegistroSAG: isNoSag ? undefined : resolvedSagReg,
         nombreComercial: chosenName,
         lote: loteInput.trim() || parsedResult.lote,
       },
@@ -1471,10 +1478,11 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     const enriched: ParsedAgroQrData = {
       ...parsedResult,
       nombreComercial: chosenName,
-      numeroRegistroSAG:
-        selectedUnknownSag?.numeroRegistroFormateado || parsedResult.numeroRegistroSAG,
+      numeroRegistroSAG: resolvedSagReg,
       ingredienteActivo:
         selectedUnknownSag?.ingredienteActivoFormateado || parsedResult.ingredienteActivo,
+      composicionFertilizante:
+        selectedUnknownSag?.composicionFertilizante || parsedResult.composicionFertilizante,
       fabricante: selectedUnknownSag?.titular || parsedResult.fabricante,
       categoriaSugerida:
         (selectedUnknownSag?.categoriaSugerida as CategoriaFitosanitario) ||
@@ -1487,7 +1495,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       lote: loteInput.trim() || parsedResult.lote,
       fechaElaboracion: elaboracionInput.trim() || parsedResult.fechaElaboracion,
       fechaVencimiento: vencimientoInput.trim() || parsedResult.fechaVencimiento,
-      resolvedBy: selectedUnknownSag ? 'sag_oficial' : 'catalogo_local',
+      resolvedBy: selectedUnknownSag && !isNoSag ? 'sag_oficial' : 'catalogo_local',
     };
 
     if (existing) {
@@ -2376,17 +2384,37 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        const kiwiPreview = unknownQuery.trim()
+                        const isNoSag = selectedUnknownSag?.origenRegistro === 'kiwi_no_sag';
+                        const kiwiPreview = selectedUnknownSag
+                          ? {
+                              autorizadoKiwi: Boolean(selectedUnknownSag.autorizadoKiwi),
+                              estadoAutorizacionKiwi: selectedUnknownSag.estadoAutorizacionKiwi,
+                              autorizadoKiwiDetalle: selectedUnknownSag.autorizadoKiwiDetalle,
+                            }
+                          : unknownQuery.trim()
                           ? evaluateAutorizacionKiwiPorTexto(unknownQuery.trim(), '', 'fungicida')
                           : undefined;
                         onCreateNewFromQr({
                           ...parsedResult,
                           nombreComercial:
                             selectedUnknownSag?.nombreComercial || unknownQuery.trim() || undefined,
-                          numeroRegistroSAG: selectedUnknownSag?.numeroRegistroFormateado,
+                          numeroRegistroSAG: selectedUnknownSag
+                            ? isNoSag
+                              ? 'Sin registro (Uso Huerto)'
+                              : selectedUnknownSag.numeroRegistroFormateado
+                            : undefined,
                           ingredienteActivo: selectedUnknownSag?.ingredienteActivoFormateado,
+                          composicionFertilizante: selectedUnknownSag?.composicionFertilizante,
+                          fabricante: selectedUnknownSag?.titular || parsedResult.fabricante,
+                          categoriaSugerida:
+                            (selectedUnknownSag?.categoriaSugerida as CategoriaFitosanitario) ||
+                            parsedResult.categoriaSugerida,
+                          carenciaDias: selectedUnknownSag?.carenciaDias ?? parsedResult.carenciaDias,
+                          reingresoHoras:
+                            selectedUnknownSag?.reingresoHoras ?? parsedResult.reingresoHoras,
                           autorizadoKiwi: kiwiPreview?.autorizadoKiwi,
                           estadoAutorizacionKiwi: kiwiPreview?.estadoAutorizacionKiwi,
+                          autorizadoKiwiDetalle: kiwiPreview?.autorizadoKiwiDetalle,
                         });
                         onClose();
                       }}

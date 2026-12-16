@@ -8,6 +8,7 @@ import type {
 
 export interface AgroquimicoCatalogEntry {
   aliases: string[];
+  nombreComercial?: string;
   ingredienteActivo: string;
   composicionFertilizante?: string;
   categoria?: CategoriaFitosanitario;
@@ -17,6 +18,9 @@ export interface AgroquimicoCatalogEntry {
   autorizadoKiwi?: boolean;
   estadoAutorizacionKiwi?: EstadoAutorizacionKiwi;
   autorizadoKiwiDetalle?: string;
+  fuenteCatalogo?: 'sag_oficial' | 'kiwi_no_sag';
+  dosisSugerida?: string;
+  unidadSugerida?: 'Kg' | 'Litros' | 'cc' | 'ml' | 'gramos';
 }
 
 export interface SagProductoOficial {
@@ -27,6 +31,7 @@ export interface SagProductoOficial {
   sustanciasActivas: string;
   concentracion: string;
   ingredienteActivoFormateado: string;
+  composicionFertilizante?: string;
   anioPrimeraAutorizacion?: number;
   anioVencimiento?: number;
   esOrganico: boolean;
@@ -36,6 +41,9 @@ export interface SagProductoOficial {
   autorizadoKiwi?: boolean;
   estadoAutorizacionKiwi?: EstadoAutorizacionKiwi;
   autorizadoKiwiDetalle?: string;
+  origenRegistro?: 'sag_oficial' | 'kiwi_no_sag';
+  dosisSugerida?: string;
+  unidadSugerida?: 'Kg' | 'Litros' | 'cc' | 'ml' | 'gramos';
 }
 
 export interface SagRegistryStatus {
@@ -404,11 +412,20 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'bactericida',
   },
   {
-    aliases: ['fosfito de potasio', 'phosgard', 'nutriphite', 'agri-fos', 'k-phite'],
-    ingredienteActivo: 'Fosfito de Potasio (Ácido Fosforoso 30-50%)',
+    aliases: ['alexin', 'alexin 95', 'fosfito de potasio', 'fosfito potasico', 'phosgard', 'nutriphite', 'nutri-phite', 'agri-fos', 'k-phite'],
+    nombreComercial: 'Alexin / Fosfito de Potasio Nutricional',
+    ingredienteActivo: 'Fosfito de Potasio (Ácido Fosforoso 30-50% / P2O5 + K2O)',
     categoria: 'elicitor_psa',
+    fabricante: 'Bioamerica / Nutri-Phite / Varios',
     carenciaDias: 0,
     reingresoHoras: 4,
+    fuenteCatalogo: 'kiwi_no_sag',
+    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    autorizadoKiwi: false,
+    autorizadoKiwiDetalle:
+      'Fosfito nutricional fuera de listado de plaguicidas SAG (excepto Phostrol SAG 2485). En kiwi de exportación revisar tolerancia/LMR de fosfonatos (evaluado como Fosetil-Al en UE).',
+    dosisSugerida: '2.5 - 3.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['bion', 'bion 50', 'actigard', 'acibenzolar'],
@@ -754,20 +771,36 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     reingresoHoras: 48,
   },
   {
-    aliases: ['erger', 'erger g'],
+    aliases: ['erger', 'erger g', 'activ erger'],
+    nombreComercial: 'Erger / Erger G (Promotor de Brotación)',
     ingredienteActivo: 'Nitrógeno Inorgánico 15% + Polisacáridos y Compuestos Reactivadores',
     categoria: 'fitorregulador',
-    fabricante: 'Valagro',
+    fabricante: 'Valagro / Syngenta',
     carenciaDias: 0,
     reingresoHoras: 12,
+    fuenteCatalogo: 'kiwi_no_sag',
+    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    autorizadoKiwi: false,
+    autorizadoKiwiDetalle:
+      'Bioestimulante rompedor de dormancia alternativo a cianamida (fuera de listado plaguicidas SAG). Verificar ficha técnica, dosis con nitrato de calcio y programa de exportadora.',
+    dosisSugerida: '3 - 5 L/100 L agua',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['siberio'],
+    nombreComercial: 'Siberio (Promotor de Brotación)',
     ingredienteActivo: 'Factores nitrogenados orgánicos + polisacáridos bioestimulantes',
     categoria: 'fitorregulador',
     fabricante: 'Green Has',
     carenciaDias: 0,
     reingresoHoras: 4,
+    fuenteCatalogo: 'kiwi_no_sag',
+    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    autorizadoKiwi: false,
+    autorizadoKiwiDetalle:
+      'Bioestimulante promotor de brotación en kiwi (fuera de listado plaguicidas SAG). Confirmar dosis y compatibilidad fenológica.',
+    dosisSugerida: '3 - 5 L/100 L agua',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['sitofex', 'cppu', 'forclorfenuron', 'prestize', 'capo'],
@@ -795,11 +828,15 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
   },
   {
     aliases: ['benefit', 'benefit pz'],
+    nombreComercial: 'Benefit PZ (Promotor de Calibre)',
     ingredienteActivo: 'Nucleótidos + Aminoácidos + Ácidos Orgánicos (Bio-promotor de calibre)',
     categoria: 'bioestimulante',
     fabricante: 'Valagro',
     carenciaDias: 0,
     reingresoHoras: 4,
+    fuenteCatalogo: 'kiwi_no_sag',
+    dosisSugerida: '2.0 - 3.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['ethrel', 'etefon', 'ethephon'],
@@ -875,82 +912,126 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
 
   // ================= BIOESTIMULANTES =================
   {
-    aliases: ['kelpak'],
+    aliases: ['kelpak', 'ecklonia maxima'],
+    nombreComercial: 'Kelpak (Extracto de Algas Ecklonia maxima)',
     ingredienteActivo: 'Extracto de algas marinas Ecklonia maxima (Auxinas y Citoquininas naturales)',
     categoria: 'bioestimulante',
     fabricante: 'BASF / Kelp Products',
     carenciaDias: 0,
     reingresoHoras: 4,
+    fuenteCatalogo: 'kiwi_no_sag',
+    dosisSugerida: '2.0 - 3.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
-    aliases: ['acadian', 'stimplex', 'algamar', 'seaweed', 'marino'],
+    aliases: ['stimplex', 'acadian', 'ascophyllum nodosum', 'algamar', 'seaweed', 'marino'],
+    nombreComercial: 'Stimplex / Acadian (Ascophyllum nodosum)',
     ingredienteActivo: 'Extracto puro de algas marinas Ascophyllum nodosum',
     categoria: 'bioestimulante',
     fabricante: 'Acadian Plant Health',
     carenciaDias: 0,
     reingresoHoras: 4,
+    fuenteCatalogo: 'kiwi_no_sag',
+    dosisSugerida: '1.5 - 2.5 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['megafol'],
+    nombreComercial: 'Megafol (Antiestrés / Heladas)',
     ingredienteActivo: 'Aminoácidos vegetales + Betaínas + Extracto de Ascophyllum nodosum',
     categoria: 'bioestimulante',
     fabricante: 'Valagro',
     carenciaDias: 0,
     reingresoHoras: 4,
+    fuenteCatalogo: 'kiwi_no_sag',
+    dosisSugerida: '2.0 - 3.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['isabion'],
+    nombreComercial: 'Isabion (Aminoácidos Libres)',
     ingredienteActivo: 'Aminoácidos libres y péptidos de cadena corta (N 10%)',
     categoria: 'bioestimulante',
     fabricante: 'Syngenta',
     carenciaDias: 0,
     reingresoHoras: 4,
+    fuenteCatalogo: 'kiwi_no_sag',
+    dosisSugerida: '2.0 - 3.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['kendal'],
+    nombreComercial: 'Kendal (Bioinductor de Defensas)',
     ingredienteActivo: 'Oligosacáridos + Saponinas vegetales + L-Glutatión (Bioinductor)',
     categoria: 'bioestimulante',
     fabricante: 'Valagro',
     carenciaDias: 0,
     reingresoHoras: 4,
+    fuenteCatalogo: 'kiwi_no_sag',
+    dosisSugerida: '2.0 - 3.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['radifarm'],
+    nombreComercial: 'Radifarm (Enraizante)',
     ingredienteActivo: 'Polisacáridos + Aminoácidos + Saponinas + Betaínas (Enraizante)',
     categoria: 'bioestimulante',
     fabricante: 'Valagro',
     carenciaDias: 0,
     reingresoHoras: 4,
+    fuenteCatalogo: 'kiwi_no_sag',
+    dosisSugerida: '3.0 - 5.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['terra-sorb', 'terrasorb', 'aminoquelant', 'aminoterra', 'basfoliar kelp'],
+    nombreComercial: 'Terra-Sorb / Aminoquelant (Aminoácidos)',
     ingredienteActivo: 'L-α-Aminoácidos libres de hidrólisis enzimática + Microelementos',
     categoria: 'bioestimulante',
+    fabricante: 'Bioibérica / Varios',
     carenciaDias: 0,
     reingresoHoras: 4,
+    fuenteCatalogo: 'kiwi_no_sag',
+    dosisSugerida: '2.0 - 3.0 L/ha',
+    unidadSugerida: 'Litros',
   },
 
-  // ================= ENMIENDAS =================
+  // ================= ENMIENDAS & PROTECTORES SOLARES =================
   {
     aliases: ['yeso', 'yeso agricola', 'sulfato de calcio', 'sopical', 'gypsum'],
+    nombreComercial: 'Yeso Agrícola (Sulfato de Calcio)',
     ingredienteActivo: 'Sulfato de Calcio Dihidratado (CaSO4·2H2O) 90–95%',
     categoria: 'enmienda',
     carenciaDias: 0,
     reingresoHoras: 0,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['cal', 'cal agricola', 'carbonato de calcio', 'calcita'],
+    nombreComercial: 'Cal Agrícola (Carbonato de Calcio)',
     ingredienteActivo: 'Carbonato de Calcio (CaCO3) 90–98%',
     categoria: 'enmienda',
     carenciaDias: 0,
     reingresoHoras: 0,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['dolomita', 'cal dolomitica'],
+    nombreComercial: 'Dolomita (Carbonato de Ca y Mg)',
     ingredienteActivo: 'Carbonato de Calcio y Magnesio (CaMg(CO3)2)',
     categoria: 'enmienda',
     carenciaDias: 0,
     reingresoHoras: 0,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['azufre agricola', 'azufre elemental', 'azufre suelo', 'azufre granular', 'tiger 90'],
@@ -961,10 +1042,15 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
   },
   {
     aliases: ['acido humico', 'acidos humicos', 'humic', 'leonardita', 'powhumus', 'humita', 'blackjak'],
+    nombreComercial: 'Ácidos Húmicos y Fúlvicos (Powhumus / Blackjak)',
     ingredienteActivo: 'Ácidos Húmicos y Fúlvicos de Leonardita (Extracto Húmico Total)',
     categoria: 'enmienda',
     carenciaDias: 0,
     reingresoHoras: 0,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['compost', 'guano', 'humus de lombriz', 'bocashi'],
@@ -974,27 +1060,66 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     reingresoHoras: 0,
   },
   {
-    aliases: ['kaolin', 'caolin', 'surround', 'pantalla solar'],
+    aliases: ['surround', 'surround wp', 'caolin', 'kaolin', 'pantalla solar caolin'],
+    nombreComercial: 'Surround WP (Protector Solar Caolín 95%)',
     ingredienteActivo: 'Caolín Calcinado (Silicato de Aluminio Hidratado) 95.0%',
     categoria: 'enmienda',
+    fabricante: 'Tessenderlo Kerley / Agroinsumos',
     carenciaDias: 0,
     reingresoHoras: 4,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
+    autorizadoKiwiDetalle:
+      'Protector solar mineral reflectante (caolín calcinado, visación orgánica) para reducir golpe de sol y estrés térmico en kiwi. Sin residuo plaguicida.',
+    dosisSugerida: '25 - 50 kg/ha',
+    unidadSugerida: 'Kg',
+  },
+  {
+    aliases: ['protector solar', 'bloqueador solar', 'purshade', 'screen duo', 'reflect', 'carbonato de calcio micronizado'],
+    nombreComercial: 'Protector Solar Carbonato de Calcio (Purshade / Screen)',
+    ingredienteActivo: 'Carbonato de Calcio Micronizado Reflectante (Bloqueador Solar)',
+    categoria: 'enmienda',
+    fabricante: 'NovaSource / Varios',
+    carenciaDias: 0,
+    reingresoHoras: 4,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
+    autorizadoKiwiDetalle:
+      'Barrera mineral reflectante contra golpe de sol y daño térmico en fruta/follaje de kiwi (fuera de listado plaguicidas SAG).',
+    dosisSugerida: '15 - 25 L/ha',
+    unidadSugerida: 'Litros',
   },
 
   // ================= FERTILIZANTES COMUNES =================
   {
     aliases: ['nitrato de calcio', 'calcinit', 'yara calcinit', 'tropicote'],
+    nombreComercial: 'Nitrato de Calcio Soluble (Calcinit)',
     ingredienteActivo: 'Nitrato de Calcio (N 15.5% + CaO 26.5%)',
     composicionFertilizante: '15.5-0-0 + 26.5 CaO',
     categoria: 'fertilizante',
     fabricante: 'Yara / SQM',
+    carenciaDias: 0,
+    reingresoHoras: 0,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['nitrato de potasio', 'ultrasol k', 'multi-k', 'krista k'],
+    nombreComercial: 'Nitrato de Potasio (Ultrasol K / Multi-K)',
     ingredienteActivo: 'Nitrato de Potasio (13-0-46)',
     composicionFertilizante: '13-0-46 (13% N-NO3 + 46% K2O)',
     categoria: 'fertilizante',
     fabricante: 'SQM / Haifa / Yara',
+    carenciaDias: 0,
+    reingresoHoras: 0,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['urea', 'urea granulada', 'urea perlada'],
@@ -1023,10 +1148,17 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
   },
   {
     aliases: ['sulfato de potasio', 'sop', 'ultrasol sop', 'krista sop'],
+    nombreComercial: 'Sulfato de Potasio Soluble (SOP)',
     ingredienteActivo: 'Sulfato de Potasio Soluble (0-0-50 + 18S)',
     composicionFertilizante: '0-0-50 + 18 S (50% K2O + 18% S)',
     categoria: 'fertilizante',
     fabricante: 'SQM / Yara',
+    carenciaDias: 0,
+    reingresoHoras: 0,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['cloruro de potasio', 'kcl', 'muriato de potasio'],
@@ -1036,35 +1168,85 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
   },
   {
     aliases: ['nitrato de magnesio', 'magnisal', 'krista mg'],
+    nombreComercial: 'Nitrato de Magnesio (Magnisal)',
     ingredienteActivo: 'Nitrato de Magnesio Hexahidratado (11-0-0 + 15.8 MgO)',
     composicionFertilizante: '11-0-0 + 15.8 MgO',
     categoria: 'fertilizante',
     fabricante: 'Haifa / Yara',
+    carenciaDias: 0,
+    reingresoHoras: 0,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['sulfato de magnesio', 'epsomita', 'kieserita', 'ultrasol mg'],
+    nombreComercial: 'Sulfato de Magnesio / Kieserita',
     ingredienteActivo: 'Sulfato de Magnesio Heptahidratado (16 MgO + 32 SO3)',
     composicionFertilizante: '0-0-0 + 16 MgO + 13 S',
     categoria: 'fertilizante',
+    carenciaDias: 0,
+    reingresoHoras: 0,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
+    unidadSugerida: 'Kg',
+  },
+  {
+    aliases: ['boro etanolamina', 'bortrac', 'folibor', 'boro liquido'],
+    nombreComercial: 'Boro Etanolamina / Bortrac (Boro Foliar)',
+    ingredienteActivo: 'Boro Etanolamina 11% - 15% p/v (Boro Foliar Líquido)',
+    composicionFertilizante: 'B 11% - 15% p/v (Floración y Cuaja)',
+    categoria: 'fertilizante',
+    fabricante: 'Yara / SQM / Varios',
+    carenciaDias: 0,
+    reingresoHoras: 0,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
+    dosisSugerida: '1.0 - 2.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['solubor', 'borax', 'octaborato', 'acido borico', 'borsat'],
+    nombreComercial: 'Solubor / Octaborato de Sodio (B 20.5%)',
     ingredienteActivo: 'Octaborato Disódico Tetrahidratado / Boro Soluble (B 20.5%)',
     composicionFertilizante: 'B 20.5% soluble (Boro foliar / suelo)',
     categoria: 'fertilizante',
+    carenciaDias: 0,
+    reingresoHoras: 0,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['sulfato de zinc', 'zinc quelatado', 'quelato de zinc'],
+    nombreComercial: 'Quelato / Sulfato de Zinc (Zn)',
     ingredienteActivo: 'Sulfato / Quelato de Zinc (Zn)',
     composicionFertilizante: 'Zn 22% - 35% (Zinc + Azufre)',
     categoria: 'fertilizante',
+    carenciaDias: 0,
+    reingresoHoras: 0,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['sequestrene', 'quelato de hierro', 'hierro eddha', 'ferrostrene', 'fe eddha'],
+    nombreComercial: 'Quelato de Hierro EDDHA 6% (Sequestrene)',
     ingredienteActivo: 'Hierro Quelatado EDDHA 6.0% (Isómero orto-orto)',
     composicionFertilizante: 'Fe EDDHA 6.0% soluble',
     categoria: 'fertilizante',
     fabricante: 'Syngenta',
+    carenciaDias: 0,
+    reingresoHoras: 0,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['ultrasol multiproposito', 'kristalon', 'hakaphos', '18-18-18'],
@@ -1104,6 +1286,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
       'permanganato',
       'kmno4',
     ],
+    nombreComercial: 'Permanganato de Potasio (KMnO4)',
     ingredienteActivo: 'Permanganato de Potasio (KMnO4) — Desinfectante oxidante de tijeras y herramientas de poda',
     categoria: 'desinfectante',
     carenciaDias: 0,
@@ -1112,6 +1295,9 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     estadoAutorizacionKiwi: 'exento',
     autorizadoKiwiDetalle:
       'Desinfectante oxidante de uso en herramientas de poda (tijeras, serruchos) para prevención de diseminación de Psa en kiwi (sin residuo en fruta / 0 días de carencia).',
+    fuenteCatalogo: 'kiwi_no_sag',
+    dosisSugerida: '1 - 2 g/L agua',
+    unidadSugerida: 'gramos',
   },
   {
     aliases: [
@@ -1129,6 +1315,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
   },
   {
     aliases: [
+      'biopoda',
       'podasell',
       'podacur',
       'lacapoda',
@@ -1138,6 +1325,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
       'pintura poda',
       'pasta cuprica',
     ],
+    nombreComercial: 'Biopoda / Podasell / Lacapoda (Pasta Sellante de Poda)',
     ingredienteActivo: 'Pasta sellante/cicatrizante de cortes de poda (resina acrílica / barrera física)',
     categoria: 'protector_poda',
     carenciaDias: 0,
@@ -1146,6 +1334,9 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     estadoAutorizacionKiwi: 'exento',
     autorizadoKiwiDetalle:
       'Protector y sellante de cortes de poda en kiwi para bloquear entrada de Psa y pudrición de madera (0 días de carencia).',
+    fuenteCatalogo: 'kiwi_no_sag',
+    dosisSugerida: 'Aplicación directa con brocha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: [
@@ -1155,6 +1346,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
       'etanol 70',
       'alcohol desinfectante',
     ],
+    nombreComercial: 'Alcohol Etílico 70% (Desinfectante Tijeras)',
     ingredienteActivo: 'Alcohol Etílico 70% — Desinfectante rápido de tijeras y herramientas de corte',
     categoria: 'desinfectante',
     carenciaDias: 0,
@@ -1163,6 +1355,9 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     estadoAutorizacionKiwi: 'exento',
     autorizadoKiwiDetalle:
       'Desinfectante rápido para tijeras de poda y herramientas entre plantas/cuarteles para control de Psa en kiwi.',
+    fuenteCatalogo: 'kiwi_no_sag',
+    dosisSugerida: 'Uso directo (aspersión/inmersión)',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: [
@@ -1173,6 +1368,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
       'bactoquat',
       'desinfectante amonio',
     ],
+    nombreComercial: 'Amonio Cuaternario (Saniquat / Timsen / Bactoquat)',
     ingredienteActivo: 'Amonio Cuaternario (Cloruro de Benzalconio / Didecildimetilamonio)',
     categoria: 'desinfectante',
     carenciaDias: 0,
@@ -1181,9 +1377,13 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     estadoAutorizacionKiwi: 'exento',
     autorizadoKiwiDetalle:
       'Sanitizante/desinfectante agrícola de herramientas de poda (control Psa), calzado, maquinaria y bins en huerto de kiwi (0 días carencia).',
+    fuenteCatalogo: 'kiwi_no_sag',
+    dosisSugerida: '1 - 4 ml/L agua',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['hipoclorito de sodio', 'cloro agricola', 'hipoclorito'],
+    nombreComercial: 'Hipoclorito de Sodio Agrícola',
     ingredienteActivo: 'Hipoclorito de Sodio',
     categoria: 'desinfectante',
     carenciaDias: 0,
@@ -1192,9 +1392,12 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     estadoAutorizacionKiwi: 'exento',
     autorizadoKiwiDetalle:
       'Desinfectante agrícola para herramientas de poda, agua de lavado, bins y maquinaria en huerto de kiwi.',
+    fuenteCatalogo: 'kiwi_no_sag',
+    unidadSugerida: 'Litros',
   },
   {
-    aliases: ['acido peracetico', 'peroxido de hidrogeno', 'jet 5', 'tsunami'],
+    aliases: ['oxidate', 'oxidate 2.0', 'sanidate', 'acido peracetico', 'peroxido de hidrogeno', 'jet 5', 'tsunami'],
+    nombreComercial: 'Oxidate / Sanidate (Ác. Peracético + Peróxido H2O2)',
     ingredienteActivo: 'Ácido Peracético + Peróxido de Hidrógeno',
     categoria: 'desinfectante',
     carenciaDias: 0,
@@ -1202,7 +1405,24 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     autorizadoKiwi: true,
     estadoAutorizacionKiwi: 'exento',
     autorizadoKiwiDetalle:
-      'Desinfectante agrícola biodegradable para herramientas, líneas e higiene en huerto/packing de kiwi.',
+      'Desinfectante agrícola biodegradable para herramientas, pediluvios, líneas de riego e higiene en huerto/packing de kiwi.',
+    fuenteCatalogo: 'kiwi_no_sag',
+    dosisSugerida: '2 - 5 ml/L agua',
+    unidadSugerida: 'Litros',
+  },
+  {
+    aliases: ['dioxido de cloro', 'diocide', 'twinoxide', 'clorito de sodio activado'],
+    nombreComercial: 'Dióxido de Cloro Agrícola',
+    ingredienteActivo: 'Dióxido de Cloro (ClO2) — Sanitizante y desinfectante de herramientas/riego',
+    categoria: 'desinfectante',
+    carenciaDias: 0,
+    reingresoHoras: 0,
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'exento',
+    autorizadoKiwiDetalle:
+      'Desinfectante oxidante de amplio espectro para bioseguridad Psa en herramientas, pediluvios y líneas de agua (0 días carencia).',
+    fuenteCatalogo: 'kiwi_no_sag',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['kilol', 'citrex', 'biocitro', 'bc 1000', 'bc-1000'],
@@ -1217,6 +1437,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
   },
   {
     aliases: ['sporekill', 'didecil dimetil amonio'],
+    nombreComercial: 'Sporekill (Cloruro de Didecildimetilamonio)',
     ingredienteActivo: 'Cloruro de Didecildimetilamonio',
     categoria: 'desinfectante',
     carenciaDias: 0,
@@ -1225,6 +1446,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     estadoAutorizacionKiwi: 'exento',
     autorizadoKiwiDetalle:
       'Desinfectante agrícola para herramientas de poda, cajas e instalaciones de huerto/packing de kiwi.',
+    fuenteCatalogo: 'kiwi_no_sag',
+    unidadSugerida: 'Litros',
   },
 ];
 
@@ -1638,29 +1861,195 @@ export async function syncSagOfficialRegistry(): Promise<SagRegistryStatus | nul
   }
 }
 
+export function searchNonSagKiwiCatalogProducts(
+  query: string,
+  limit = 8,
+  categoriaFilter?: string
+): SagProductoOficial[] {
+  const normQ = normalizeText(query);
+  if (!normQ || normQ.length < 2) return [];
+
+  const qTokens = normQ.split(' ').filter((t) => t.length >= 2);
+  const wantsAllKiwiNoSag =
+    normQ === 'kiwi' ||
+    normQ.includes('no sag') ||
+    normQ.includes('sin sag') ||
+    normQ.includes('fuera sag') ||
+    normQ.includes('sin registro');
+
+  const scored: Array<{ item: SagProductoOficial; score: number }> = [];
+
+  for (const entry of CATALOGO_AGROQUIMICOS_CHILE) {
+    if (entry.fuenteCatalogo !== 'kiwi_no_sag') continue;
+
+    const displayName =
+      entry.nombreComercial ||
+      entry.aliases[0].replace(/\b\w/g, (c) => c.toUpperCase());
+
+    const normName = normalizeText(displayName);
+    const normIng = normalizeText(
+      `${entry.ingredienteActivo} ${entry.composicionFertilizante || ''}`
+    );
+    const normCat = normalizeText(entry.categoria || '');
+    const normFab = normalizeText(entry.fabricante || '');
+    const normDet = normalizeText(entry.autorizadoKiwiDetalle || '');
+    const aliasList = entry.aliases.map((a) => normalizeText(a)).filter(Boolean);
+
+    let score = 0;
+
+    if (wantsAllKiwiNoSag) {
+      score = 220;
+    } else if (normName === normQ || aliasList.some((a) => a === normQ)) {
+      score = 1000;
+    } else if (normName.startsWith(normQ) || aliasList.some((a) => a.startsWith(normQ))) {
+      score = 820;
+    } else if (normName.includes(normQ) || aliasList.some((a) => a.includes(normQ))) {
+      score = 680;
+    } else {
+      const fullHaystack = `${normName} ${aliasList.join(' ')} ${normIng} ${normCat} ${normFab} ${normDet}`;
+      const hayTokens = fullHaystack.split(' ').filter((t) => t.length >= 2);
+      let hits = 0;
+      let fuzzyPenalty = 0;
+      for (const qt of qTokens) {
+        if (fullHaystack.includes(qt)) {
+          hits += 1;
+        } else if (qt.length >= 5) {
+          const maxD = qt.length >= 7 ? 2 : 1;
+          const fuzzyHit = hayTokens.some(
+            (ht) =>
+              ht.length >= 5 &&
+              (maxD === 1 || qt[0] === ht[0]) &&
+              damerauBoundedCatalog(qt, ht, maxD) <= maxD
+          );
+          if (fuzzyHit) {
+            hits += 1;
+            fuzzyPenalty += 60;
+          }
+        }
+      }
+      if (hits === qTokens.length && hits > 0) {
+        score = 520 + hits * 40 - fuzzyPenalty;
+      }
+    }
+
+    if (score <= 0) continue;
+    if (categoriaFilter && entry.categoria === categoriaFilter) {
+      score += 90;
+    }
+
+    const kiwiEval =
+      typeof entry.autorizadoKiwi === 'boolean' && entry.estadoAutorizacionKiwi
+        ? {
+            autorizadoKiwi: entry.autorizadoKiwi,
+            estadoAutorizacionKiwi: entry.estadoAutorizacionKiwi,
+            autorizadoKiwiDetalle: entry.autorizadoKiwiDetalle || '',
+          }
+        : evaluateAutorizacionKiwiPorTexto(
+            displayName,
+            entry.ingredienteActivo,
+            entry.categoria
+          );
+
+    const isOrg =
+      normIng.includes('ecklonia') ||
+      normIng.includes('ascophyllum') ||
+      normIng.includes('caolin') ||
+      normDet.includes('organica');
+
+    scored.push({
+      score,
+      item: {
+        registroSag: 'NO-SAG',
+        numeroRegistroFormateado: 'Fuera de listado SAG',
+        nombreComercial: displayName,
+        titular: entry.fabricante || 'Insumo Kiwi / Bioseguridad / Nutrición',
+        sustanciasActivas: entry.composicionFertilizante || entry.ingredienteActivo,
+        concentracion: '',
+        ingredienteActivoFormateado: entry.ingredienteActivo,
+        composicionFertilizante: entry.composicionFertilizante,
+        esOrganico: isOrg,
+        categoriaSugerida: entry.categoria,
+        carenciaDias: entry.carenciaDias ?? 0,
+        reingresoHoras: entry.reingresoHoras ?? 0,
+        autorizadoKiwi: kiwiEval.autorizadoKiwi,
+        estadoAutorizacionKiwi: kiwiEval.estadoAutorizacionKiwi,
+        autorizadoKiwiDetalle: kiwiEval.autorizadoKiwiDetalle,
+        origenRegistro: 'kiwi_no_sag',
+        dosisSugerida: entry.dosisSugerida,
+        unidadSugerida: entry.unidadSugerida,
+      },
+    });
+  }
+
+  scored.sort((a, b) => b.score - a.score || a.item.nombreComercial.localeCompare(b.item.nombreComercial, 'es'));
+  return scored.slice(0, limit).map((s) => s.item);
+}
+
 export async function searchSagOfficialProducts(
   query: string,
   limit = 10,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { categoria?: string; includeNonSagKiwi?: boolean }
 ): Promise<{ status: SagRegistryStatus | null; items: SagProductoOficial[] }> {
   const clean = query.trim();
   if (clean.length < 2) {
     return { status: null, items: [] };
   }
+
+  const includeNonSag = options?.includeNonSagKiwi !== false;
+  const nonSagItems = includeNonSag
+    ? searchNonSagKiwiCatalogProducts(clean, Math.max(4, limit), options?.categoria)
+    : [];
+
+  let status: SagRegistryStatus | null = null;
+  let sagItems: SagProductoOficial[] = [];
+
   try {
     const res = await fetch(
       `/api/sag/search?q=${encodeURIComponent(clean)}&limit=${encodeURIComponent(String(limit))}`,
       { signal }
     );
-    if (!res.ok) return { status: null, items: [] };
-    const data = await res.json();
-    return {
-      status: data?.status || null,
-      items: Array.isArray(data?.items) ? data.items : [],
-    };
-  } catch {
-    return { status: null, items: [] };
+    if (res.ok) {
+      const data = await res.json();
+      status = data?.status || null;
+      if (Array.isArray(data?.items)) {
+        sagItems = (data.items as SagProductoOficial[]).map((item) => ({
+          ...item,
+          origenRegistro: item.origenRegistro || 'sag_oficial',
+        }));
+      }
+    }
+  } catch (err) {
+    if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      return { status: null, items: [] };
+    }
   }
+
+  // Combinar registro oficial SAG + catálogo Kiwi fuera de listado plaguicidas SAG sin duplicar nombres ya oficiales
+  const sagNormSet = new Set(
+    sagItems.map((it) => stripFormulationTokens(normalizeText(it.nombreComercial)))
+  );
+  const filteredNonSag = nonSagItems.filter((ns) => {
+    const stripped = stripFormulationTokens(normalizeText(ns.nombreComercial));
+    return !sagNormSet.has(stripped);
+  });
+
+  const isNonSagCategoryPriority =
+    options?.categoria === 'fertilizante' ||
+    options?.categoria === 'enmienda' ||
+    options?.categoria === 'desinfectante' ||
+    options?.categoria === 'bioestimulante' ||
+    options?.categoria === 'protector_poda' ||
+    options?.categoria === 'otro_kiwi';
+
+  const combined = isNonSagCategoryPriority
+    ? [...filteredNonSag, ...sagItems]
+    : [...sagItems, ...filteredNonSag];
+
+  return {
+    status,
+    items: combined.slice(0, limit),
+  };
 }
 
 // ==================== CLASIFICACIÓN KIWI + ACTUALIZACIÓN RETROACTIVA DE REGISTROS ====================

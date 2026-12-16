@@ -411,7 +411,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
 
   useEffect(() => {
     const modalOpen = isNewModalOpen || isEditModalOpen;
-    if (!modalOpen || formFito.categoriaFito === 'fertilizante') {
+    if (!modalOpen) {
       setSagSuggestions([]);
       setShowSagDropdown(false);
       setIsSearchingSag(false);
@@ -434,13 +434,15 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       setIsSearchingSag(true);
-      const res = await searchSagOfficialProducts(q, 8, controller.signal);
+      const res = await searchSagOfficialProducts(q, 8, controller.signal, {
+        categoria: formFito.categoriaFito,
+      });
       if (controller.signal.aborted) return;
       setIsSearchingSag(false);
       if (res.status) setSagStatus(res.status);
       setSagSuggestions(res.items);
       setShowSagDropdown(res.items.length > 0);
-    }, 250);
+    }, 220);
 
     return () => {
       clearTimeout(timer);
@@ -492,10 +494,11 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
 
   const handleSelectSagSuggestion = (item: SagProductoOficial, applyCategory: boolean) => {
     sagSuggestionSelectedRef.current = true;
+    const isNoSag = item.origenRegistro === 'kiwi_no_sag';
     setIngredienteManualOverride(false);
     setCarenciaManualOverride(false);
     setKiwiManualOverride(false);
-    setAutoIngredienteSource('sag_oficial');
+    setAutoIngredienteSource(isNoSag ? 'catalogo_sag' : 'sag_oficial');
     setShowSagDropdown(false);
     setSagSuggestions([]);
 
@@ -541,26 +544,44 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
             item.esOrganico
           );
 
-    setFormFito((prev) => ({
-      ...prev,
-      nombreComercial: item.nombreComercial,
-      ingredienteActivo: item.ingredienteActivoFormateado,
-      numeroRegistroSAG: item.numeroRegistroFormateado,
-      fabricante: item.titular || prev.fabricante,
-      autorizadoKiwi: kiwiFallback.autorizadoKiwi,
-      estadoAutorizacionKiwi: kiwiFallback.estadoAutorizacionKiwi,
-      autorizadoKiwiDetalle: kiwiFallback.autorizadoKiwiDetalle,
-      ...(mappedCat ? { categoriaFito: mappedCat } : {}),
-      ...(typeof item.carenciaDias === 'number'
-        ? {
-            tieneCarencia: item.carenciaDias > 0,
-            periodoCarenciaDias: item.carenciaDias,
-          }
-        : {}),
-      ...(typeof item.reingresoHoras === 'number'
-        ? { tiempoReingresoHoras: item.reingresoHoras }
-        : {}),
-    }));
+    setFormFito((prev) => {
+      const targetCat = mappedCat || prev.categoriaFito;
+      const isFert = targetCat === 'fertilizante';
+      const nextUnit = applyCategory && item.unidadSugerida ? item.unidadSugerida : prev.unidad;
+      return {
+        ...prev,
+        nombreComercial: item.nombreComercial,
+        ingredienteActivo: isFert ? prev.ingredienteActivo : item.ingredienteActivoFormateado,
+        composicionFertilizante: isFert
+          ? item.composicionFertilizante || item.ingredienteActivoFormateado
+          : prev.composicionFertilizante,
+        numeroRegistroSAG: isNoSag ? 'Sin registro (Uso Huerto)' : item.numeroRegistroFormateado,
+        fabricante: item.titular || prev.fabricante,
+        autorizadoKiwi: kiwiFallback.autorizadoKiwi,
+        estadoAutorizacionKiwi: kiwiFallback.estadoAutorizacionKiwi,
+        autorizadoKiwiDetalle: kiwiFallback.autorizadoKiwiDetalle,
+        ...(mappedCat ? { categoriaFito: mappedCat } : {}),
+        ...(applyCategory && item.dosisSugerida ? { dosisRecomendadaHa: item.dosisSugerida } : {}),
+        ...(applyCategory && item.unidadSugerida
+          ? {
+              unidad: nextUnit,
+              ...(!unidadMinManualOverride ? { unidadStockMinimo: nextUnit } : {}),
+            }
+          : {}),
+        ...(applyCategory && isNoSag && (targetCat === 'enmienda' || targetCat === 'desinfectante')
+          ? { sinVencimiento: true, fechaVencimiento: '' }
+          : {}),
+        ...(typeof item.carenciaDias === 'number'
+          ? {
+              tieneCarencia: item.carenciaDias > 0,
+              periodoCarenciaDias: item.carenciaDias,
+            }
+          : {}),
+        ...(typeof item.reingresoHoras === 'number'
+          ? { tiempoReingresoHoras: item.reingresoHoras }
+          : {}),
+      };
+    });
   };
 
   // Apertura modal nuevo
@@ -2362,24 +2383,22 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                     value={formFito.nombreComercial}
                     onChange={(e) => setFormFito({ ...formFito, nombreComercial: e.target.value })}
                     onFocus={() => {
-                      if (sagSuggestions.length > 0 && formFito.categoriaFito !== 'fertilizante') {
+                      if (sagSuggestions.length > 0) {
                         setShowSagDropdown(true);
                       }
                     }}
                     onBlur={() => setTimeout(() => setShowSagDropdown(false), 180)}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
-                    placeholder="ej. Switch 62.5 WG o N° SAG"
+                    placeholder="ej. Switch, Erger, Kelpak, Surround, Permanganato o N° SAG"
                     autoComplete="off"
                     required
                   />
-                  {formFito.categoriaFito !== 'fertilizante' && (
-                    <SagAutocompleteList
-                      items={sagSuggestions}
-                      visible={showSagDropdown}
-                      isSearching={isSearchingSag}
-                      onSelect={(item) => handleSelectSagSuggestion(item, true)}
-                    />
-                  )}
+                  <SagAutocompleteList
+                    items={sagSuggestions}
+                    visible={showSagDropdown}
+                    isSearching={isSearchingSag}
+                    onSelect={(item) => handleSelectSagSuggestion(item, true)}
+                  />
                 </div>
               </div>
 
@@ -2978,7 +2997,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                     value={formFito.nombreComercial}
                     onChange={(e) => setFormFito({ ...formFito, nombreComercial: e.target.value })}
                     onFocus={() => {
-                      if (sagSuggestions.length > 0 && formFito.categoriaFito !== 'fertilizante') {
+                      if (sagSuggestions.length > 0) {
                         setShowSagDropdown(true);
                       }
                     }}
@@ -2987,14 +3006,12 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                     autoComplete="off"
                     required
                   />
-                  {formFito.categoriaFito !== 'fertilizante' && (
-                    <SagAutocompleteList
-                      items={sagSuggestions}
-                      visible={showSagDropdown}
-                      isSearching={isSearchingSag}
-                      onSelect={(item) => handleSelectSagSuggestion(item, false)}
-                    />
-                  )}
+                  <SagAutocompleteList
+                    items={sagSuggestions}
+                    visible={showSagDropdown}
+                    isSearching={isSearchingSag}
+                    onSelect={(item) => handleSelectSagSuggestion(item, false)}
+                  />
                 </div>
               </div>
 

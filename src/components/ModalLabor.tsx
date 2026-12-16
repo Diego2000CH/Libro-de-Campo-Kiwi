@@ -333,7 +333,7 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
   });
 
   useEffect(() => {
-    if (!isManualFitoOrFert || tipoLabor !== 'fitosanitario') {
+    if (!isManualFitoOrFert) {
       setSagSuggestions([]);
       setShowSagDropdown(false);
       setIsSearchingSag(false);
@@ -356,12 +356,14 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       setIsSearchingSag(true);
-      const res = await searchSagOfficialProducts(q, 8, controller.signal);
+      const res = await searchSagOfficialProducts(q, 8, controller.signal, {
+        categoria: tipoLabor === 'fertilizacion' ? 'fertilizante' : undefined,
+      });
       if (controller.signal.aborted) return;
       setIsSearchingSag(false);
       setSagSuggestions(res.items);
       setShowSagDropdown(res.items.length > 0);
-    }, 250);
+    }, 220);
 
     return () => {
       clearTimeout(timer);
@@ -371,13 +373,21 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
 
   const handleSelectSagSuggestion = (item: SagProductoOficial) => {
     sagSuggestionSelectedRef.current = true;
+    const isNoSag = item.origenRegistro === 'kiwi_no_sag';
     setIngredienteManualOverride(false);
     setCarenciaManualOverride(false);
-    setAutoIngredienteSource('sag_oficial');
+    setAutoIngredienteSource(isNoSag ? 'catalogo_sag' : 'sag_oficial');
     setShowSagDropdown(false);
     setSagSuggestions([]);
     setNombreInsumoManual(item.nombreComercial);
-    setIngredienteActivo(item.ingredienteActivoFormateado);
+    setIngredienteActivo(
+      tipoLabor === 'fertilizacion' && item.composicionFertilizante
+        ? item.composicionFertilizante
+        : item.ingredienteActivoFormateado
+    );
+    if (item.unidadSugerida) {
+      setUnidadManual(item.unidadSugerida);
+    }
     if (typeof item.carenciaDias === 'number') {
       setCarenciaManualDias(item.carenciaDias);
       setCarenciaAutoDetected(true);

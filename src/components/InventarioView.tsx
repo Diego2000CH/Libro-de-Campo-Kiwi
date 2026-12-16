@@ -250,10 +250,11 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
 
   const handleSelectSagSuggestion = (item: SagProductoOficial) => {
     sagSuggestionSelectedRef.current = true;
+    const isNoSag = item.origenRegistro === 'kiwi_no_sag';
     setIngredienteManualOverride(false);
     setCarenciaManualOverride(false);
     setKiwiManualOverride(false);
-    setAutoIngredienteSource('sag_oficial');
+    setAutoIngredienteSource(isNoSag ? 'catalogo_sag' : 'sag_oficial');
     setShowSagDropdown(false);
     setSagSuggestions([]);
     if (typeof item.carenciaDias === 'number' || typeof item.reingresoHoras === 'number') {
@@ -279,7 +280,7 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
       nombreComercial: item.nombreComercial,
       ingredienteActivo: item.ingredienteActivoFormateado,
       especificacionTecnica: item.ingredienteActivoFormateado,
-      numeroRegistroSAG: item.numeroRegistroFormateado,
+      numeroRegistroSAG: isNoSag ? 'Sin registro (Uso Huerto)' : item.numeroRegistroFormateado,
       fabricante: item.titular || prev.fabricante,
       ...(typeof item.carenciaDias === 'number'
         ? { periodoCarenciaDias: item.carenciaDias }
