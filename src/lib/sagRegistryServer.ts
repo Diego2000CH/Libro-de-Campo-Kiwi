@@ -343,6 +343,10 @@ const KIWI_AUTORIZADO_PRODUCTOS_VERIFICADOS: Array<{ keywords: string[]; detalle
     detalle: 'Bactericida cúprico autorizado en programa sanitario Psa de Kiwi en Chile (Óxido cuproso).',
   },
   {
+    keywords: ['fungicup'],
+    detalle: 'Bactericida cúprico a base de oxicloruro de cobre autorizado en programa oficial SAG (Res. 3200) para Kiwi Chile.',
+  },
+  {
     keywords: ['kocide'],
     detalle: 'Bactericida cúprico autorizado en manejo preventivo de Kiwi en Chile (Hidróxido de cobre).',
   },
@@ -808,6 +812,18 @@ export async function searchSagProducts(
             (qw) => !qBrandWords.includes(qw) && entryTokens.includes(qw)
           ).length;
           score = 380 - totalDist * 45 + extraHits * 45;
+        }
+      }
+    }
+
+    if (score === 0) {
+      const stopWords = new Set(['de', 'del', 'la', 'las', 'el', 'los', 'y', 'o', 'en', 'con', 'para']);
+      const meaningfulTokens = qWords.filter((w) => !stopWords.has(w));
+      const tokensToMatch = meaningfulTokens.length > 0 ? meaningfulTokens : qWords;
+      if (tokensToMatch.length >= 2) {
+        const fullHaystack = `${entry.normNombre} ${entry.normSustancias}`;
+        if (tokensToMatch.every((tw) => fullHaystack.includes(tw))) {
+          score = 260 + tokensToMatch.length * 25;
         }
       }
     }

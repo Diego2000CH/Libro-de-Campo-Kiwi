@@ -583,7 +583,10 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         composicionFertilizante: isFert
           ? item.composicionFertilizante || item.ingredienteActivoFormateado
           : prev.composicionFertilizante,
-        numeroRegistroSAG: isNoSag ? 'Sin registro (Uso Huerto)' : item.numeroRegistroFormateado,
+        numeroRegistroSAG:
+          isNoSag && (!item.registroSag || item.registroSag === 'NO-SAG')
+            ? 'Sin registro (Uso Huerto)'
+            : item.numeroRegistroFormateado,
         fabricante: item.titular || prev.fabricante,
         autorizadoKiwi: kiwiFallback.autorizadoKiwi,
         estadoAutorizacionKiwi: kiwiFallback.estadoAutorizacionKiwi,

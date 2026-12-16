@@ -283,7 +283,10 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
       nombreComercial: item.nombreComercial,
       ingredienteActivo: item.ingredienteActivoFormateado,
       especificacionTecnica: item.ingredienteActivoFormateado,
-      numeroRegistroSAG: isNoSag ? 'Sin registro (Uso Huerto)' : item.numeroRegistroFormateado,
+      numeroRegistroSAG:
+        isNoSag && (!item.registroSag || item.registroSag === 'NO-SAG')
+          ? 'Sin registro (Uso Huerto)'
+          : item.numeroRegistroFormateado,
       fabricante: item.titular || prev.fabricante,
       ...(typeof item.carenciaDias === 'number'
         ? { periodoCarenciaDias: item.carenciaDias }

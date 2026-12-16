@@ -19,6 +19,8 @@ export interface AgroquimicoCatalogEntry {
   estadoAutorizacionKiwi?: EstadoAutorizacionKiwi;
   autorizadoKiwiDetalle?: string;
   fuenteCatalogo?: 'sag_oficial' | 'kiwi_no_sag';
+  numeroRegistroRef?: string;
+  esOrganico?: boolean;
   dosisSugerida?: string;
   unidadSugerida?: 'Kg' | 'Litros' | 'cc' | 'ml' | 'gramos';
 }
@@ -421,14 +423,160 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
 
   // ================= COBRES, BACTERICIDAS & CONTROL PSA =================
   {
-    aliases: ['cuprocol', 'cuproflow', 'cuprox', 'oxicloruro de cobre', 'oxicloruro'],
-    ingredienteActivo: 'Oxicloruro de Cobre 70.0% SC (50% Cu metálico)',
+    aliases: [
+      'oxicloruro de cobre anasac',
+      'oxicloruro anasac',
+      'cobre anasac',
+      'oxicloruro de cobre wp',
+      'oxicloruro de cobre',
+      'oxicloruro',
+    ],
+    nombreComercial: 'Oxicloruro de Cobre Anasac (Polvo Mojable WP)',
+    ingredienteActivo: 'Oxicloruro de Cobre 87.0% p/p (equiv. 50% Cobre metálico) WP',
     categoria: 'fungicida_bactericida',
-    fabricante: 'Anasac / Adama',
+    fabricante: 'Anasac Chile S.A.',
+    numeroRegistroRef: 'ISP P-817/23 / Ref. Anasac',
     carenciaDias: 14,
     reingresoHoras: 24,
-    dosisSugerida: '2.0 - 3.0 L/ha',
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: false,
+    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    autorizadoKiwiDetalle:
+      'Oxicloruro de cobre Anasac WP para control preventivo de hongos y bacteriosis (Psa). En huerto comercial de kiwi verificar etiqueta agrícola vigente (ej. Koper 87 WP / equivalentes SAG); máximo 6-8 kg Cu metal/ha/año y evitar en brotes sensibles con >28 °C.',
+    dosisSugerida: '2.0 - 3.0 kg/ha (200 - 300 g/hL)',
+    unidadSugerida: 'Kg',
+  },
+  {
+    aliases: ['koper', 'koper 87', 'koper 87 wp', 'koper wp', 'oxicloruro de cobre koper'],
+    nombreComercial: 'Koper 87 WP (Oxicloruro de Cobre 87% Anasac)',
+    ingredienteActivo: 'Oxicloruro de Cobre 87.0% p/p (equiv. 50% Cu metálico) WP',
+    categoria: 'fungicida_bactericida',
+    fabricante: 'Anasac Chile S.A.',
+    numeroRegistroRef: 'SAG 2455 (Ref. Anasac)',
+    carenciaDias: 14,
+    reingresoHoras: 24,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: false,
+    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    autorizadoKiwiDetalle:
+      'Fungicida y bactericida cúprico de contacto línea agrícola Anasac (Ref. SAG 2455; no figura en planilla vigente 2026). Uso preventivo en caída de hojas, receso y brotación temprana; confirmar etiqueta vigente y tolerancia en kiwi.',
+    dosisSugerida: '2.0 - 3.0 kg/ha (150 - 300 g/hL)',
+    unidadSugerida: 'Kg',
+  },
+  {
+    aliases: ['cuprocol', 'cuprocol 70', 'cuprocol 70 sc', 'cuprocol sc'],
+    nombreComercial: 'Cuprocol 70% SC (Oxicloruro de Cobre Líquido)',
+    ingredienteActivo: 'Oxicloruro de Cobre 70.0% SC (equiv. 50% Cu metálico)',
+    categoria: 'fungicida_bactericida',
+    fabricante: 'Anasac / Adama / Corteva',
+    numeroRegistroRef: 'SAG 1987 (Ref. Comercial)',
+    carenciaDias: 14,
+    reingresoHoras: 24,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: false,
+    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    autorizadoKiwiDetalle:
+      'Suspensión concentrada de oxicloruro de cobre usada en sellado preventivo post-poda, otoño y brotación en kiwi. Verificar registro SAG vigente en etiqueta del lote y LMR.',
+    dosisSugerida: '2.0 - 3.0 L/ha (150 - 250 cc/hL)',
     unidadSugerida: 'Litros',
+  },
+  {
+    aliases: ['cuproflow', 'cuproflow sc', 'cuprox', 'cuprox sc', 'oxicloruro liquido'],
+    nombreComercial: 'Cuproflow / Cuprox SC (Oxicloruro de Cobre Líquido)',
+    ingredienteActivo: 'Oxicloruro de Cobre 50.0% - 70.0% p/v SC',
+    categoria: 'fungicida_bactericida',
+    fabricante: 'Adama / Varios Formuladores',
+    carenciaDias: 14,
+    reingresoHoras: 24,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: false,
+    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    autorizadoKiwiDetalle:
+      'Formulación líquida SC de oxicloruro de cobre equivalente para prevención de bacteriosis (Psa) y hongos. Confirmar registro SAG vigente en etiqueta y límite anual de cobre.',
+    dosisSugerida: '2.0 - 3.5 L/ha (200 - 300 cc/hL)',
+    unidadSugerida: 'Litros',
+  },
+  {
+    aliases: ['cupravit', 'cupravit 50', 'cupravit 50 wp', 'cupravit blue', 'cupravit wg'],
+    nombreComercial: 'Cupravit 50 WP / Blue WG (Oxicloruro de Cobre)',
+    ingredienteActivo: 'Oxicloruro de Cobre 85.0% - 87.0% p/p (equiv. 50% Cu metálico)',
+    categoria: 'fungicida_bactericida',
+    fabricante: 'Bayer / Formuladores',
+    carenciaDias: 14,
+    reingresoHoras: 24,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: false,
+    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    autorizadoKiwiDetalle:
+      'Oxicloruro de cobre clásico 50% Cu metálico en polvo mojable o gránulo dispersable. Verificar registro SAG vigente en Chile y límite anual acumulado en kiwi (6-8 kg Cu/ha/año).',
+    dosisSugerida: '2.0 - 3.0 kg/ha (200 - 300 g/hL)',
+    unidadSugerida: 'Kg',
+  },
+  {
+    aliases: ['oxicron', 'oxicron 50', 'oxicron 50 wp', 'oxicob', 'cuprex', 'cobrex', 'blitox'],
+    nombreComercial: 'Oxicron 50 WP / Oxicob / Cuprex (Oxicloruro 50% Cu)',
+    ingredienteActivo: 'Oxicloruro de Cobre 87.0% p/p (equiv. 50% Cu metálico) WP',
+    categoria: 'fungicida_bactericida',
+    fabricante: 'Formuladores Varios (Oxicloruro 50% Cu)',
+    carenciaDias: 14,
+    reingresoHoras: 24,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: false,
+    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    autorizadoKiwiDetalle:
+      'Oxicloruro de cobre equivalente al 50% de cobre metálico. Confirmar etiqueta SAG vigente y compatibilidad en kiwi antes de aplicar.',
+    dosisSugerida: '2.0 - 3.0 kg/ha (150 - 300 g/hL)',
+    unidadSugerida: 'Kg',
+  },
+  {
+    aliases: ['cuprocaffaro', 'cuprocaffaro wg', 'cuprocaffaro 37.5', 'cuprocaffaro micro'],
+    nombreComercial: 'Cuprocaffaro WG (Oxicloruro de Cobre Microgranulado)',
+    ingredienteActivo: 'Oxicloruro de Cobre 37.5% - 50.0% Cu metálico WG',
+    categoria: 'fungicida_bactericida',
+    fabricante: 'SumiAgro / Isagro',
+    carenciaDias: 14,
+    reingresoHoras: 24,
+    fuenteCatalogo: 'kiwi_no_sag',
+    autorizadoKiwi: false,
+    estadoAutorizacionKiwi: 'revisar_etiqueta',
+    autorizadoKiwiDetalle:
+      'Oxicloruro de cobre microgranulado de alta dispersión para prevención bacteriana y fúngica; verificar registro SAG vigente en Chile.',
+    dosisSugerida: '1.5 - 3.0 kg/ha (150 - 250 g/hL)',
+    unidadSugerida: 'Kg',
+  },
+  {
+    aliases: ['fungicup', 'fungicup wg', 'fungicup 87 wg', 'fungicup wp'],
+    ingredienteActivo: 'Oxicloruro de Cobre 87.0% p/p (50% Cu metálico)',
+    categoria: 'fungicida_bactericida',
+    fabricante: 'UPL Chile S.A. / Quimetal',
+    carenciaDias: 14,
+    reingresoHoras: 24,
+    autorizadoKiwi: true,
+    estadoAutorizacionKiwi: 'autorizado',
+    autorizadoKiwiDetalle:
+      'Bactericida cúprico a base de oxicloruro de cobre autorizado en programa oficial SAG (Res. 3200) para control de Psa en Kiwi Chile.',
+    dosisSugerida: '1.5 - 3.0 kg/ha (150 - 300 g/hL)',
+    unidadSugerida: 'Kg',
+  },
+  {
+    aliases: ['oxicup', 'oxi-cup', 'oxicup wg', 'oxicup wp', 'oxi cup'],
+    ingredienteActivo: 'Oxicloruro de Cobre 87.0% p/p (50% Cu metálico)',
+    categoria: 'fungicida_bactericida',
+    fabricante: 'Quimetal Industrial S.A.',
+    carenciaDias: 14,
+    reingresoHoras: 24,
+    dosisSugerida: '1.5 - 3.0 kg/ha (150 - 300 g/hL)',
+    unidadSugerida: 'Kg',
+  },
+  {
+    aliases: ['recop', 'super cu', 'super-cu-wg', 'super cu wg', 'agrocup', 'coc 35', 'coc 35 wp'],
+    ingredienteActivo: 'Oxicloruro de Cobre 58.8% - 88.0% p/p',
+    categoria: 'fungicida_bactericida',
+    fabricante: 'Albaugh / New Tech Agro / Quimetal',
+    carenciaDias: 14,
+    reingresoHoras: 24,
+    dosisSugerida: '1.5 - 3.0 kg/ha (150 - 300 g/hL)',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['mastercop'],
@@ -471,7 +619,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     unidadSugerida: 'Kg',
   },
   {
-    aliases: ['caldo bordeles', 'bordeles', 'cuprocaffaro', 'bordeaux'],
+    aliases: ['caldo bordeles', 'bordeles', 'bordeaux'],
     ingredienteActivo: 'Sulfato Cuprocálcico (Caldo Bordelés) 20% Cu',
     categoria: 'fungicida_bactericida',
     carenciaDias: 14,
@@ -2752,6 +2900,7 @@ export function lookupCatalogoAgroquimico(
           composicionFertilizante: entry.composicionFertilizante,
           categoriaSugerida: entry.categoria,
           fabricanteSugerido: entry.fabricante,
+          numeroRegistroSAG: entry.numeroRegistroRef,
           dosisSugerida:
             entry.dosisSugerida ??
             lookupDosisRecomendadaChile(
@@ -2809,6 +2958,7 @@ export function lookupCatalogoAgroquimico(
       composicionFertilizante: bestEntry.composicionFertilizante,
       categoriaSugerida: bestEntry.categoria,
       fabricanteSugerido: bestEntry.fabricante,
+      numeroRegistroSAG: bestEntry.numeroRegistroRef,
       dosisSugerida:
         bestEntry.dosisSugerida ??
         lookupDosisRecomendadaChile(
@@ -2871,6 +3021,7 @@ export function lookupCatalogoAgroquimico(
         composicionFertilizante: fuzzyEntry.composicionFertilizante,
         categoriaSugerida: fuzzyEntry.categoria,
         fabricanteSugerido: fuzzyEntry.fabricante,
+        numeroRegistroSAG: fuzzyEntry.numeroRegistroRef,
         dosisSugerida:
           fuzzyEntry.dosisSugerida ??
           lookupDosisRecomendadaChile(
@@ -3162,7 +3313,10 @@ export function searchNonSagKiwiCatalogProducts(
   const normQ = normalizeText(query);
   if (!normQ || normQ.length < 2) return [];
 
-  const qTokens = normQ.split(' ').filter((t) => t.length >= 2);
+  const stopWords = new Set(['de', 'del', 'la', 'las', 'el', 'los', 'y', 'o', 'en', 'con', 'para']);
+  const rawTokens = normQ.split(' ').filter((t) => t.length >= 2);
+  const meaningfulTokens = rawTokens.filter((t) => !stopWords.has(t));
+  const qTokens = meaningfulTokens.length > 0 ? meaningfulTokens : rawTokens;
   const wantsAllKiwiNoSag =
     normQ === 'kiwi' ||
     normQ.includes('no sag') ||
@@ -3250,6 +3404,7 @@ export function searchNonSagKiwiCatalogProducts(
           );
 
     const isOrg =
+      Boolean(entry.esOrganico) ||
       normIng.includes('ecklonia') ||
       normIng.includes('ascophyllum') ||
       normIng.includes('caolin') ||
@@ -3258,8 +3413,8 @@ export function searchNonSagKiwiCatalogProducts(
     scored.push({
       score,
       item: {
-        registroSag: 'NO-SAG',
-        numeroRegistroFormateado: 'Fuera de listado SAG',
+        registroSag: entry.numeroRegistroRef || 'NO-SAG',
+        numeroRegistroFormateado: entry.numeroRegistroRef || 'Fuera de listado SAG',
         nombreComercial: displayName,
         titular: entry.fabricante || 'Insumo Kiwi / Bioseguridad / Nutrición',
         sustanciasActivas: entry.composicionFertilizante || entry.ingredienteActivo,
@@ -3476,6 +3631,10 @@ const KIWI_AUTORIZADO_KEYWORDS: Array<{ keywords: string[]; detalle: string }> =
   {
     keywords: ['nordox'],
     detalle: 'Bactericida cúprico autorizado en programa sanitario Psa de Kiwi en Chile (Óxido cuproso).',
+  },
+  {
+    keywords: ['fungicup'],
+    detalle: 'Bactericida cúprico a base de oxicloruro de cobre autorizado en programa oficial SAG (Res. 3200) para Kiwi Chile.',
   },
   {
     keywords: ['kocide'],

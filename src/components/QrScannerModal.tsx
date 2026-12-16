@@ -1459,7 +1459,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
 
     const isNoSag = selectedUnknownSag?.origenRegistro === 'kiwi_no_sag';
     const resolvedSagReg = selectedUnknownSag
-      ? isNoSag
+      ? isNoSag && (!selectedUnknownSag.registroSag || selectedUnknownSag.registroSag === 'NO-SAG')
         ? 'Sin registro (Uso Huerto)'
         : selectedUnknownSag.numeroRegistroFormateado
       : parsedResult.numeroRegistroSAG;
@@ -2399,7 +2399,9 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                           nombreComercial:
                             selectedUnknownSag?.nombreComercial || unknownQuery.trim() || undefined,
                           numeroRegistroSAG: selectedUnknownSag
-                            ? isNoSag
+                            ? isNoSag &&
+                              (!selectedUnknownSag.registroSag ||
+                                selectedUnknownSag.registroSag === 'NO-SAG')
                               ? 'Sin registro (Uso Huerto)'
                               : selectedUnknownSag.numeroRegistroFormateado
                             : undefined,
