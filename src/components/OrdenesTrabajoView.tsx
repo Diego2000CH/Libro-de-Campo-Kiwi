@@ -112,6 +112,7 @@ const DESTINOS_APLICACION: { id: DestinoProducto; label: string; icon: string }[
   { id: 'quinta_frutal', label: 'Quinta Frutal', icon: '🍎' },
   { id: 'vivero', label: 'Vivero de Plantas', icon: '🌱' },
   { id: 'casa_patronal', label: 'Casa Patronal / Parque', icon: '🏡' },
+  { id: 'fundo_los_castanos', label: 'Fundo Los Castaños', icon: '🌰' },
 ];
 
 const DESTINOS_MATERIALES: { id: DestinoOrdenEntrega; label: string; icon: string }[] = [
@@ -119,6 +120,7 @@ const DESTINOS_MATERIALES: { id: DestinoOrdenEntrega; label: string; icon: strin
   { id: 'quinta_frutal', label: 'Quinta Frutal', icon: '🍎' },
   { id: 'vivero', label: 'Vivero', icon: '🌱' },
   { id: 'casa_patronal', label: 'Casa Patronal', icon: '🏡' },
+  { id: 'fundo_los_castanos', label: 'Fundo Los Castaños', icon: '🌰' },
   { id: 'general', label: 'Infraestructura / Predio', icon: '💧' },
 ];
 
@@ -181,10 +183,24 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
   const [aplicadorSeleccionado, setAplicadorSeleccionado] = useState(
     usuarios.find((u) => u.rol === 'aplicador_sag')?.nombre || activeUser?.nombre || ''
   );
+  const [aplicadorManualEjecucion, setAplicadorManualEjecucion] = useState('');
+  const [executeError, setExecuteError] = useState<string | null>(null);
   const [firmaDigital, setFirmaDigital] = useState('Aplicador Autorizado SAG');
   const [receptorConfirmacion, setReceptorConfirmacion] = useState('');
   const [firmaRecepcionMaterial, setFirmaRecepcionMaterial] = useState('Material recibido conforme en bodega');
   const [formError, setFormError] = useState<string | null>(null);
+  const [aplicadoresExternosCustom, setAplicadoresExternosCustom] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('kiwi_aplicadores_externos_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        : [];
+    } catch {
+      return [];
+    }
+  });
 
   // Separación estricta entre Recetas Fitosanitarias y Entregas de Bodega de Riego/Materiales
   const ordenesFitosanitarias = useMemo(
@@ -195,6 +211,40 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     () => ordenes.filter((o) => o.tipoOrden === 'entrega_material_riego'),
     [ordenes]
   );
+
+  const aplicadoresExternos = useMemo(() => {
+    const userNamesLower = new Set(usuarios.map((u) => u.nombre.trim().toLowerCase()));
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const addCandidate = (raw?: string) => {
+      const clean = (raw || '').trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (userNamesLower.has(key) || seen.has(key)) return;
+      seen.add(key);
+      list.push(clean);
+    };
+    aplicadoresExternosCustom.forEach(addCandidate);
+    ordenesFitosanitarias.forEach((o) => addCandidate(o.aplicadorNombre));
+    return list;
+  }, [usuarios, aplicadoresExternosCustom, ordenesFitosanitarias]);
+
+  const rememberAplicadorExterno = (nombre?: string) => {
+    const clean = (nombre || '').trim();
+    if (!clean) return;
+    const isAppUser = usuarios.some((u) => u.nombre.trim().toLowerCase() === clean.toLowerCase());
+    if (isAppUser) return;
+    setAplicadoresExternosCustom((prev) => {
+      if (prev.some((x) => x.trim().toLowerCase() === clean.toLowerCase())) return prev;
+      const next = [clean, ...prev].slice(0, 25);
+      try {
+        localStorage.setItem('kiwi_aplicadores_externos_v1', JSON.stringify(next));
+      } catch {
+        // Ignorar errores de almacenamiento local
+      }
+      return next;
+    });
+  };
 
   const pendientesFitoCount = useMemo(
     () => ordenesFitosanitarias.filter((o) => o.estado === 'pendiente' || o.estado === 'en_proceso').length,
@@ -267,6 +317,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
   const [aplicadorOrdenNuevo, setAplicadorOrdenNuevo] = useState<string>(
     usuarios.find((u) => u.rol === 'aplicador_sag')?.nombre || ''
   );
+  const [aplicadorManualNuevo, setAplicadorManualNuevo] = useState<string>('');
   const [observacionesTecnicas, setObservacionesTecnicas] = useState<string>('');
   const [productosMezcla, setProductosMezcla] = useState<ProductoMezclaDraft[]>([
     {
@@ -441,6 +492,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     setFechaProgramada(new Date().toISOString().split('T')[0]);
     setFechaCosechaEstimadaRef(explotacion?.fechaCosechaEstimada || '');
     setAplicadorOrdenNuevo(usuarios.find((u) => u.rol === 'aplicador_sag')?.nombre || '');
+    setAplicadorManualNuevo('');
     setObservacionesTecnicas('');
     const p0 = productosFitoDisponibles[0];
     const form0 = p0
@@ -479,6 +531,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     setFechaProgramada(plan.fechaLimite || new Date().toISOString().split('T')[0]);
     setFechaCosechaEstimadaRef(explotacion?.fechaCosechaEstimada || '');
     setAplicadorOrdenNuevo(usuarios.find((u) => u.rol === 'aplicador_sag')?.nombre || '');
+    setAplicadorManualNuevo('');
     const notasPlan = [
       plan.productosSugeridos ? `Sugerencia Asesor: ${plan.productosSugeridos}` : '',
       plan.dosisSugerencia ? `Dosis ref.: ${plan.dosisSugerencia}` : '',
@@ -672,6 +725,16 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       fechaCosechaEstimada: fechaCosechaEstimadaRef || undefined,
     });
 
+    const aplicadorFinalNuevo =
+      aplicadorOrdenNuevo === '__manual__'
+        ? aplicadorManualNuevo.trim()
+        : aplicadorOrdenNuevo.trim();
+
+    if (aplicadorOrdenNuevo === '__manual__' && !aplicadorFinalNuevo) {
+      setFormError('Escribe el nombre del aplicador externo o selecciona otra opción.');
+      return;
+    }
+
     const nuevaOrden: OrdenTrabajoFitosanitaria = {
       id: `ot-${Date.now()}`,
       tipoOrden: 'fitosanitaria',
@@ -710,7 +773,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       tiempoReingresoHoras: maxReingreso,
       carenciaDias: maxCarencia,
       ingenieroAgronomoNombre: activeUser?.nombre || 'Responsable Técnico',
-      aplicadorNombre: aplicadorOrdenNuevo.trim() || undefined,
+      aplicadorNombre: aplicadorFinalNuevo || undefined,
       estado: 'en_proceso',
       descontadoInventario: true,
       fechaDescuentoBodega: new Date().toISOString().split('T')[0],
@@ -730,6 +793,9 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       alertaCarenciaSuperaCosecha: evalCarencia.nivel === 'critico',
     };
 
+    if (aplicadorFinalNuevo) {
+      rememberAplicadorExterno(aplicadorFinalNuevo);
+    }
     onAddOrden(nuevaOrden);
 
     if (planAsesorOrigenId && onUpdateTarea) {
@@ -918,18 +984,38 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
           }
         : editingOrden;
 
+    if (normalizedOrden.aplicadorNombre) {
+      rememberAplicadorExterno(normalizedOrden.aplicadorNombre);
+    }
     onUpdateOrden(normalizedOrden);
     setIsEditOrdenOpen(false);
     setEditingOrden(null);
   };
 
   const handleOpenExecute = (orden: OrdenTrabajoFitosanitaria) => {
+    setExecuteError(null);
     setExecutingOrden(orden);
     if (orden.tipoOrden === 'entrega_material_riego') {
       setReceptorConfirmacion(orden.destinatarioEntrega || orden.aplicadorNombre || activeUser?.nombre || '');
       setFirmaRecepcionMaterial('Material recibido conforme en terreno');
     } else {
-      if (orden.aplicadorNombre) setAplicadorSeleccionado(orden.aplicadorNombre);
+      const nombreActual = (orden.aplicadorNombre || '').trim();
+      const existeEnLista =
+        Boolean(nombreActual) &&
+        (usuarios.some((u) => u.nombre === nombreActual) ||
+          aplicadoresExternos.some((ext) => ext === nombreActual));
+      if (nombreActual && existeEnLista) {
+        setAplicadorSeleccionado(nombreActual);
+        setAplicadorManualEjecucion('');
+      } else if (nombreActual) {
+        setAplicadorSeleccionado('__manual__');
+        setAplicadorManualEjecucion(nombreActual);
+      } else {
+        setAplicadorSeleccionado(
+          usuarios.find((u) => u.rol === 'aplicador_sag')?.nombre || activeUser?.nombre || '__manual__'
+        );
+        setAplicadorManualEjecucion('');
+      }
     }
   };
 
@@ -942,8 +1028,17 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
         firmaRecepcionMaterial.trim() || 'Entregado conforme'
       );
     } else {
-      onExecuteOrden(executingOrden.id, aplicadorSeleccionado, firmaDigital);
+      const aplicadorFinal = (
+        aplicadorSeleccionado === '__manual__' ? aplicadorManualEjecucion : aplicadorSeleccionado
+      ).trim();
+      if (!aplicadorFinal) {
+        setExecuteError('Ingresa el nombre del aplicador responsable antes de confirmar.');
+        return;
+      }
+      rememberAplicadorExterno(aplicadorFinal);
+      onExecuteOrden(executingOrden.id, aplicadorFinal, firmaDigital);
     }
+    setExecuteError(null);
     setExecutingOrden(null);
   };
 
@@ -1622,7 +1717,9 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
               {ordenesMaterialesFiltradas.map((orden) => {
                 const isCompletada = orden.estado === 'completada';
                 const destino = (orden.destinoAplicacion || 'general') as DestinoOrdenEntrega;
-                const cfgDestino = DESTINOS_MATERIALES.find((d) => d.id === destino) || DESTINOS_MATERIALES[4];
+                const cfgDestino =
+                  DESTINOS_MATERIALES.find((d) => d.id === destino) ||
+                  DESTINOS_MATERIALES[DESTINOS_MATERIALES.length - 1];
                 const listaMateriales =
                   orden.productos && orden.productos.length > 0
                     ? orden.productos
@@ -1870,14 +1967,19 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 <label className="block font-bold text-stone-800 dark:text-stone-200 mb-1.5 uppercase tracking-wider text-[11px]">
                   1. Destino / Sector de Uso:
                 </label>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {DESTINOS_MATERIALES.map((d) => {
                     const isSelected = matDestino === d.id;
                     return (
                       <button
                         key={d.id}
                         type="button"
-                        onClick={() => setMatDestino(d.id)}
+                        onClick={() => {
+                          setMatDestino(d.id);
+                          if (d.id === 'fundo_los_castanos' && (!matSectorTexto.trim() || matSectorTexto === 'Sistema de Riego / Predio General')) {
+                            setMatSectorTexto('Fundo Los Castaños');
+                          }
+                        }}
                         className={`p-2 rounded-xl border text-center font-bold text-[11px] flex flex-col items-center gap-1 cursor-pointer transition-all ${
                           isSelected
                             ? 'bg-blue-100 dark:bg-blue-950/60 border-blue-500 text-blue-950 dark:text-blue-100 ring-1 ring-blue-300 shadow-xs'
@@ -2380,14 +2482,19 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 <label className="block font-bold text-stone-800 dark:text-stone-200 mb-1.5 uppercase tracking-wider text-[11px]">
                   1. Destino de la Aplicación:
                 </label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
                   {DESTINOS_APLICACION.map((d) => {
                     const isSelected = destinoSeleccionado === d.id;
                     return (
                       <button
                         key={d.id}
                         type="button"
-                        onClick={() => setDestinoSeleccionado(d.id)}
+                        onClick={() => {
+                          setDestinoSeleccionado(d.id);
+                          if (d.id === 'fundo_los_castanos' && !nombreSectorNoKiwi.trim()) {
+                            setNombreSectorNoKiwi('Fundo Los Castaños');
+                          }
+                        }}
                         className={`p-2.5 rounded-xl border text-center font-bold text-xs flex flex-col items-center gap-1 cursor-pointer transition-all ${
                           isSelected
                             ? 'bg-purple-100 dark:bg-purple-950/60 border-purple-400 dark:border-purple-600 text-purple-950 dark:text-purple-100 ring-1 ring-purple-300 shadow-xs'
@@ -2884,19 +2991,48 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Aplicador Asignado (Opcional):</label>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                    Aplicador Asignado (Opcional):
+                  </label>
                   <select
                     value={aplicadorOrdenNuevo}
-                    onChange={(e) => setAplicadorOrdenNuevo(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setAplicadorOrdenNuevo(val);
+                      if (val !== '__manual__') setAplicadorManualNuevo('');
+                    }}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-semibold dark:text-stone-100"
                   >
                     <option value="">Asignar al finalizar en terreno</option>
-                    {usuarios.map((u) => (
-                      <option key={u.id} value={u.nombre}>
-                        {u.nombre} {u.carnetSAGVigente ? '(Carnet SAG Vigente)' : ''}
-                      </option>
-                    ))}
+                    <optgroup label="Usuarios con acceso a la app">
+                      {usuarios.map((u) => (
+                        <option key={u.id} value={u.nombre}>
+                          {u.nombre} {u.carnetSAGVigente ? '(Carnet SAG Vigente)' : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                    {aplicadoresExternos.length > 0 && (
+                      <optgroup label="Aplicadores externos (sin acceso app)">
+                        {aplicadoresExternos.map((ext) => (
+                          <option key={ext} value={ext}>
+                            {ext} (Externo)
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <option value="__manual__">+ Otro aplicador externo (escribir nombre)...</option>
                   </select>
+                  {aplicadorOrdenNuevo === '__manual__' && (
+                    <input
+                      type="text"
+                      value={aplicadorManualNuevo}
+                      onChange={(e) => setAplicadorManualNuevo(e.target.value)}
+                      placeholder="Nombre completo del aplicador (ej. Pedro Soto · Carnet SAG)"
+                      className="w-full mt-1.5 p-2 bg-white dark:bg-stone-800 border border-purple-400 dark:border-purple-600 rounded-lg font-semibold text-xs dark:text-stone-100"
+                      autoFocus
+                      required
+                    />
+                  )}
                 </div>
               </div>
 
@@ -3088,19 +3224,50 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
 
               <div>
                 <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
-                  Aplicador Responsable con Carnet SAG:
+                  Aplicador Responsable (con o sin acceso a la app):
                 </label>
                 <select
                   value={aplicadorSeleccionado}
-                  onChange={(e) => setAplicadorSeleccionado(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setAplicadorSeleccionado(val);
+                    setExecuteError(null);
+                    if (val !== '__manual__') setAplicadorManualEjecucion('');
+                  }}
                   className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
                 >
-                  {usuarios.map((u) => (
-                    <option key={u.id} value={u.nombre}>
-                      {u.nombre} ({u.cargo} - {u.carnetSAGVigente ? 'SAG Vigente' : 'Sin carnet'})
-                    </option>
-                  ))}
+                  <optgroup label="Usuarios con acceso a la app">
+                    {usuarios.map((u) => (
+                      <option key={u.id} value={u.nombre}>
+                        {u.nombre} ({u.cargo} - {u.carnetSAGVigente ? 'SAG Vigente' : 'Sin carnet'})
+                      </option>
+                    ))}
+                  </optgroup>
+                  {aplicadoresExternos.length > 0 && (
+                    <optgroup label="Aplicadores externos (sin acceso app)">
+                      {aplicadoresExternos.map((ext) => (
+                        <option key={ext} value={ext}>
+                          {ext} (Externo)
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <option value="__manual__">+ Otro aplicador externo (escribir nombre)...</option>
                 </select>
+                {aplicadorSeleccionado === '__manual__' && (
+                  <input
+                    type="text"
+                    value={aplicadorManualEjecucion}
+                    onChange={(e) => {
+                      setAplicadorManualEjecucion(e.target.value);
+                      setExecuteError(null);
+                    }}
+                    placeholder="Nombre completo del aplicador (ej. Pedro Soto · Carnet SAG)"
+                    className="w-full mt-1.5 p-2 bg-white dark:bg-stone-800 border border-emerald-400 dark:border-emerald-600 rounded-lg font-bold text-xs dark:text-stone-100"
+                    autoFocus
+                    required
+                  />
+                )}
               </div>
 
               <div>
@@ -3115,6 +3282,12 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                   required
                 />
               </div>
+
+              {executeError && (
+                <div className="p-2 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 rounded-lg text-[11px] font-bold text-rose-700 dark:text-rose-200">
+                  {executeError}
+                </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-2 border-t border-stone-100 dark:border-stone-800">
                 <button
@@ -3483,14 +3656,25 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Aplicador Responsable:</label>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                      Aplicador Responsable (libre o de lista):
+                    </label>
                     <input
                       type="text"
+                      list="lista-aplicadores-edicion"
                       value={editingOrden.aplicadorNombre || ''}
                       onChange={(e) => setEditingOrden({ ...editingOrden, aplicadorNombre: e.target.value })}
-                      placeholder="Nombre del aplicador"
-                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
+                      placeholder="Escribe o selecciona cualquier aplicador"
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-semibold dark:text-stone-100"
                     />
+                    <datalist id="lista-aplicadores-edicion">
+                      {usuarios.map((u) => (
+                        <option key={u.id} value={u.nombre} />
+                      ))}
+                      {aplicadoresExternos.map((ext) => (
+                        <option key={ext} value={ext} />
+                      ))}
+                    </datalist>
                   </div>
                   <div>
                     <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Estado de la Aplicación:</label>

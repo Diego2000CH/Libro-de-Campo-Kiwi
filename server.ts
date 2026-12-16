@@ -48,6 +48,7 @@ import {
   searchSagProducts,
   syncSagRegistry,
 } from './src/lib/sagRegistryServer.ts';
+import { lookupDosisRecomendadaChile } from './src/utils/agroquimicosCatalogo.ts';
 import fs from 'fs';
 import dns from 'node:dns/promises';
 import net from 'node:net';
@@ -572,6 +573,11 @@ async function startServer() {
             numeroRegistroSAG: sagMatch.numeroRegistroFormateado,
             fabricanteSugerido: sagMatch.titular,
             categoriaSugerida: sagMatch.categoriaSugerida,
+            dosisSugerida: lookupDosisRecomendadaChile(
+              sagMatch.nombreComercial,
+              sagMatch.ingredienteActivoFormateado,
+              sagMatch.categoriaSugerida || categoria
+            ),
             anioVencimiento: sagMatch.anioVencimiento,
             esOrganico: sagMatch.esOrganico,
             carenciaDias: sagMatch.carenciaDias,
@@ -601,6 +607,13 @@ async function startServer() {
         ok: true,
         fuente: 'gemini_ai',
         ...result,
+        dosisSugerida:
+          result.dosisSugerida ||
+          lookupDosisRecomendadaChile(
+            nombreComercial,
+            result.ingredienteActivo || result.composicionFertilizante,
+            result.categoriaSugerida || categoria
+          ),
         autorizadoKiwi: kiwiFinal.autorizadoKiwi,
         estadoAutorizacionKiwi: kiwiFinal.estadoAutorizacionKiwi,
         autorizadoKiwiDetalle: kiwiFinal.autorizadoKiwiDetalle,
@@ -660,6 +673,7 @@ async function startServer() {
           fabricanteSugerido?: string;
           numeroRegistroSAG?: string;
           nombreComercialOficial?: string;
+          dosisSugerida?: string;
           carenciaDias?: number;
           reingresoHoras?: number;
           autorizadoKiwi?: boolean;
@@ -692,6 +706,11 @@ async function startServer() {
               fabricanteSugerido: sagMatch.titular,
               numeroRegistroSAG: sagMatch.numeroRegistroFormateado,
               nombreComercialOficial: sagMatch.nombreComercial,
+              dosisSugerida: lookupDosisRecomendadaChile(
+                sagMatch.nombreComercial,
+                sagMatch.ingredienteActivoFormateado,
+                sagMatch.categoriaSugerida || categoria
+              ),
               carenciaDias: sagMatch.carenciaDias,
               reingresoHoras: sagMatch.reingresoHoras,
               autorizadoKiwi: sagMatch.autorizadoKiwi,
@@ -712,6 +731,11 @@ async function startServer() {
             categoria
           );
           results[key] = {
+            dosisSugerida: lookupDosisRecomendadaChile(
+              nombreComercial,
+              currentIngrediente,
+              categoria
+            ),
             autorizadoKiwi: kiwiRule.autorizadoKiwi,
             estadoAutorizacionKiwi: kiwiRule.estadoAutorizacionKiwi,
             autorizadoKiwiDetalle: kiwiRule.autorizadoKiwiDetalle,
@@ -730,6 +754,11 @@ async function startServer() {
             categoria
           );
           results[key] = {
+            dosisSugerida: lookupDosisRecomendadaChile(
+              nombreComercial,
+              currentIngrediente,
+              categoria
+            ),
             autorizadoKiwi: kiwiRule.autorizadoKiwi,
             estadoAutorizacionKiwi: kiwiRule.estadoAutorizacionKiwi,
             autorizadoKiwiDetalle: kiwiRule.autorizadoKiwiDetalle,
@@ -767,6 +796,13 @@ async function startServer() {
                   composicionFertilizante: gem.composicionFertilizante,
                   categoriaSugerida: gem.categoriaSugerida,
                   fabricanteSugerido: gem.fabricanteSugerido,
+                  dosisSugerida:
+                    gem.dosisSugerida ||
+                    lookupDosisRecomendadaChile(
+                      nombreComercial,
+                      gem.ingredienteActivo || gem.composicionFertilizante,
+                      gem.categoriaSugerida || categoria
+                    ),
                   carenciaDias: gem.carenciaDias,
                   reingresoHoras: gem.reingresoHoras,
                   autorizadoKiwi: kiwiFinal.autorizadoKiwi,
@@ -782,6 +818,11 @@ async function startServer() {
                   categoria
                 );
                 results[key] = {
+                  dosisSugerida: lookupDosisRecomendadaChile(
+                    nombreComercial,
+                    item.currentIngrediente || '',
+                    categoria
+                  ),
                   autorizadoKiwi: kiwiRule.autorizadoKiwi,
                   estadoAutorizacionKiwi: kiwiRule.estadoAutorizacionKiwi,
                   autorizadoKiwiDetalle: kiwiRule.autorizadoKiwiDetalle,
@@ -1104,6 +1145,11 @@ async function startServer() {
           ingredienteActivo: sagMatch.ingredienteActivoFormateado,
           categoriaSugerida: sagMatch.categoriaSugerida,
           fabricanteSugerido: sagMatch.titular,
+          dosisRecomendadaHa: lookupDosisRecomendadaChile(
+            sagMatch.nombreComercial,
+            sagMatch.ingredienteActivoFormateado,
+            sagMatch.categoriaSugerida
+          ),
           carenciaDias: sagMatch.carenciaDias,
           reingresoHoras: sagMatch.reingresoHoras,
           autorizadoKiwi: sagMatch.autorizadoKiwi,
@@ -1140,6 +1186,13 @@ async function startServer() {
           composicionFertilizante: c.composicionFertilizante,
           categoriaSugerida: c.categoria,
           fabricanteSugerido: c.fabricante,
+          dosisRecomendadaHa:
+            c.dosisSugerida ||
+            lookupDosisRecomendadaChile(
+              displayNombre,
+              c.ingredienteActivo || c.composicionFertilizante,
+              c.categoria
+            ),
           carenciaDias: c.carenciaDias,
           reingresoHoras: c.reingresoHoras,
           autorizadoKiwi: kiwiCat.autorizadoKiwi,
@@ -1212,7 +1265,13 @@ async function startServer() {
           composicionFertilizante: aiRes.composicionFertilizante,
           categoriaSugerida: sagPostMatch.categoriaSugerida || aiRes.categoriaSugerida,
           fabricanteSugerido: sagPostMatch.titular || aiRes.fabricanteSugerido,
-          dosisRecomendadaHa: aiRes.dosisRecomendadaHa,
+          dosisRecomendadaHa:
+            aiRes.dosisRecomendadaHa ||
+            lookupDosisRecomendadaChile(
+              sagPostMatch.nombreComercial,
+              sagPostMatch.ingredienteActivoFormateado,
+              sagPostMatch.categoriaSugerida || aiRes.categoriaSugerida
+            ),
           unidadSugerida: aiRes.unidadSugerida,
           cantidadSugerida: aiRes.cantidadSugerida,
           carenciaDias: sagPostMatch.carenciaDias ?? aiRes.carenciaDias,
@@ -1245,7 +1304,13 @@ async function startServer() {
         composicionFertilizante: aiRes.composicionFertilizante,
         categoriaSugerida: aiRes.categoriaSugerida,
         fabricanteSugerido: aiRes.fabricanteSugerido,
-        dosisRecomendadaHa: aiRes.dosisRecomendadaHa,
+        dosisRecomendadaHa:
+          aiRes.dosisRecomendadaHa ||
+          lookupDosisRecomendadaChile(
+            aiRes.nombreComercial,
+            aiRes.ingredienteActivo || aiRes.composicionFertilizante,
+            aiRes.categoriaSugerida
+          ),
         unidadSugerida: aiRes.unidadSugerida,
         cantidadSugerida: aiRes.cantidadSugerida,
         carenciaDias: aiRes.carenciaDias,
@@ -1383,7 +1448,13 @@ async function startServer() {
             composicionFertilizante: aiPhoto.composicionFertilizante,
             categoriaSugerida: sagMatch.categoriaSugerida || aiPhoto.categoriaSugerida,
             fabricanteSugerido: sagMatch.titular || aiPhoto.fabricanteSugerido,
-            dosisRecomendadaHa: aiPhoto.dosisRecomendadaHa,
+            dosisRecomendadaHa:
+              aiPhoto.dosisRecomendadaHa ||
+              lookupDosisRecomendadaChile(
+                sagMatch.nombreComercial,
+                sagMatch.ingredienteActivoFormateado,
+                sagMatch.categoriaSugerida || aiPhoto.categoriaSugerida
+              ),
             unidadSugerida: aiPhoto.unidadSugerida,
             cantidadSugerida: aiPhoto.cantidadSugerida,
             carenciaDias: sagMatch.carenciaDias ?? aiPhoto.carenciaDias,
@@ -1415,7 +1486,13 @@ async function startServer() {
           composicionFertilizante: aiPhoto.composicionFertilizante,
           categoriaSugerida: aiPhoto.categoriaSugerida,
           fabricanteSugerido: aiPhoto.fabricanteSugerido,
-          dosisRecomendadaHa: aiPhoto.dosisRecomendadaHa,
+          dosisRecomendadaHa:
+            aiPhoto.dosisRecomendadaHa ||
+            lookupDosisRecomendadaChile(
+              aiPhoto.nombreComercial,
+              aiPhoto.ingredienteActivo || aiPhoto.composicionFertilizante,
+              aiPhoto.categoriaSugerida
+            ),
           unidadSugerida: aiPhoto.unidadSugerida,
           cantidadSugerida: aiPhoto.cantidadSugerida,
           carenciaDias: aiPhoto.carenciaDias,
@@ -1444,6 +1521,11 @@ async function startServer() {
             ingredienteActivo: s.ingredienteActivoFormateado,
             categoriaSugerida: s.categoriaSugerida,
             fabricanteSugerido: s.titular,
+            dosisRecomendadaHa: lookupDosisRecomendadaChile(
+              s.nombreComercial,
+              s.ingredienteActivoFormateado,
+              s.categoriaSugerida
+            ),
             unidadSugerida: ocrFallback.packaging.unidadSugerida,
             cantidadSugerida: ocrFallback.packaging.cantidadSugerida,
             carenciaDias: s.carenciaDias,
@@ -1480,6 +1562,13 @@ async function startServer() {
             composicionFertilizante: c.composicionFertilizante,
             categoriaSugerida: c.categoria,
             fabricanteSugerido: c.fabricante,
+            dosisRecomendadaHa:
+              c.dosisSugerida ||
+              lookupDosisRecomendadaChile(
+                displayNombre,
+                c.ingredienteActivo || c.composicionFertilizante,
+                c.categoria
+              ),
             unidadSugerida: ocrFallback.packaging.unidadSugerida,
             cantidadSugerida: ocrFallback.packaging.cantidadSugerida,
             carenciaDias: c.carenciaDias,

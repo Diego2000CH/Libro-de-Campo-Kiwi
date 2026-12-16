@@ -1331,7 +1331,7 @@ export default function App() {
       )
       .map(
         (i) =>
-          `${i.id}:${i.nombreComercial}:${i.ingredienteActivo || i.composicionFertilizante || ''}:${i.estadoAutorizacionKiwi || ''}`
+          `${i.id}:${i.nombreComercial}:${i.ingredienteActivo || i.composicionFertilizante || ''}:${i.estadoAutorizacionKiwi || ''}:${i.dosisRecomendadaHa || ''}:${i.ubicacionBodega || ''}`
       )
       .join('|');
     const labSig = labs

@@ -59,7 +59,8 @@ const DESTINOS_CONFIG: { id: DestinoProducto; label: string; icon: string }[] = 
   { id: 'kiwi', label: 'Kiwi Hayward', icon: '🥝' },
   { id: 'quinta_frutal', label: 'Quinta Frutal', icon: '🍎' },
   { id: 'vivero', label: 'Vivero', icon: '🌱' },
-  { id: 'casa_patronal', label: 'Casa Patronal', icon: '🏡' }
+  { id: 'casa_patronal', label: 'Casa Patronal', icon: '🏡' },
+  { id: 'fundo_los_castanos', label: 'Fundo Los Castaños', icon: '🌰' }
 ];
 
 export const MaterialesRiegoView: React.FC<MaterialesRiegoViewProps> = ({
@@ -830,7 +831,7 @@ export const MaterialesRiegoView: React.FC<MaterialesRiegoViewProps> = ({
               {/* Destinos */}
               <div>
                 <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Destinado a:</label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {DESTINOS_CONFIG.map((d) => {
                     const isChecked = formMaterial.destinosUso.includes(d.id);
                     return (
@@ -1075,7 +1076,7 @@ export const MaterialesRiegoView: React.FC<MaterialesRiegoViewProps> = ({
               {/* Destinos */}
               <div>
                 <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Destinado a:</label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {DESTINOS_CONFIG.map((d) => {
                     const isChecked = formMaterial.destinosUso.includes(d.id);
                     return (

@@ -71,6 +71,8 @@ export interface IngredienteLookupResult {
   autorizadoKiwi?: boolean;
   estadoAutorizacionKiwi?: EstadoAutorizacionKiwi;
   autorizadoKiwiDetalle?: string;
+  dosisSugerida?: string;
+  unidadSugerida?: 'Kg' | 'Litros' | 'cc' | 'ml' | 'gramos';
   fuente: 'inventario_local' | 'sag_oficial' | 'catalogo_sag' | 'gemini_ai';
 }
 
@@ -83,6 +85,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Syngenta',
     carenciaDias: 7,
     reingresoHoras: 12,
+    dosisSugerida: '0.8 - 1.0 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['luna tranquility', 'luna'],
@@ -91,6 +95,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Bayer',
     carenciaDias: 7,
     reingresoHoras: 12,
+    dosisSugerida: '0.8 - 1.2 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['moon privilege', 'luna privilege'],
@@ -99,6 +105,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Bayer',
     carenciaDias: 7,
     reingresoHoras: 12,
+    dosisSugerida: '0.3 - 0.5 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['scala', 'scala 40', 'scala 400', 'pyrimethanil'],
@@ -107,6 +115,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'BASF',
     carenciaDias: 7,
     reingresoHoras: 12,
+    dosisSugerida: '1.5 - 2.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['teldor', 'teldor 50', 'teldor com', 'fenhexamid'],
@@ -115,6 +125,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Bayer',
     carenciaDias: 3,
     reingresoHoras: 12,
+    dosisSugerida: '1.0 - 1.5 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['rovral', 'rovral 50', 'rovral aquaflo', 'iprodiona', 'iprodione'],
@@ -123,6 +135,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'FMC / Bayer',
     carenciaDias: 7,
     reingresoHoras: 12,
+    dosisSugerida: '1.0 - 1.5 kg/ha',
   },
   {
     aliases: ['captan', 'captan 80', 'merpan', 'orthocide'],
@@ -131,6 +144,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Adama / Arysta',
     carenciaDias: 14,
     reingresoHoras: 48,
+    dosisSugerida: '2.0 - 3.0 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['bellis'],
@@ -139,6 +154,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'BASF',
     carenciaDias: 7,
     reingresoHoras: 12,
+    dosisSugerida: '0.8 - 1.0 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['cantus', 'boscalid'],
@@ -147,6 +164,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'BASF',
     carenciaDias: 7,
     reingresoHoras: 12,
+    dosisSugerida: '1.0 - 1.2 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['cabrio', 'comet', 'pyraclostrobin'],
@@ -155,6 +174,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'BASF',
     carenciaDias: 7,
     reingresoHoras: 12,
+    dosisSugerida: '0.4 - 0.6 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['flint', 'trifloxistrobin', 'trifloxystrobin'],
@@ -163,6 +184,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Bayer',
     carenciaDias: 7,
     reingresoHoras: 12,
+    dosisSugerida: '0.15 - 0.2 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['stroby', 'kresoxim'],
@@ -171,6 +194,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'BASF',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '0.2 - 0.3 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['score', 'score 250', 'difenoconazol'],
@@ -179,6 +204,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Syngenta',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '0.2 - 0.35 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['folicur', 'horizont', 'tebuconazol', 'tebuconazole'],
@@ -187,6 +214,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Bayer',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '0.5 - 0.75 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['topas', 'penconazol'],
@@ -195,6 +224,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Syngenta',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '0.25 - 0.4 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['serenade', 'serenade max', 'serenade aso'],
@@ -203,6 +234,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Bayer',
     carenciaDias: 0,
     reingresoHoras: 4,
+    dosisSugerida: '2.0 - 4.0 L/ha',
   },
   {
     aliases: ['nacillus', 'bacillus'],
@@ -211,6 +243,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Anasac / Bio Insumos Nativa',
     carenciaDias: 0,
     reingresoHoras: 4,
+    dosisSugerida: '1.0 - 2.0 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['timorex', 'timorex gold'],
@@ -219,6 +253,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Stockton / Syngenta',
     carenciaDias: 0,
     reingresoHoras: 4,
+    dosisSugerida: '1.5 - 2.5 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['botryfun', 'trichonativa', 'trichoderma'],
@@ -227,6 +263,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Bio Insumos Nativa',
     carenciaDias: 0,
     reingresoHoras: 4,
+    dosisSugerida: '1.0 - 2.0 L/ha',
   },
   {
     aliases: ['botector'],
@@ -235,6 +272,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'bio-ferm / Anasac',
     carenciaDias: 0,
     reingresoHoras: 4,
+    dosisSugerida: '0.4 - 1.0 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['polyversum'],
@@ -243,6 +282,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Anasac',
     carenciaDias: 0,
     reingresoHoras: 4,
+    dosisSugerida: '0.15 - 0.25 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['ziram', 'ziram 90'],
@@ -250,6 +291,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'fungicida',
     carenciaDias: 21,
     reingresoHoras: 48,
+    dosisSugerida: '2.0 - 3.0 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['thiram', 'pomarsol', 'tiram'],
@@ -257,6 +300,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'fungicida',
     carenciaDias: 14,
     reingresoHoras: 24,
+    dosisSugerida: '2.0 - 3.0 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['mancozeb', 'dithane', 'manzate', 'penncozeb'],
@@ -264,6 +309,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'fungicida',
     carenciaDias: 21,
     reingresoHoras: 24,
+    dosisSugerida: '2.0 - 2.5 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['aliette', 'fosetil', 'fosetil aluminio', 'fosetyl'],
@@ -272,6 +319,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Bayer',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '2.5 - 3.0 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['ridomil', 'ridomil gold'],
@@ -280,6 +329,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Syngenta',
     carenciaDias: 21,
     reingresoHoras: 24,
+    dosisSugerida: '2.0 - 2.5 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['kumulus', 'tiovit', 'azufre mojable', 'microthiol', 'cosavet'],
@@ -287,6 +338,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'fungicida',
     carenciaDias: 0,
     reingresoHoras: 24,
+    dosisSugerida: '3.0 - 5.0 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['bravo', 'daconil', 'clorotalonil', 'clorotalonilo'],
@@ -295,6 +348,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Syngenta / Adama',
     carenciaDias: 14,
     reingresoHoras: 48,
+    dosisSugerida: '2.0 - 3.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['benlate', 'benomilo', 'carbendazim', 'bavistin'],
@@ -302,6 +357,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'fungicida',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '0.5 - 1.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['prolectus', 'fenpirazamina'],
@@ -310,6 +367,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Sumitomo / Valent',
     carenciaDias: 3,
     reingresoHoras: 12,
+    dosisSugerida: '0.8 - 1.2 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['geoxe'],
@@ -318,6 +377,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Syngenta',
     carenciaDias: 7,
     reingresoHoras: 12,
+    dosisSugerida: '0.4 - 0.6 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['kenja'],
@@ -326,6 +387,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Summit Agro',
     carenciaDias: 7,
     reingresoHoras: 12,
+    dosisSugerida: '0.8 - 1.2 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['miravis'],
@@ -334,6 +397,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Syngenta',
     carenciaDias: 7,
     reingresoHoras: 12,
+    dosisSugerida: '0.4 - 0.6 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['mycoshield'],
@@ -341,6 +406,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'bactericida',
     carenciaDias: 30,
     reingresoHoras: 12,
+    dosisSugerida: '0.6 - 1.0 kg/ha (80 - 120 g/hL)',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['strepto', 'agrimicina', 'streptomicina', 'streptomycin'],
@@ -348,6 +415,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'bactericida',
     carenciaDias: 30,
     reingresoHoras: 12,
+    dosisSugerida: '0.5 - 1.0 kg/ha (60 - 100 g/hL)',
+    unidadSugerida: 'Kg',
   },
 
   // ================= COBRES, BACTERICIDAS & CONTROL PSA =================
@@ -358,6 +427,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Anasac / Adama',
     carenciaDias: 14,
     reingresoHoras: 24,
+    dosisSugerida: '2.0 - 3.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['mastercop'],
@@ -366,6 +437,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Adama',
     carenciaDias: 7,
     reingresoHoras: 24,
+    dosisSugerida: '1.0 - 2.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['phyton', 'phyton 27'],
@@ -374,6 +447,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Phyton Corp / Agroconex',
     carenciaDias: 7,
     reingresoHoras: 24,
+    dosisSugerida: '1.5 - 2.5 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['kocide', 'kocide 2000', 'kocide opti', 'champ', 'badge', 'hidroxido de cobre'],
@@ -382,6 +457,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Corteva / Nufarm',
     carenciaDias: 14,
     reingresoHoras: 24,
+    dosisSugerida: '1.5 - 2.5 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['nordox', 'nordox 75', 'nordox super', 'oxido cuproso'],
@@ -390,6 +467,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Nordox / Anasac',
     carenciaDias: 14,
     reingresoHoras: 24,
+    dosisSugerida: '1.0 - 2.0 kg/ha (150 - 250 g/hL)',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['caldo bordeles', 'bordeles', 'cuprocaffaro', 'bordeaux'],
@@ -397,6 +476,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'fungicida_bactericida',
     carenciaDias: 14,
     reingresoHoras: 24,
+    dosisSugerida: '4.0 - 6.0 kg/ha (500 g/hL)',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['kasumin', 'kasugamicina', 'kasumin 2l'],
@@ -405,11 +486,15 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Arysta / UPL',
     carenciaDias: 21,
     reingresoHoras: 12,
+    dosisSugerida: '1.5 - 2.0 L/ha (150 - 200 cc/hL)',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['problatt', 'bactrione', 'cobre sistemico'],
     ingredienteActivo: 'Complejo Orgánico de Cobre + Extractos Vegetales',
     categoria: 'bactericida',
+    dosisSugerida: '2.0 - 3.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['alexin', 'alexin 95', 'fosfito de potasio', 'fosfito potasico', 'phosgard', 'nutriphite', 'nutri-phite', 'agri-fos', 'k-phite'],
@@ -434,6 +519,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Syngenta',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '50 - 100 g/ha',
+    unidadSugerida: 'gramos',
   },
   {
     aliases: ['vacciplant', 'laminarina'],
@@ -442,6 +529,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'UPL / Arysta',
     carenciaDias: 0,
     reingresoHoras: 4,
+    dosisSugerida: '1.0 - 1.5 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['quitosano', 'chitosan', 'biorend'],
@@ -449,6 +538,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'elicitor_psa',
     carenciaDias: 0,
     reingresoHoras: 4,
+    dosisSugerida: '2.0 - 3.0 L/ha',
+    unidadSugerida: 'Litros',
   },
 
   // ================= INSECTICIDAS & ACARICIDAS =================
@@ -459,6 +550,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Bayer',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '0.4 - 0.5 L/ha (40 cc/hL)',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['oberon', 'spiromesifen'],
@@ -467,6 +560,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Bayer',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '0.5 - 0.6 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['abamectina', 'vertimec', 'vermitec', 'abamex', 'acaramik', 'fast', 'dynamec'],
@@ -475,6 +570,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Syngenta / Anasac',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '0.5 - 1.0 L/ha (50 - 75 cc/hL)',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['zoom', 'etoxazol'],
@@ -483,6 +580,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Sumitomo / Valent',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '0.35 - 0.5 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['ortus', 'fenpiroximato'],
@@ -491,6 +590,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Nichino / Anasac',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '0.8 - 1.2 L/ha (80 - 100 cc/hL)',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['danitol', 'fenpropatrin'],
@@ -498,6 +599,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'acaricida',
     carenciaDias: 14,
     reingresoHoras: 24,
+    dosisSugerida: '0.5 - 0.8 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['movento', 'spirotetramat'],
@@ -506,6 +609,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Bayer',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '0.75 - 1.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['coragen', 'clorantraniliprol', 'altacor'],
@@ -514,6 +619,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'FMC',
     carenciaDias: 14,
     reingresoHoras: 4,
+    dosisSugerida: '0.15 - 0.25 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['delegate', 'spinetoram', 'radiant'],
@@ -522,6 +629,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Corteva',
     carenciaDias: 7,
     reingresoHoras: 4,
+    dosisSugerida: '0.2 - 0.3 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['success', 'entrust', 'spinosad'],
@@ -530,6 +639,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Corteva',
     carenciaDias: 7,
     reingresoHoras: 4,
+    dosisSugerida: '0.15 - 0.3 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['karate', 'karate zeon', 'lambda cihalotrina', 'lambdacihalotrina', 'zero'],
@@ -538,6 +649,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Syngenta',
     carenciaDias: 14,
     reingresoHoras: 24,
+    dosisSugerida: '0.2 - 0.3 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['engeo'],
@@ -546,6 +659,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Syngenta',
     carenciaDias: 21,
     reingresoHoras: 24,
+    dosisSugerida: '0.2 - 0.3 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['calypso', 'thiacloprid'],
@@ -554,6 +669,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Bayer',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '0.2 - 0.3 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['confidor', 'imidacloprid', 'punto', 'gaucho'],
@@ -562,6 +679,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Bayer',
     carenciaDias: 21,
     reingresoHoras: 12,
+    dosisSugerida: '0.3 - 0.5 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['mospilan', 'acetamiprid', 'rescate'],
@@ -570,6 +689,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Anasac / Summit Agro',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '0.25 - 0.4 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['sivanto', 'flupyradifurona'],
@@ -578,6 +699,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Bayer',
     carenciaDias: 7,
     reingresoHoras: 4,
+    dosisSugerida: '0.5 - 0.75 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['actara', 'thiamethoxam'],
@@ -586,6 +709,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Syngenta',
     carenciaDias: 21,
     reingresoHoras: 12,
+    dosisSugerida: '0.2 - 0.4 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['proclaim', 'benzoato de emamectina', 'emamectina'],
@@ -594,6 +719,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Syngenta',
     carenciaDias: 7,
     reingresoHoras: 12,
+    dosisSugerida: '0.2 - 0.3 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['dipel', 'bacillus thuringiensis', 'thuricide', 'javeln', 'xentari'],
@@ -602,6 +729,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Valent / Sumitomo',
     carenciaDias: 0,
     reingresoHoras: 4,
+    dosisSugerida: '0.5 - 1.0 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['aceite agricola', 'aceite mineral', 'citroliv', 'sunspray', 'triunfo', 'aceite parafinico'],
@@ -609,6 +738,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'insecticida',
     carenciaDias: 1,
     reingresoHoras: 12,
+    dosisSugerida: '1.0 - 2.0 L/100 L agua (1% - 2%)',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['applaud', 'buprofezin'],
@@ -617,6 +748,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Nichino / Anasac',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '0.8 - 1.2 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['admiral', 'pyriproxyfen'],
@@ -625,6 +758,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Sumitomo / Valent',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '0.5 - 0.75 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['lorsban', 'clorpirifos', 'pirinex', 'clorpirifos metil'],
@@ -632,6 +767,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'insecticida',
     carenciaDias: 21,
     reingresoHoras: 24,
+    dosisSugerida: '1.0 - 1.5 L/ha (Prohibido SAG)',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['decis', 'deltametrina'],
@@ -640,6 +777,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Bayer',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '0.25 - 0.5 L/ha',
+    unidadSugerida: 'Litros',
   },
 
   // ================= HERBICIDAS =================
@@ -650,6 +789,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Bayer / Syngenta / Anasac',
     carenciaDias: 7,
     reingresoHoras: 12,
+    dosisSugerida: '2.0 - 4.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['gramoxone', 'paraquat', 'cerillo', 'parakill'],
@@ -658,6 +799,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Syngenta',
     carenciaDias: 7,
     reingresoHoras: 24,
+    dosisSugerida: '1.5 - 3.0 L/ha (Prohibido SAG)',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['basta', 'glufosinato', 'liberty', 'finale', 'ignite'],
@@ -666,6 +809,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'BASF / Bayer',
     carenciaDias: 7,
     reingresoHoras: 12,
+    dosisSugerida: '2.0 - 3.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['alion', 'indaziflam', 'esplanade'],
@@ -674,6 +819,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Bayer',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '0.1 - 0.15 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['goal', 'oxifluorfen', 'oxyfluorfen', 'galigan', 'kobe'],
@@ -682,6 +829,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Corteva / Adama',
     carenciaDias: 14,
     reingresoHoras: 24,
+    dosisSugerida: '1.0 - 2.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['simazina', 'gesatop', 'simazin'],
@@ -690,6 +839,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Syngenta / Adama',
     carenciaDias: 30,
     reingresoHoras: 12,
+    dosisSugerida: '2.0 - 4.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['shark', 'spotlight', 'carfentrazone', 'aurora'],
@@ -698,6 +849,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'FMC',
     carenciaDias: 7,
     reingresoHoras: 12,
+    dosisSugerida: '0.05 - 0.1 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['pledge', 'flumioxazin', 'sumisoya'],
@@ -706,6 +859,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Sumitomo / Valent',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '0.15 - 0.3 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['select', 'cletodim', 'centurion'],
@@ -714,6 +869,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'UPL / Arysta',
     carenciaDias: 14,
     reingresoHoras: 24,
+    dosisSugerida: '0.5 - 1.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['h1 super', 'galant', 'haloxifop', 'verdict'],
@@ -722,6 +879,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Corteva / Anasac',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '0.5 - 1.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['prowl', 'stomp', 'pendimetalina', 'pendimethalin'],
@@ -730,6 +889,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'BASF',
     carenciaDias: 30,
     reingresoHoras: 24,
+    dosisSugerida: '2.5 - 4.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['mcpa', 'hierbax'],
@@ -737,6 +898,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'herbicida',
     carenciaDias: 14,
     reingresoHoras: 48,
+    dosisSugerida: '1.0 - 1.5 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['2,4-d', '2 4 d', 'amina', 'esteron'],
@@ -744,6 +907,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'herbicida',
     carenciaDias: 14,
     reingresoHoras: 48,
+    dosisSugerida: '1.0 - 1.5 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['diuron', 'karmex'],
@@ -751,6 +916,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'herbicida',
     carenciaDias: 30,
     reingresoHoras: 12,
+    dosisSugerida: '1.5 - 3.0 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['heat', 'saflufenacil'],
@@ -759,6 +926,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'BASF',
     carenciaDias: 14,
     reingresoHoras: 12,
+    dosisSugerida: '35 - 70 g/ha',
+    unidadSugerida: 'gramos',
   },
 
   // ================= FITORREGULADORES & ROMPEDORES DE DORMANCIA =================
@@ -769,6 +938,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'AlzChem / Bayer / Anasac',
     carenciaDias: 90,
     reingresoHoras: 48,
+    dosisSugerida: '2.0 - 3.0 L/100 L agua (2% - 3%)',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['erger', 'erger g', 'activ erger'],
@@ -809,6 +980,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'AlzChem / Anasac',
     carenciaDias: 0,
     reingresoHoras: 4,
+    dosisSugerida: '0.5 - 1.0 L/ha (50 - 100 cc/hL)',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['progibb', 'giberelico', 'acido giberelico', 'ga3', 'gibb', 'activol'],
@@ -817,6 +990,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Valent / Sumitomo',
     carenciaDias: 0,
     reingresoHoras: 4,
+    dosisSugerida: '20 - 50 g/ha',
+    unidadSugerida: 'gramos',
   },
   {
     aliases: ['promalin', 'perlan', 'maxcel'],
@@ -825,6 +1000,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Valent / Fine Agrochemicals',
     carenciaDias: 0,
     reingresoHoras: 12,
+    dosisSugerida: '0.5 - 1.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['benefit', 'benefit pz'],
@@ -845,6 +1022,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Bayer',
     carenciaDias: 7,
     reingresoHoras: 48,
+    dosisSugerida: '0.5 - 1.0 L/ha',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['ana', 'acido naftalenacetico', 'fruitone'],
@@ -852,6 +1031,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'fitorregulador',
     carenciaDias: 7,
     reingresoHoras: 12,
+    dosisSugerida: '20 - 40 g/ha (10 - 20 ppm)',
   },
 
   // ================= COADYUVANTES =================
@@ -862,6 +1042,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Evonik / BASF',
     carenciaDias: 0,
     reingresoHoras: 4,
+    dosisSugerida: '25 - 50 cc/100 L agua',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['silwet', 'silwet l-77'],
@@ -870,6 +1052,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'UPL / Momentive',
     carenciaDias: 0,
     reingresoHoras: 4,
+    dosisSugerida: '25 - 50 cc/100 L agua',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['agral', 'agral 90'],
@@ -878,6 +1062,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Syngenta',
     carenciaDias: 0,
     reingresoHoras: 4,
+    dosisSugerida: '50 - 100 cc/100 L agua',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['inex-a', 'inex a', 'inex'],
@@ -886,6 +1072,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Cosmocel',
     carenciaDias: 0,
     reingresoHoras: 4,
+    dosisSugerida: '50 - 100 cc/100 L agua',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['li-700', 'li 700'],
@@ -894,6 +1082,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fabricante: 'Loveland / Anasac',
     carenciaDias: 0,
     reingresoHoras: 4,
+    dosisSugerida: '100 - 250 cc/100 L agua',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['nu-film', 'nu film', 'pinolene'],
@@ -901,6 +1091,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'coadyuvante',
     carenciaDias: 0,
     reingresoHoras: 4,
+    dosisSugerida: '50 - 100 cc/100 L agua',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['bond', 'tactil', 'lander', 'surfactante', 'acidificante'],
@@ -908,6 +1100,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'coadyuvante',
     carenciaDias: 0,
     reingresoHoras: 4,
+    dosisSugerida: '50 - 150 cc/100 L agua',
+    unidadSugerida: 'Litros',
   },
 
   // ================= BIOESTIMULANTES KIWI CHILE (FUERA DE LISTADO PLAGUICIDAS SAG) =================
@@ -1918,6 +2112,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fuenteCatalogo: 'kiwi_no_sag',
     autorizadoKiwi: true,
     estadoAutorizacionKiwi: 'exento',
+    dosisSugerida: '500 - 1500 kg/ha',
     unidadSugerida: 'Kg',
   },
   {
@@ -1930,6 +2125,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fuenteCatalogo: 'kiwi_no_sag',
     autorizadoKiwi: true,
     estadoAutorizacionKiwi: 'exento',
+    dosisSugerida: '500 - 1500 kg/ha',
     unidadSugerida: 'Kg',
   },
   {
@@ -1942,6 +2138,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fuenteCatalogo: 'kiwi_no_sag',
     autorizadoKiwi: true,
     estadoAutorizacionKiwi: 'exento',
+    dosisSugerida: '500 - 1200 kg/ha',
     unidadSugerida: 'Kg',
   },
   {
@@ -1950,6 +2147,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'enmienda',
     carenciaDias: 0,
     reingresoHoras: 0,
+    dosisSugerida: '150 - 400 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['acido humico', 'acidos humicos', 'humic', 'leonardita', 'powhumus', 'humita', 'blackjak'],
@@ -1961,6 +2160,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fuenteCatalogo: 'kiwi_no_sag',
     autorizadoKiwi: true,
     estadoAutorizacionKiwi: 'exento',
+    dosisSugerida: '2.0 - 5.0 kg/ha (fertirriego)',
     unidadSugerida: 'Kg',
   },
   {
@@ -1969,6 +2169,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     categoria: 'enmienda',
     carenciaDias: 0,
     reingresoHoras: 0,
+    dosisSugerida: '5 - 15 ton/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['surround', 'surround wp', 'caolin', 'kaolin', 'pantalla solar caolin'],
@@ -2016,6 +2218,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fuenteCatalogo: 'kiwi_no_sag',
     autorizadoKiwi: true,
     estadoAutorizacionKiwi: 'exento',
+    dosisSugerida: '50 - 80 kg/ha',
     unidadSugerida: 'Kg',
   },
   {
@@ -2030,6 +2233,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fuenteCatalogo: 'kiwi_no_sag',
     autorizadoKiwi: true,
     estadoAutorizacionKiwi: 'exento',
+    dosisSugerida: '30 - 60 kg/ha',
     unidadSugerida: 'Kg',
   },
   {
@@ -2037,12 +2241,16 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     ingredienteActivo: 'Urea Agrícola (N 46%)',
     composicionFertilizante: '46-0-0 (46% Nitrógeno Ureico)',
     categoria: 'fertilizante',
+    dosisSugerida: '40 - 80 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['sulfato de amonio', 'sam'],
     ingredienteActivo: 'Sulfato de Amonio (21-0-0 + 24S)',
     composicionFertilizante: '21-0-0 + 24 S (21% N-NH4 + 24% S)',
     categoria: 'fertilizante',
+    dosisSugerida: '50 - 100 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['map', 'fosfato monoamonico', 'ultrasol map', 'krista map'],
@@ -2050,12 +2258,16 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     composicionFertilizante: '12-61-0 (12% N-NH4 + 61% P2O5)',
     categoria: 'fertilizante',
     fabricante: 'SQM / Yara',
+    dosisSugerida: '20 - 40 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['dap', 'fosfato diamonico'],
     ingredienteActivo: 'Fosfato Diamónico Granulado (18-46-0)',
     composicionFertilizante: '18-46-0 (18% N + 46% P2O5)',
     categoria: 'fertilizante',
+    dosisSugerida: '50 - 100 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['sulfato de potasio', 'sop', 'ultrasol sop', 'krista sop'],
@@ -2069,6 +2281,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fuenteCatalogo: 'kiwi_no_sag',
     autorizadoKiwi: true,
     estadoAutorizacionKiwi: 'exento',
+    dosisSugerida: '40 - 60 kg/ha',
     unidadSugerida: 'Kg',
   },
   {
@@ -2076,6 +2289,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     ingredienteActivo: 'Cloruro de Potasio (0-0-60)',
     composicionFertilizante: '0-0-60 (60% K2O)',
     categoria: 'fertilizante',
+    dosisSugerida: '50 - 100 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['nitrato de magnesio', 'magnisal', 'krista mg'],
@@ -2089,6 +2304,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fuenteCatalogo: 'kiwi_no_sag',
     autorizadoKiwi: true,
     estadoAutorizacionKiwi: 'exento',
+    dosisSugerida: '25 - 50 kg/ha',
     unidadSugerida: 'Kg',
   },
   {
@@ -2102,6 +2318,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fuenteCatalogo: 'kiwi_no_sag',
     autorizadoKiwi: true,
     estadoAutorizacionKiwi: 'exento',
+    dosisSugerida: '30 - 60 kg/ha',
     unidadSugerida: 'Kg',
   },
   {
@@ -2130,6 +2347,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fuenteCatalogo: 'kiwi_no_sag',
     autorizadoKiwi: true,
     estadoAutorizacionKiwi: 'exento',
+    dosisSugerida: '1.0 - 2.0 kg/ha foliar (5 - 10 kg/ha riego)',
     unidadSugerida: 'Kg',
   },
   {
@@ -2143,6 +2361,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fuenteCatalogo: 'kiwi_no_sag',
     autorizadoKiwi: true,
     estadoAutorizacionKiwi: 'exento',
+    dosisSugerida: '1.0 - 2.0 kg/ha',
     unidadSugerida: 'Kg',
   },
   {
@@ -2157,6 +2376,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     fuenteCatalogo: 'kiwi_no_sag',
     autorizadoKiwi: true,
     estadoAutorizacionKiwi: 'exento',
+    dosisSugerida: '5 - 15 kg/ha (fertirriego)',
     unidadSugerida: 'Kg',
   },
   {
@@ -2164,30 +2384,40 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     ingredienteActivo: 'NPK Completo Balanceado + Microelementos Quelatados',
     composicionFertilizante: '18-18-18 + 2 MgO + B, Cu, Fe, Mn, Mo, Zn',
     categoria: 'fertilizante',
+    dosisSugerida: '20 - 40 kg/ha',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['basacote', 'osmocote', 'multicote'],
     ingredienteActivo: 'NPK de Liberación Controlada Recubierto + Microelementos',
     composicionFertilizante: '16-8-12 + 2 MgO + Microelementos',
     categoria: 'fertilizante',
+    dosisSugerida: '40 - 80 g/planta',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: ['acido fosforico'],
     ingredienteActivo: 'Ácido Fosfórico Agrícola 75% - 85% (P2O5 54-61%)',
     composicionFertilizante: '0-54-0 / 0-61-0 (Fertirriego + Acidificante)',
     categoria: 'fertilizante',
+    dosisSugerida: '10 - 25 L/ha (fertirriego)',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['acido nitrico'],
     ingredienteActivo: 'Ácido Nítrico Agrícola 55% - 62% (N 12-13%)',
     composicionFertilizante: '12-0-0 (Fertirriego + Acidificante)',
     categoria: 'fertilizante',
+    dosisSugerida: '10 - 20 L/ha (fertirriego)',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['nitromag', 'nitromix', 'amoniaco', 'nitrato de amonio', 'nitram', 'can 27'],
     ingredienteActivo: 'Nitrato de Amonio Calcáreo (27-0-0 + 6 CaO)',
     composicionFertilizante: '27-0-0 (13.5% N-NO3 + 13.5% N-NH4) + CaO',
     categoria: 'fertilizante',
+    dosisSugerida: '60 - 120 kg/ha',
+    unidadSugerida: 'Kg',
   },
   // Desinfectantes y Sanitizantes Agrícolas (herramientas de poda Psa, equipos, cajas y packing)
   {
@@ -2223,6 +2453,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     estadoAutorizacionKiwi: 'autorizado',
     autorizadoKiwiDetalle:
       'Pasta sellante protectora de heridas de poda recomendada en kiwis para prevenir ingreso de Psa y hongos de madera.',
+    dosisSugerida: 'Aplicación directa con brocha en corte',
+    unidadSugerida: 'Kg',
   },
   {
     aliases: [
@@ -2304,6 +2536,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     autorizadoKiwiDetalle:
       'Desinfectante agrícola para herramientas de poda, agua de lavado, bins y maquinaria en huerto de kiwi.',
     fuenteCatalogo: 'kiwi_no_sag',
+    dosisSugerida: '2 - 5 ml/L agua (100 - 200 ppm)',
     unidadSugerida: 'Litros',
   },
   {
@@ -2333,6 +2566,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     autorizadoKiwiDetalle:
       'Desinfectante oxidante de amplio espectro para bioseguridad Psa en herramientas, pediluvios y líneas de agua (0 días carencia).',
     fuenteCatalogo: 'kiwi_no_sag',
+    dosisSugerida: '1 - 3 ml/L agua',
     unidadSugerida: 'Litros',
   },
   {
@@ -2345,6 +2579,8 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     estadoAutorizacionKiwi: 'revisar_etiqueta',
     autorizadoKiwiDetalle:
       'Bactericida/desinfectante de origen cítrico; confirmar etiqueta oficial SAG vigente para aplicación en Kiwi.',
+    dosisSugerida: '1.0 - 2.0 L/ha (150 - 200 cc/hL)',
+    unidadSugerida: 'Litros',
   },
   {
     aliases: ['sporekill', 'didecil dimetil amonio'],
@@ -2358,6 +2594,7 @@ export const CATALOGO_AGROQUIMICOS_CHILE: AgroquimicoCatalogEntry[] = [
     autorizadoKiwiDetalle:
       'Desinfectante agrícola para herramientas de poda, cajas e instalaciones de huerto/packing de kiwi.',
     fuenteCatalogo: 'kiwi_no_sag',
+    dosisSugerida: '1 - 2 ml/L agua',
     unidadSugerida: 'Litros',
   },
 ];
@@ -2474,6 +2711,13 @@ export function lookupCatalogoAgroquimico(
           item.numeroRegistroSAG && item.numeroRegistroSAG !== 'N/A'
             ? item.numeroRegistroSAG
             : undefined,
+        dosisSugerida: !isGenericLegacyDosis(item.dosisRecomendadaHa)
+          ? item.dosisRecomendadaHa?.trim()
+          : lookupDosisRecomendadaChile(
+              item.nombreComercial,
+              ing || comp,
+              item.categoriaFito || item.categoria
+            ),
         carenciaDias:
           typeof item.periodoCarenciaDias === 'number' ? item.periodoCarenciaDias : undefined,
         reingresoHoras:
@@ -2508,6 +2752,14 @@ export function lookupCatalogoAgroquimico(
           composicionFertilizante: entry.composicionFertilizante,
           categoriaSugerida: entry.categoria,
           fabricanteSugerido: entry.fabricante,
+          dosisSugerida:
+            entry.dosisSugerida ??
+            lookupDosisRecomendadaChile(
+              nombreComercial,
+              entry.ingredienteActivo,
+              entry.categoria
+            ),
+          unidadSugerida: entry.unidadSugerida,
           carenciaDias: entry.carenciaDias ?? (entry.categoria === 'fertilizante' ? 0 : undefined),
           reingresoHoras:
             entry.reingresoHoras ?? (entry.categoria === 'fertilizante' ? 0 : undefined),
@@ -2557,6 +2809,14 @@ export function lookupCatalogoAgroquimico(
       composicionFertilizante: bestEntry.composicionFertilizante,
       categoriaSugerida: bestEntry.categoria,
       fabricanteSugerido: bestEntry.fabricante,
+      dosisSugerida:
+        bestEntry.dosisSugerida ??
+        lookupDosisRecomendadaChile(
+          nombreComercial,
+          bestEntry.ingredienteActivo,
+          bestEntry.categoria
+        ),
+      unidadSugerida: bestEntry.unidadSugerida,
       carenciaDias:
         bestEntry.carenciaDias ?? (bestEntry.categoria === 'fertilizante' ? 0 : undefined),
       reingresoHoras:
@@ -2611,6 +2871,14 @@ export function lookupCatalogoAgroquimico(
         composicionFertilizante: fuzzyEntry.composicionFertilizante,
         categoriaSugerida: fuzzyEntry.categoria,
         fabricanteSugerido: fuzzyEntry.fabricante,
+        dosisSugerida:
+          fuzzyEntry.dosisSugerida ??
+          lookupDosisRecomendadaChile(
+            nombreComercial,
+            fuzzyEntry.ingredienteActivo,
+            fuzzyEntry.categoria
+          ),
+        unidadSugerida: fuzzyEntry.unidadSugerida,
         carenciaDias:
           fuzzyEntry.carenciaDias ?? (fuzzyEntry.categoria === 'fertilizante' ? 0 : undefined),
         reingresoHoras:
@@ -2689,6 +2957,119 @@ export function lookupCarenciaPorTexto(
   return {};
 }
 
+const SUBSTANCE_DOSIS_RULES: Array<{
+  keywords: string[];
+  dosisSugerida: string;
+}> = [
+  { keywords: ['ciprodinil', 'fludioxonil', 'cyprodinil'], dosisSugerida: '0.8 - 1.0 kg/ha' },
+  { keywords: ['fluopyram'], dosisSugerida: '0.8 - 1.2 L/ha' },
+  { keywords: ['pirimetanil', 'pyrimethanil'], dosisSugerida: '1.5 - 2.0 L/ha' },
+  { keywords: ['fenhexamid', 'fenhexamida'], dosisSugerida: '1.0 - 1.5 kg/ha' },
+  { keywords: ['boscalid'], dosisSugerida: '0.8 - 1.2 kg/ha' },
+  { keywords: ['piraclostrobin', 'pyraclostrobin'], dosisSugerida: '0.4 - 0.6 L/ha' },
+  { keywords: ['trifloxistrobin', 'trifloxystrobin'], dosisSugerida: '0.15 - 0.2 kg/ha' },
+  { keywords: ['kresoxim'], dosisSugerida: '0.2 - 0.3 L/ha' },
+  { keywords: ['fenpirazamina'], dosisSugerida: '0.8 - 1.2 kg/ha' },
+  { keywords: ['isofetamida'], dosisSugerida: '0.8 - 1.2 L/ha' },
+  { keywords: ['pidiflumetofen'], dosisSugerida: '0.4 - 0.6 L/ha' },
+  { keywords: ['captan'], dosisSugerida: '2.0 - 3.0 kg/ha' },
+  { keywords: ['iprodiona', 'iprodione'], dosisSugerida: '1.0 - 1.5 kg/ha' },
+  { keywords: ['clorotalonil', 'clorotalonilo'], dosisSugerida: '2.0 - 3.0 L/ha' },
+  { keywords: ['ziram', 'thiram', 'tiram', 'mancozeb', 'metiram', 'propineb', 'metalaxil'], dosisSugerida: '2.0 - 3.0 kg/ha' },
+  { keywords: ['difenoconazol', 'penconazol', 'miclobutanil'], dosisSugerida: '0.2 - 0.4 L/ha' },
+  { keywords: ['tebuconazol', 'tebuconazole'], dosisSugerida: '0.5 - 0.75 L/ha' },
+  { keywords: ['fosetil'], dosisSugerida: '2.5 - 3.0 kg/ha' },
+  { keywords: ['azufre'], dosisSugerida: '3.0 - 5.0 kg/ha' },
+  { keywords: ['hidroxido de cobre'], dosisSugerida: '1.5 - 2.5 kg/ha' },
+  { keywords: ['oxido cuproso'], dosisSugerida: '1.0 - 2.0 kg/ha (150 - 250 g/hL)' },
+  { keywords: ['oxicloruro de cobre'], dosisSugerida: '2.0 - 3.0 L/ha' },
+  { keywords: ['sulfato de cobre'], dosisSugerida: '1.0 - 2.0 L/ha' },
+  { keywords: ['cuprocalcico', 'caldo bordeles'], dosisSugerida: '4.0 - 6.0 kg/ha' },
+  { keywords: ['kasugamicina'], dosisSugerida: '1.5 - 2.0 L/ha (150 - 200 cc/hL)' },
+  { keywords: ['oxitetraciclina', 'estreptomicina'], dosisSugerida: '0.6 - 1.0 kg/ha (80 - 120 g/hL)' },
+  { keywords: ['acibenzolar'], dosisSugerida: '50 - 100 g/ha' },
+  { keywords: ['laminarina'], dosisSugerida: '1.0 - 1.5 L/ha' },
+  { keywords: ['quitosano', 'chitosan'], dosisSugerida: '2.0 - 3.0 L/ha' },
+  { keywords: ['aureobasidium'], dosisSugerida: '0.4 - 1.0 kg/ha' },
+  { keywords: ['bacillus subtilis', 'bacillus velezensis'], dosisSugerida: '2.0 - 4.0 L/ha' },
+  { keywords: ['trichoderma'], dosisSugerida: '1.0 - 2.0 L/ha' },
+  { keywords: ['abamectina'], dosisSugerida: '0.5 - 1.0 L/ha (50 - 75 cc/hL)' },
+  { keywords: ['espirodiclofen', 'spirodiclofen'], dosisSugerida: '0.4 - 0.5 L/ha (40 cc/hL)' },
+  { keywords: ['spiromesifen', 'espiromesifeno', 'etoxazol'], dosisSugerida: '0.4 - 0.6 L/ha' },
+  { keywords: ['fenpiroximato'], dosisSugerida: '0.8 - 1.2 L/ha (80 - 100 cc/hL)' },
+  { keywords: ['spirotetramat', 'espirotetramat'], dosisSugerida: '0.75 - 1.0 L/ha' },
+  { keywords: ['clorantraniliprol'], dosisSugerida: '0.15 - 0.25 L/ha' },
+  { keywords: ['spinetoram', 'spinosad'], dosisSugerida: '0.15 - 0.3 kg/ha' },
+  { keywords: ['emamectina', 'acetamiprid', 'thiamethoxam', 'tiametoxam', 'lambda cihalotrina', 'lambdacihalotrina', 'deltametrina'], dosisSugerida: '0.2 - 0.35 L/ha' },
+  { keywords: ['imidacloprid', 'tiacloprid', 'thiacloprid'], dosisSugerida: '0.25 - 0.5 L/ha' },
+  { keywords: ['flupyradifurona', 'piriproxifen'], dosisSugerida: '0.5 - 0.75 L/ha' },
+  { keywords: ['bacillus thuringiensis'], dosisSugerida: '0.5 - 1.0 kg/ha' },
+  { keywords: ['aceite mineral', 'aceite parafinico'], dosisSugerida: '1.0 - 2.0 L/100 L agua (1% - 2%)' },
+  { keywords: ['glifosato'], dosisSugerida: '2.0 - 4.0 L/ha' },
+  { keywords: ['glufosinato'], dosisSugerida: '2.0 - 3.0 L/ha' },
+  { keywords: ['oxyfluorfen', 'oxifluorfen', 'cletodim', 'haloxifop'], dosisSugerida: '0.75 - 1.5 L/ha' },
+  { keywords: ['indaziflam'], dosisSugerida: '0.1 - 0.15 L/ha' },
+  { keywords: ['saflufenacil'], dosisSugerida: '35 - 70 g/ha' },
+  { keywords: ['pendimetalina'], dosisSugerida: '2.5 - 4.0 L/ha' },
+  { keywords: ['cianamida'], dosisSugerida: '2.0 - 3.0 L/100 L agua (2% - 3%)' },
+  { keywords: ['forclorfenuron', 'cppu'], dosisSugerida: '0.5 - 1.0 L/ha (50 - 100 cc/hL)' },
+  { keywords: ['giberelico', 'giberelinas'], dosisSugerida: '20 - 50 g/ha' },
+  { keywords: ['ecklonia', 'ascophyllum', 'durvillaea', 'aminoacidos', 'glicina betaina'], dosisSugerida: '2.0 - 3.0 L/ha' },
+  { keywords: ['nitrato de calcio'], dosisSugerida: '50 - 80 kg/ha' },
+  { keywords: ['nitrato de potasio', 'sulfato de potasio'], dosisSugerida: '40 - 60 kg/ha' },
+  { keywords: ['permanganato'], dosisSugerida: '1 - 2 g/L agua' },
+  { keywords: ['amonio cuaternario', 'benzalconio', 'peracetico', 'dioxido de cloro', 'hipoclorito'], dosisSugerida: '1 - 4 ml/L agua' },
+  { keywords: ['pasta poda', 'podastik', 'podasell', 'lacapoda', 'sellante'], dosisSugerida: 'Aplicación directa con brocha en corte' },
+];
+
+export function isGenericLegacyDosis(dosis?: string): boolean {
+  const clean = (dosis || '').trim().toLowerCase();
+  return !clean || clean === '1.0 kg/ha' || clean === '1 kg/ha' || clean === 'por definir' || clean === 'n/a';
+}
+
+export function lookupDosisRecomendadaChile(
+  nombreComercial: string,
+  ingredienteActivo = '',
+  categoria?: string
+): string | undefined {
+  const catMatch = lookupCatalogoAgroquimico(nombreComercial, categoria, []);
+  if (catMatch?.dosisSugerida) {
+    return catMatch.dosisSugerida;
+  }
+
+  const norm = normalizeText(`${nombreComercial} ${ingredienteActivo}`);
+  if (norm) {
+    for (const rule of SUBSTANCE_DOSIS_RULES) {
+      if (rule.keywords.some((kw) => norm.includes(kw))) {
+        return rule.dosisSugerida;
+      }
+    }
+  }
+
+  if (categoria === 'desinfectante') return '1 - 4 ml/L agua (herramientas y equipos)';
+  if (categoria === 'protector_poda') return 'Aplicación directa con brocha en corte';
+  if (categoria === 'coadyuvante') return '25 - 100 cc/100 L agua';
+  if (categoria === 'bioestimulante') return '1.5 - 3.0 L/ha';
+  if (categoria === 'enmienda') return 'Según análisis de suelo / etiqueta';
+  return undefined;
+}
+
+export function normalizeUbicacionBodegaFito(ubicacion?: string): string {
+  const raw = (ubicacion || '').trim();
+  if (!raw) return 'Bodega Fitosanitaria';
+  const norm = normalizeText(raw);
+  if (
+    norm.startsWith('bodega quimicos sag') ||
+    norm === 'bodega quimicos' ||
+    norm === 'bodega fertilizantes' ||
+    norm.startsWith('bodega fertilizantes ') ||
+    norm === 'bodega general'
+  ) {
+    return 'Bodega Fitosanitaria';
+  }
+  return raw;
+}
+
 export async function lookupIngredienteViaApi(
   nombreComercial: string,
   categoria?: string,
@@ -2741,6 +3122,7 @@ export async function lookupIngredienteViaApi(
         autorizadoKiwiDetalle: data.autorizadoKiwiDetalle
           ? String(data.autorizadoKiwiDetalle).trim()
           : undefined,
+        dosisSugerida: data.dosisSugerida ? String(data.dosisSugerida).trim() : undefined,
         fuente,
       };
     }
@@ -3407,6 +3789,30 @@ export function enrichRecordsOfflineDeterministic(
       }
     }
 
+    // Recalcular dosis recomendada cuando falte o tenga el valor genérico antiguo '1.0 kg/ha'
+    const dosisSugeridaCatalogo =
+      match?.dosisSugerida ||
+      lookupDosisRecomendadaChile(
+        next.nombreComercial,
+        next.ingredienteActivo || next.composicionFertilizante || '',
+        next.categoriaFito || next.categoria
+      );
+    if (
+      dosisSugeridaCatalogo &&
+      isGenericLegacyDosis(next.dosisRecomendadaHa) &&
+      next.dosisRecomendadaHa?.trim() !== dosisSugeridaCatalogo
+    ) {
+      next.dosisRecomendadaHa = dosisSugeridaCatalogo;
+      changed = true;
+    }
+
+    // Normalizar ubicación heredada a "Bodega Fitosanitaria"
+    const ubicacionNormalizada = normalizeUbicacionBodegaFito(next.ubicacionBodega);
+    if (next.ubicacionBodega !== ubicacionNormalizada) {
+      next.ubicacionBodega = ubicacionNormalizada;
+      changed = true;
+    }
+
     // Recalcular etiqueta Kiwi automática estricta salvo ajuste manual explícito
     if (!isManualKiwiDetalle(next.autorizadoKiwiDetalle)) {
       const kiwiEval =
@@ -3657,6 +4063,7 @@ interface ServerBatchItemResult {
   autorizadoKiwi?: boolean;
   estadoAutorizacionKiwi?: EstadoAutorizacionKiwi;
   autorizadoKiwiDetalle?: string;
+  dosisSugerida?: string;
   fuente: string;
 }
 
@@ -3840,6 +4247,28 @@ export async function enrichRecordsViaServerBatch(
       next.tiempoReingresoHoras = srv.reingresoHoras;
       changed = true;
     }
+    if (
+      isGenericLegacyDosis(next.dosisRecomendadaHa) &&
+      (srv.dosisSugerida ||
+        lookupDosisRecomendadaChile(
+          next.nombreComercial,
+          next.ingredienteActivo || srv.ingredienteActivo || '',
+          next.categoriaFito || srv.categoriaSugerida
+        ))
+    ) {
+      const nextDosis =
+        srv.dosisSugerida ||
+        lookupDosisRecomendadaChile(
+          next.nombreComercial,
+          next.ingredienteActivo || srv.ingredienteActivo || '',
+          next.categoriaFito || srv.categoriaSugerida
+        );
+      if (nextDosis && next.dosisRecomendadaHa?.trim() !== nextDosis) {
+        next.dosisRecomendadaHa = nextDosis;
+        changed = true;
+      }
+    }
+
     if (
       typeof srv.autorizadoKiwi === 'boolean' &&
       !isManualKiwiDetalle(next.autorizadoKiwiDetalle)

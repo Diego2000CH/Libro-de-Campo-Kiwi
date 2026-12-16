@@ -5,6 +5,7 @@ import {
   type IngredienteLookupResult,
   lookupCarenciaPorTexto,
   lookupCatalogoAgroquimico,
+  lookupDosisRecomendadaChile,
   lookupIngredienteViaApi,
 } from '../utils/agroquimicosCatalogo';
 
@@ -37,6 +38,15 @@ function enrichMatchCarencia(
   );
   return {
     ...match,
+    dosisSugerida:
+      match.dosisSugerida ||
+      localMatch?.dosisSugerida ||
+      lookupDosisRecomendadaChile(
+        nombreComercial,
+        match.ingredienteActivo || match.composicionFertilizante,
+        match.categoriaSugerida || categoria
+      ),
+    unidadSugerida: match.unidadSugerida || localMatch?.unidadSugerida,
     carenciaDias:
       match.carenciaDias ?? localMatch?.carenciaDias ?? bySubstance.carenciaDias,
     reingresoHoras:

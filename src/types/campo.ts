@@ -222,7 +222,8 @@ export type DestinoProducto =
   | 'kiwi' 
   | 'quinta_frutal' 
   | 'vivero' 
-  | 'casa_patronal';
+  | 'casa_patronal'
+  | 'fundo_los_castanos';
 
 export type EstadoFertilizante = 'liquido' | 'granulado';
 export type SolubilidadFertilizante = 'soluble' | 'no_soluble';
@@ -287,7 +288,7 @@ export interface InsumoInventario {
   fechaVencimiento?: string;
   
   // Destino autorizado del producto
-  destinosUso?: DestinoProducto[]; // Kiwi, Quinta Frutal, Vivero, Casa Patronal
+  destinosUso?: DestinoProducto[]; // Kiwi, Quinta Frutal, Vivero, Casa Patronal, Fundo Los Castaños
 
   // Autorización oficial SAG / LMR para cultivo de Kiwi
   autorizadoKiwi?: boolean;
@@ -475,7 +476,7 @@ export interface OrdenTrabajoFitosanitaria {
   fechaEmision: string;
   fechaProgramada: string;
   
-  // Destino de la Aplicación o Entrega: 'kiwi' | 'quinta_frutal' | 'vivero' | 'casa_patronal' | 'general'
+  // Destino de la Aplicación o Entrega: 'kiwi' | 'quinta_frutal' | 'vivero' | 'casa_patronal' | 'fundo_los_castanos' | 'general'
   destinoAplicacion?: DestinoProducto | 'general';
   
   // Si destino === 'kiwi', se seleccionan 1 o más cuarteles

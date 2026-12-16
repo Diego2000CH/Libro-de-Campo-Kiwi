@@ -5,6 +5,7 @@ export interface ServerIngredienteLookupResult {
   composicionFertilizante?: string;
   categoriaSugerida?: string;
   fabricanteSugerido?: string;
+  dosisSugerida?: string;
   carenciaDias?: number;
   reingresoHoras?: number;
   autorizadoKiwi?: boolean;
@@ -302,6 +303,7 @@ Consulta información oficial vigente en Chile (etiqueta SAG en sag.gob.cl o fic
   "composicionFertilizante": "string",
   "categoriaSugerida": "herbicida | fungicida | acaricida | insecticida | coadyuvante | bactericida | bioestimulante | fitorregulador | fungicida_bactericida | elicitor_psa | enmienda | fertilizante | desinfectante | protector_poda | otro_kiwi | ''",
   "fabricanteSugerido": "string",
+  "dosisSugerida": "string (dosis recomendada oficial de etiqueta en Chile, ej. '0.8 - 1.0 kg/ha', '1.5 - 2.0 L/ha', '50 - 100 cc/hL')",
   "carenciaDias": number,
   "reingresoHoras": number,
   "autorizadoKiwi": boolean,
@@ -319,7 +321,8 @@ REGLAS CRÍTICAS ANTI-FALSOS-POSITIVOS (MUY ESTRICTAS):
      c) La etiqueta SAG de este producto comercial solo autoriza otros cultivos (ej. manzano, vides, cerezo, hortalizas, cereales, praderas) y NO incluye kiwi. En "autorizadoKiwiDetalle" indica claramente para qué cultivos sí está autorizado o por qué no aplica en kiwi.
    - Usa "exento" (y "autorizadoKiwi": true) SOLO para fertilizantes minerales o enmiendas nutricionales puras sin plaguicidas restringidos. NUNCA marques coadyuvantes ni bioestimulantes como "exento" automáticamente (para ellos usa "revisar_etiqueta" o "no_autorizado" si contiene nonilfenol).
    - Usa "revisar_etiqueta" (y "autorizadoKiwi": false) si no existe certeza verificable de que el cultivo "Kiwi" figure en su etiqueta SAG vigente en Chile. NUNCA adivines "autorizado" por tratarse de frutales genéricos o productos orgánicos.
-3. Para fertilizantes, coloca la fórmula N-P-K/nutrientes en "composicionFertilizante".`;
+3. Para fertilizantes, coloca la fórmula N-P-K/nutrientes en "composicionFertilizante".
+4. En "dosisSugerida", indica la dosis exacta de etiqueta recomendada para este producto en frutales/kiwi (no uses dosis genéricas por defecto).`;
 
   let rawText = '{}';
   try {
@@ -337,6 +340,7 @@ REGLAS CRÍTICAS ANTI-FALSOS-POSITIVOS (MUY ESTRICTAS):
               composicionFertilizante: { type: Type.STRING },
               categoriaSugerida: { type: Type.STRING },
               fabricanteSugerido: { type: Type.STRING },
+              dosisSugerida: { type: Type.STRING },
               carenciaDias: { type: Type.INTEGER },
               reingresoHoras: { type: Type.INTEGER },
               autorizadoKiwi: { type: Type.BOOLEAN },
@@ -414,6 +418,9 @@ REGLAS CRÍTICAS ANTI-FALSOS-POSITIVOS (MUY ESTRICTAS):
       : undefined,
     fabricanteSugerido: parsed.fabricanteSugerido
       ? String(parsed.fabricanteSugerido).trim()
+      : undefined,
+    dosisSugerida: parsed.dosisSugerida
+      ? String(parsed.dosisSugerida).trim()
       : undefined,
     carenciaDias: Number.isFinite(carenciaNum) && carenciaNum >= 0 ? carenciaNum : undefined,
     reingresoHoras: Number.isFinite(reingresoNum) && reingresoNum >= 0 ? reingresoNum : undefined,

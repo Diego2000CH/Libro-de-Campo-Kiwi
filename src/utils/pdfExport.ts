@@ -25,7 +25,12 @@ import {
   isProductoSinVencimiento,
   resolveFechaElaboracionProducto,
 } from './productDates';
-import { evaluateAutorizacionKiwiPorTexto } from './agroquimicosCatalogo';
+import {
+  evaluateAutorizacionKiwiPorTexto,
+  isGenericLegacyDosis,
+  lookupDosisRecomendadaChile,
+  normalizeUbicacionBodegaFito,
+} from './agroquimicosCatalogo';
 import { calcularETc, resolveClimaKc } from './evapotranspiracion';
 import {
   calcularCargasNebulizador,
@@ -841,6 +846,7 @@ const DESTINO_LABEL: Record<string, string> = {
   quinta_frutal: 'Quinta Frutal',
   vivero: 'Vivero',
   casa_patronal: 'Casa Patronal',
+  fundo_los_castanos: 'Fundo Los Castaños',
   general: 'Infraestructura / General',
 };
 
@@ -949,9 +955,20 @@ function buildBodegaFitoSection(b: ReportBuilder, items: InsumoInventario[]) {
       .map((d) => DESTINO_LABEL[d] || d)
       .join(', ');
 
+    const ubicacionReal = normalizeUbicacionBodegaFito(item.ubicacionBodega);
+    const dosisReal = !isGenericLegacyDosis(item.dosisRecomendadaHa)
+      ? (item.dosisRecomendadaHa || '').trim()
+      : lookupDosisRecomendadaChile(
+          item.nombreComercial,
+          item.ingredienteActivo || item.composicionFertilizante,
+          catKey
+        ) ||
+        (item.dosisRecomendadaHa || '').trim();
+
     const dosisObs = [
-      `${destinosTxt}${item.ubicacionBodega ? ` · ${item.ubicacionBodega}` : ''}`,
-      item.dosisRecomendadaHa ? `Dosis: ${item.dosisRecomendadaHa}` : '',
+      `Ubicación: ${ubicacionReal}`,
+      `Destino: ${destinosTxt}`,
+      dosisReal ? `Dosis rec.: ${dosisReal}` : 'Dosis rec.: Según etiqueta',
       item.consumoHistoricoAcumulado
         ? `Consumo: ${num(item.consumoHistoricoAcumulado, 2)} ${item.unidad}`
         : '',

@@ -71,10 +71,13 @@ import type { EstadoAutorizacionKiwi } from '../types/campo';
 import {
   evaluateAutorizacionKiwiPorTexto,
   fetchSagStatus,
+  isGenericLegacyDosis,
   isManualKiwiDetalle,
   lookupCatalogoAgroquimico,
+  lookupDosisRecomendadaChile,
   MANUAL_KIWI_PREFIX,
   matchesInventorySearch,
+  normalizeUbicacionBodegaFito,
   searchSagOfficialProducts,
   syncSagOfficialRegistry,
   type SagProductoOficial,
@@ -120,7 +123,8 @@ const DESTINOS_CONFIG: { id: DestinoProducto; label: string; icon: string }[] = 
   { id: 'kiwi', label: 'Kiwi Hayward', icon: '🥝' },
   { id: 'quinta_frutal', label: 'Quinta Frutal', icon: '🍎' },
   { id: 'vivero', label: 'Vivero', icon: '🌱' },
-  { id: 'casa_patronal', label: 'Casa Patronal', icon: '🏡' }
+  { id: 'casa_patronal', label: 'Casa Patronal', icon: '🏡' },
+  { id: 'fundo_los_castanos', label: 'Fundo Los Castaños', icon: '🌰' }
 ];
 
 export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
@@ -163,6 +167,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
   const [carenciaAutoDetected, setCarenciaAutoDetected] = useState<boolean>(false);
   const [kiwiManualOverride, setKiwiManualOverride] = useState<boolean>(false);
   const [unidadMinManualOverride, setUnidadMinManualOverride] = useState<boolean>(false);
+  const [dosisManualOverride, setDosisManualOverride] = useState<boolean>(false);
 
   // Registro oficial SAG Chile en vivo
   const [sagStatus, setSagStatus] = useState<SagRegistryStatus | null>(null);
@@ -229,8 +234,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     tieneCarencia: true,
     periodoCarenciaDias: 7,
     tiempoReingresoHoras: 12,
-    dosisRecomendadaHa: '1.0 kg/ha',
-    ubicacionBodega: 'Bodega Químicos SAG - Estante A',
+    dosisRecomendadaHa: '',
+    ubicacionBodega: 'Bodega Fitosanitaria',
     observaciones: '',
     codigoQR: ''
   });
@@ -365,6 +370,14 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
           regClean === 'sag' ||
           regClean === 'sin registro' ||
           regClean === 'n/a';
+        const detectedDosis =
+          match.dosisSugerida ||
+          lookupDosisRecomendadaChile(
+            prev.nombreComercial,
+            isFert ? (detectedComp || prev.composicionFertilizante) : (detectedIng || prev.ingredienteActivo),
+            match.categoriaSugerida || prev.categoriaFito
+          );
+        const canFillDosis = !dosisManualOverride || isGenericLegacyDosis(prev.dosisRecomendadaHa);
         return {
           ...prev,
           ingredienteActivo: isFert ? prev.ingredienteActivo : (detectedIng || prev.ingredienteActivo),
@@ -379,6 +392,9 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
             canFillReg && match.numeroRegistroSAG
               ? match.numeroRegistroSAG
               : prev.numeroRegistroSAG,
+          ...(canFillDosis && detectedDosis
+            ? { dosisRecomendadaHa: detectedDosis }
+            : {}),
           ...(!carenciaManualOverride && typeof match.carenciaDias === 'number'
             ? {
                 tieneCarencia: match.carenciaDias > 0,
@@ -502,6 +518,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     setIngredienteManualOverride(false);
     setCarenciaManualOverride(false);
     setKiwiManualOverride(false);
+    setDosisManualOverride(false);
     setAutoIngredienteSource(isNoSag ? 'catalogo_sag' : 'sag_oficial');
     setShowSagDropdown(false);
     setSagSuggestions([]);
@@ -552,6 +569,13 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       const targetCat = mappedCat || prev.categoriaFito;
       const isFert = targetCat === 'fertilizante';
       const nextUnit = applyCategory && item.unidadSugerida ? item.unidadSugerida : prev.unidad;
+      const resolvedDosis =
+        item.dosisSugerida ||
+        lookupDosisRecomendadaChile(
+          item.nombreComercial,
+          item.ingredienteActivoFormateado || item.composicionFertilizante,
+          targetCat
+        );
       return {
         ...prev,
         nombreComercial: item.nombreComercial,
@@ -565,7 +589,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         estadoAutorizacionKiwi: kiwiFallback.estadoAutorizacionKiwi,
         autorizadoKiwiDetalle: kiwiFallback.autorizadoKiwiDetalle,
         ...(mappedCat ? { categoriaFito: mappedCat } : {}),
-        ...(applyCategory && item.dosisSugerida ? { dosisRecomendadaHa: item.dosisSugerida } : {}),
+        ...(resolvedDosis ? { dosisRecomendadaHa: resolvedDosis } : {}),
         ...(applyCategory && item.unidadSugerida
           ? {
               unidad: nextUnit,
@@ -610,6 +634,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     setCarenciaAutoDetected(false);
     setKiwiManualOverride(false);
     setUnidadMinManualOverride(false);
+    setDosisManualOverride(false);
     resetAutoIngrediente();
     setFormFito({
       nombreComercial: '',
@@ -646,11 +671,11 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       tiempoReingresoHoras: isSinRegistroDefault ? 0 : isSinCarenciaDefault ? 4 : 12,
       dosisRecomendadaHa:
         defaultCat === 'desinfectante'
-          ? '1–2 g/L agua (inmersión tijeras)'
+          ? '1 - 2 g/L agua (inmersión tijeras)'
           : defaultCat === 'protector_poda'
           ? 'Aplicación directa con brocha en corte'
-          : '1.0 kg/ha',
-      ubicacionBodega: 'Bodega Químicos SAG - Estante A',
+          : '',
+      ubicacionBodega: 'Bodega Fitosanitaria',
       observaciones: '',
       codigoQR: ''
     });
@@ -743,6 +768,18 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         ? 4
         : 12;
 
+    const qrDosisInicial =
+      (scanned.dosisRecomendadaHa && !isGenericLegacyDosis(scanned.dosisRecomendadaHa)
+        ? scanned.dosisRecomendadaHa.trim()
+        : '') ||
+      lookupDosisRecomendadaChile(
+        scanned.nombreComercial || '',
+        scanned.ingredienteActivo || scanned.composicionFertilizante,
+        defaultCat
+      ) ||
+      '';
+    setDosisManualOverride(Boolean(qrDosisInicial));
+
     setFormFito({
       nombreComercial: scanned.nombreComercial || '',
       categoriaFito: defaultCat,
@@ -789,8 +826,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       tieneCarencia: carenciaDias > 0,
       periodoCarenciaDias: carenciaDias,
       tiempoReingresoHoras: reingresoHoras,
-      dosisRecomendadaHa: scanned.dosisRecomendadaHa || '1.0 kg/ha',
-      ubicacionBodega: 'Bodega Químicos SAG - Estante A',
+      dosisRecomendadaHa: qrDosisInicial,
+      ubicacionBodega: 'Bodega Fitosanitaria',
       observaciones: scanned.url ? `QR: ${scanned.url}` : '',
       codigoQR: scanned.codigoQR || ''
     });
@@ -926,8 +963,17 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       tieneCarencia: carenciaDias > 0,
       periodoCarenciaDias: carenciaDias,
       tiempoReingresoHoras: reingresoHoras,
-      dosisRecomendadaHa: scanned.dosisRecomendadaHa || '',
-      ubicacionBodega: 'Bodega Químicos SAG - Estante A',
+      dosisRecomendadaHa:
+        (scanned.dosisRecomendadaHa && !isGenericLegacyDosis(scanned.dosisRecomendadaHa)
+          ? scanned.dosisRecomendadaHa
+          : '') ||
+        syncFallback?.dosisSugerida ||
+        lookupDosisRecomendadaChile(
+          scanned.nombreComercial || '',
+          finalIngrediente || finalComposicion,
+          defaultCat
+        ),
+      ubicacionBodega: 'Bodega Fitosanitaria',
       observaciones: scanned.url ? `QR: ${scanned.url}` : 'Ingresado automáticamente por escáner QR/Barras',
       codigoQR: scanned.codigoQR?.trim() || undefined,
       consumoHistoricoAcumulado: 0,
@@ -1160,6 +1206,17 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     setUnidadMinManualOverride(Boolean(item.unidadStockMinimo && item.unidadStockMinimo !== validUnidad));
     resetAutoIngrediente();
     const kiwiInfo = getKiwiStatusForItem(item);
+    const resolvedEditDosis = !isGenericLegacyDosis(item.dosisRecomendadaHa)
+      ? (item.dosisRecomendadaHa || '').trim()
+      : lookupDosisRecomendadaChile(
+          item.nombreComercial,
+          item.ingredienteActivo || item.composicionFertilizante,
+          item.categoriaFito || item.tipo
+        ) ||
+        (item.dosisRecomendadaHa || '');
+    setDosisManualOverride(
+      Boolean(resolvedEditDosis.trim()) && !isGenericLegacyDosis(item.dosisRecomendadaHa)
+    );
 
     setEditingLotes(getLotesEfectivosInsumo(item));
     setFormFito({
@@ -1192,8 +1249,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       tieneCarencia: hasCarencia,
       periodoCarenciaDias: item.periodoCarenciaDias || 0,
       tiempoReingresoHoras: item.tiempoReingresoHoras || 0,
-      dosisRecomendadaHa: item.dosisRecomendadaHa || '',
-      ubicacionBodega: item.ubicacionBodega || 'Bodega Químicos SAG',
+      dosisRecomendadaHa: resolvedEditDosis,
+      ubicacionBodega: normalizeUbicacionBodegaFito(item.ubicacionBodega),
       observaciones: item.observaciones || '',
       codigoQR: item.codigoQR || ''
     });
@@ -1297,8 +1354,16 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       tieneCarencia: formFito.tieneCarencia,
       periodoCarenciaDias: formFito.tieneCarencia ? (Number(formFito.periodoCarenciaDias) || 0) : 0,
       tiempoReingresoHoras: Number(formFito.tiempoReingresoHoras) || 0,
-      dosisRecomendadaHa: formFito.dosisRecomendadaHa || '',
-      ubicacionBodega: formFito.ubicacionBodega || 'Bodega Químicos SAG',
+      dosisRecomendadaHa:
+        formFito.dosisRecomendadaHa.trim() ||
+        syncFallback?.dosisSugerida ||
+        lookupDosisRecomendadaChile(
+          formFito.nombreComercial,
+          finalIngrediente || finalComposicion,
+          formFito.categoriaFito
+        ) ||
+        '',
+      ubicacionBodega: normalizeUbicacionBodegaFito(formFito.ubicacionBodega),
       observaciones: formFito.observaciones || '',
       codigoQR: formFito.codigoQR.trim() || undefined,
       consumoHistoricoAcumulado: 0
@@ -1407,8 +1472,16 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       tieneCarencia: formFito.tieneCarencia,
       periodoCarenciaDias: formFito.tieneCarencia ? (Number(formFito.periodoCarenciaDias) || 0) : 0,
       tiempoReingresoHoras: Number(formFito.tiempoReingresoHoras) || 0,
-      dosisRecomendadaHa: formFito.dosisRecomendadaHa,
-      ubicacionBodega: formFito.ubicacionBodega,
+      dosisRecomendadaHa:
+        formFito.dosisRecomendadaHa.trim() ||
+        syncFallback?.dosisSugerida ||
+        lookupDosisRecomendadaChile(
+          formFito.nombreComercial,
+          finalIngrediente || finalComposicion,
+          formFito.categoriaFito
+        ) ||
+        '',
+      ubicacionBodega: normalizeUbicacionBodegaFito(formFito.ubicacionBodega),
       observaciones: formFito.observaciones,
       codigoQR: formFito.codigoQR.trim() || undefined
     };
@@ -2041,6 +2114,33 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                       <strong className="text-stone-800 dark:text-stone-200">{item.tiempoReingresoHoras || 0} horas</strong>
                     </div>
                   </div>
+
+                  {/* Dosis Recomendada y Ubicación en Bodega */}
+                  {(() => {
+                    const dosisCard = !isGenericLegacyDosis(item.dosisRecomendadaHa)
+                      ? (item.dosisRecomendadaHa || '').trim()
+                      : lookupDosisRecomendadaChile(
+                          item.nombreComercial,
+                          item.ingredienteActivo || item.composicionFertilizante,
+                          item.categoriaFito || item.tipo
+                        ) ||
+                        (item.dosisRecomendadaHa || '').trim();
+                    const ubicCard = normalizeUbicacionBodegaFito(item.ubicacionBodega);
+                    return (
+                      <div className="grid grid-cols-2 gap-1.5 text-[11px] text-stone-600 dark:text-stone-400 mt-1.5">
+                        <div className="p-1.5 bg-stone-50 dark:bg-stone-800/70 rounded-lg">
+                          <span className="text-stone-400 block text-[10px]">Dosis recomendada:</span>
+                          <strong className="text-emerald-950 dark:text-emerald-200 font-semibold">
+                            {dosisCard || 'Según etiqueta'}
+                          </strong>
+                        </div>
+                        <div className="p-1.5 bg-stone-50 dark:bg-stone-800/70 rounded-lg">
+                          <span className="text-stone-400 block text-[10px]">Ubicación:</span>
+                          <strong className="text-stone-800 dark:text-stone-200">{ubicCard}</strong>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Trazabilidad FEFO por Lote */}
                   {fefoInfo.lotesOrdenados.length > 0 && (
@@ -2700,10 +2800,10 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                 </div>
               </div>
 
-              {/* Destino del Producto (Kiwi, Quinta Frutal, Vivero, Casa Patronal) */}
+              {/* Destino del Producto (Kiwi, Quinta Frutal, Vivero, Casa Patronal, Fundo Los Castaños) */}
               <div>
                 <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Destinado a (selecciona los aplicables):</label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {DESTINOS_CONFIG.map((d) => {
                     const isChecked = formFito.destinosUso.includes(d.id);
                     return (
@@ -2987,14 +3087,45 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                 )}
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                    Dosis Recomendada (Etiqueta / Ha):
+                  </label>
+                  <input
+                    type="text"
+                    value={formFito.dosisRecomendadaHa}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDosisManualOverride(val.trim() !== '');
+                      setFormFito({ ...formFito, dosisRecomendadaHa: val });
+                    }}
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-medium dark:text-stone-100"
+                    placeholder="ej. 0.8 - 1.0 kg/ha o 150 cc/hL"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                    Ubicación en Bodega:
+                  </label>
+                  <input
+                    type="text"
+                    value={formFito.ubicacionBodega}
+                    onChange={(e) => setFormFito({ ...formFito, ubicacionBodega: e.target.value })}
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-medium dark:text-stone-100"
+                    placeholder="Bodega Fitosanitaria"
+                  />
+                </div>
+              </div>
+
               <div>
-                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Observaciones / Ubicación en Bodega:</label>
+                <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Observaciones:</label>
                 <textarea
                   value={formFito.observaciones}
                   onChange={(e) => setFormFito({ ...formFito, observaciones: e.target.value })}
                   rows={2}
                   className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
-                  placeholder="Detalles sobre mezcla, advertencias toxicológicas, estantería..."
+                  placeholder="Detalles sobre mezcla, advertencias toxicológicas, compatibilidad..."
                 />
               </div>
 
@@ -3327,7 +3458,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
               {/* Destinos */}
               <div>
                 <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Destinado a:</label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {DESTINOS_CONFIG.map((d) => {
                     const isChecked = formFito.destinosUso.includes(d.id);
                     return (
@@ -3819,6 +3950,37 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                     </div>
                   </div>
                 )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                    Dosis Recomendada (Etiqueta / Ha):
+                  </label>
+                  <input
+                    type="text"
+                    value={formFito.dosisRecomendadaHa}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDosisManualOverride(val.trim() !== '');
+                      setFormFito({ ...formFito, dosisRecomendadaHa: val });
+                    }}
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-medium dark:text-stone-100"
+                    placeholder="ej. 0.8 - 1.0 kg/ha o 150 cc/hL"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                    Ubicación en Bodega:
+                  </label>
+                  <input
+                    type="text"
+                    value={formFito.ubicacionBodega}
+                    onChange={(e) => setFormFito({ ...formFito, ubicacionBodega: e.target.value })}
+                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-medium dark:text-stone-100"
+                    placeholder="Bodega Fitosanitaria"
+                  />
+                </div>
               </div>
 
               <div>
