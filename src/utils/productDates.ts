@@ -83,17 +83,28 @@ export function resolveFechaElaboracionProducto(
   item?: Partial<InsumoInventario> | null
 ): string | undefined {
   if (!item) return undefined;
-  const direct = item.fechaElaboracion?.trim();
-  if (direct) return direct;
   if (Array.isArray(item.lotes) && item.lotes.length > 0) {
     const withStock = item.lotes.find(
-      (l) => l.fechaElaboracion && l.fechaElaboracion.trim() && (Number(l.stockActual) || 0) > 0
+      (l) => !l.sinElaboracion && l.fechaElaboracion && l.fechaElaboracion.trim() && (Number(l.stockActual) || 0) > 0
     );
     if (withStock?.fechaElaboracion) return withStock.fechaElaboracion.trim();
-    const anyLot = item.lotes.find((l) => l.fechaElaboracion && l.fechaElaboracion.trim());
+    const anyLot = item.lotes.find((l) => !l.sinElaboracion && l.fechaElaboracion && l.fechaElaboracion.trim());
     if (anyLot?.fechaElaboracion) return anyLot.fechaElaboracion.trim();
+    if (item.lotes.every((l) => l.sinElaboracion)) return undefined;
   }
+  if (item.sinElaboracion === true) return undefined;
+  const direct = item.fechaElaboracion?.trim();
+  if (direct) return direct;
   return undefined;
+}
+
+export function isProductoSinElaboracion(
+  item?: Partial<InsumoInventario> | null
+): boolean {
+  if (!item) return true;
+  if (item.sinElaboracion === true && !resolveFechaElaboracionProducto(item)) return true;
+  if (!resolveFechaElaboracionProducto(item)) return true;
+  return false;
 }
 
 export function isCategoriaSinVencimientoDefault(cat?: string): boolean {

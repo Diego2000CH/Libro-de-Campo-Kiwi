@@ -38,7 +38,9 @@ import {
   getCurrentYearMonth,
   isCategoriaSinVencimientoDefault,
   isFullDayDate,
+  isProductoSinElaboracion,
   isProductoSinVencimiento,
+  resolveFechaElaboracionProducto,
   toDayValue,
   toMonthValue,
 } from '../utils/productDates';
@@ -103,7 +105,8 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
     unidad: 'unidades',
     costoUnitarioCLP: 0,
     lote: `LT-${new Date().getFullYear()}`,
-    fechaElaboracion: getCurrentYearMonth(),
+    sinElaboracion: true,
+    fechaElaboracion: '',
     sinVencimiento: true,
     fechaVencimiento: '',
     periodoCarenciaDias: 0,
@@ -297,9 +300,11 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
   // Apertura de modal de edición
   const handleOpenEdit = (insumo: InsumoInventario) => {
     setEditingInsumo(insumo);
-    const hasExactDay = isFullDayDate(insumo.fechaElaboracion) || isFullDayDate(insumo.fechaVencimiento);
+    const resolvedFab = resolveFechaElaboracionProducto(insumo);
+    const hasExactDay = isFullDayDate(resolvedFab) || isFullDayDate(insumo.fechaVencimiento);
     setUsarDiaExacto(hasExactDay);
     const sinVenc = isProductoSinVencimiento(insumo);
+    const sinElab = isProductoSinElaboracion(insumo);
     setIngredienteManualOverride(
       Boolean((insumo.especificacionTecnica || insumo.ingredienteActivo || '').trim())
     );
@@ -312,7 +317,8 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
     resetAutoIngrediente();
     setFormData({
       ...insumo,
-      fechaElaboracion: hasExactDay ? toDayValue(insumo.fechaElaboracion) : toMonthValue(insumo.fechaElaboracion),
+      sinElaboracion: sinElab,
+      fechaElaboracion: sinElab ? '' : (hasExactDay ? toDayValue(resolvedFab) : toMonthValue(resolvedFab)),
       sinVencimiento: sinVenc,
       fechaVencimiento: sinVenc ? '' : (hasExactDay ? toDayValue(insumo.fechaVencimiento) : toMonthValue(insumo.fechaVencimiento)),
     });
@@ -322,6 +328,7 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
   // Apertura de modal de creación
   const handleOpenNew = () => {
     const defaultCat = (selectedCategoria !== 'todos' ? selectedCategoria : 'insumo_riego') as CategoriaInventario;
+    const sinVencDef = isCategoriaSinVencimientoDefault(defaultCat);
     setUsarDiaExacto(false);
     setIngredienteManualOverride(false);
     setCarenciaManualOverride(false);
@@ -340,8 +347,9 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
       unidad: defaultCat === 'fitosanitario' || defaultCat === 'fertilizante' ? 'kg' : defaultCat === 'alambre_estructura' ? 'rollos' : defaultCat === 'polin_madera' ? 'unidades' : defaultCat === 'malla_cobertor' ? 'rollos' : defaultCat === 'herramienta_equipo' ? 'unidades' : 'unidades',
       costoUnitarioCLP: 0,
       lote: `LT-${new Date().getFullYear()}`,
-      fechaElaboracion: getCurrentYearMonth(),
-      sinVencimiento: isCategoriaSinVencimientoDefault(defaultCat),
+      sinElaboracion: sinVencDef,
+      fechaElaboracion: sinVencDef ? '' : getCurrentYearMonth(),
+      sinVencimiento: sinVencDef,
       fechaVencimiento: '',
       periodoCarenciaDias: 0,
       tiempoReingresoHoras: 0,
@@ -403,6 +411,7 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
       : undefined;
 
     const sinVenc = Boolean(formData.sinVencimiento) || !formData.fechaVencimiento?.trim();
+    const sinElab = Boolean(formData.sinElaboracion) || !formData.fechaElaboracion?.trim();
     const nuevo: InsumoInventario = {
       id: `ins-${Date.now()}`,
       nombreComercial: formData.nombreComercial,
@@ -417,7 +426,8 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
       unidad: (formData.unidad as any) || 'unidades',
       costoUnitarioCLP: 0,
       lote: formData.lote || `LT-${Date.now().toString().slice(-4)}`,
-      fechaElaboracion: formData.fechaElaboracion?.trim() || undefined,
+      sinElaboracion: sinElab,
+      fechaElaboracion: sinElab ? undefined : formData.fechaElaboracion?.trim(),
       sinVencimiento: sinVenc,
       fechaVencimiento: sinVenc ? undefined : formData.fechaVencimiento?.trim(),
       periodoCarenciaDias: Number(formData.periodoCarenciaDias) || 0,
@@ -466,10 +476,12 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
       : undefined;
 
     const sinVenc = Boolean(formData.sinVencimiento) || !formData.fechaVencimiento?.trim();
+    const sinElab = Boolean(formData.sinElaboracion) || !formData.fechaElaboracion?.trim();
     const actualizado: InsumoInventario = {
       ...editingInsumo,
       ...formData as InsumoInventario,
-      fechaElaboracion: formData.fechaElaboracion?.trim() || undefined,
+      sinElaboracion: sinElab,
+      fechaElaboracion: sinElab ? undefined : formData.fechaElaboracion?.trim(),
       sinVencimiento: sinVenc,
       fechaVencimiento: sinVenc ? undefined : formData.fechaVencimiento?.trim(),
       stockActual: Number(formData.stockActual) || 0,
@@ -790,9 +802,21 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                   )}
                   <div className="p-1.5 bg-stone-50 dark:bg-stone-800/70 rounded-lg">
                     <span className="text-stone-400 block text-[10px]">Fabricación:</span>
-                    <span className="font-mono text-stone-700 dark:text-stone-300 truncate block">
-                      {formatProductDateLabel(item.fechaElaboracion, 'No registrada')}
-                    </span>
+                    {(() => {
+                      const fab = resolveFechaElaboracionProducto(item);
+                      if (fab) {
+                        return (
+                          <span className="font-mono text-stone-700 dark:text-stone-300 truncate block">
+                            {formatProductDateLabel(fab)}
+                          </span>
+                        );
+                      }
+                      return (
+                        <span className="font-mono text-stone-500 dark:text-stone-400 truncate block">
+                          {item.sinElaboracion ? 'No incluye' : 'No registrada'}
+                        </span>
+                      );
+                    })()}
                   </div>
                   <div className="p-1.5 bg-stone-50 dark:bg-stone-800/70 rounded-lg">
                     <span className="text-stone-400 block text-[10px]">Vencimiento:</span>
@@ -916,13 +940,14 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                     value={formData.categoria}
                     onChange={(e) => {
                       const nextCat = e.target.value as CategoriaInventario;
+                      const sinVencDef = isCategoriaSinVencimientoDefault(nextCat);
                       setFormData({
                         ...formData,
                         categoria: nextCat,
-                        sinVencimiento: isCategoriaSinVencimientoDefault(nextCat),
-                        fechaVencimiento: isCategoriaSinVencimientoDefault(nextCat)
-                          ? ''
-                          : formData.fechaVencimiento,
+                        sinElaboracion: sinVencDef ? true : formData.sinElaboracion,
+                        fechaElaboracion: sinVencDef ? '' : formData.fechaElaboracion,
+                        sinVencimiento: sinVencDef,
+                        fechaVencimiento: sinVencDef ? '' : formData.fechaVencimiento,
                       });
                     }}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-medium dark:text-stone-100"
@@ -1095,24 +1120,41 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                 </div>
               </div>
 
-              {/* Fechas de Fabricación y Vencimiento (Mes/Año por defecto + opción Sin vencimiento) */}
+              {/* Fechas de Fabricación y Vencimiento (Mes/Año por defecto + opción No incluye / Sin vencimiento) */}
               <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-800 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="flex items-center gap-2 text-xs font-bold text-stone-800 dark:text-stone-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(formData.sinVencimiento)}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          sinVencimiento: e.target.checked,
-                          fechaVencimiento: e.target.checked ? '' : formData.fechaVencimiento,
-                        })
-                      }
-                      className="rounded border-stone-300 dark:border-stone-700 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-stone-800"
-                    />
-                    <span>Sin fecha de vencimiento (ej. martillos, herramientas, materiales)</span>
-                  </label>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                    <label className="flex items-center gap-2 text-xs font-bold text-stone-800 dark:text-stone-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(formData.sinElaboracion)}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            sinElaboracion: e.target.checked,
+                            fechaElaboracion: e.target.checked ? '' : formData.fechaElaboracion,
+                          })
+                        }
+                        className="rounded border-stone-300 dark:border-stone-700 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-stone-800"
+                      />
+                      <span>No incluye fecha de fabricación</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-xs font-bold text-stone-800 dark:text-stone-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(formData.sinVencimiento)}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            sinVencimiento: e.target.checked,
+                            fechaVencimiento: e.target.checked ? '' : formData.fechaVencimiento,
+                          })
+                        }
+                        className="rounded border-stone-300 dark:border-stone-700 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-stone-800"
+                      />
+                      <span>Sin fecha de vencimiento (ej. martillos, herramientas, materiales)</span>
+                    </label>
+                  </div>
 
                   <label className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-600 dark:text-stone-400 cursor-pointer">
                     <input
@@ -1123,12 +1165,16 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                         setUsarDiaExacto(exact);
                         setFormData((prev) => ({
                           ...prev,
-                          fechaElaboracion: exact
-                            ? toDayValue(prev.fechaElaboracion)
-                            : toMonthValue(prev.fechaElaboracion),
-                          fechaVencimiento: exact
-                            ? toDayValue(prev.fechaVencimiento)
-                            : toMonthValue(prev.fechaVencimiento),
+                          fechaElaboracion: prev.sinElaboracion
+                            ? ''
+                            : exact
+                              ? toDayValue(prev.fechaElaboracion)
+                              : toMonthValue(prev.fechaElaboracion),
+                          fechaVencimiento: prev.sinVencimiento
+                            ? ''
+                            : exact
+                              ? toDayValue(prev.fechaVencimiento)
+                              : toMonthValue(prev.fechaVencimiento),
                         }));
                       }}
                       className="rounded border-stone-300 dark:border-stone-700 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-stone-800"
@@ -1142,12 +1188,18 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                     <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
                       Fecha Fabricación {usarDiaExacto ? '(Día/Mes/Año)' : '(Mes/Año)'}:
                     </label>
-                    <input
-                      type={usarDiaExacto ? 'date' : 'month'}
-                      value={formData.fechaElaboracion || ''}
-                      onChange={(e) => setFormData({ ...formData, fechaElaboracion: e.target.value })}
-                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
-                    />
+                    {formData.sinElaboracion ? (
+                      <div className="w-full p-2 bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-800 rounded-lg font-mono text-stone-500 dark:text-stone-400">
+                        No incluye fabricación (No aplica)
+                      </div>
+                    ) : (
+                      <input
+                        type={usarDiaExacto ? 'date' : 'month'}
+                        value={formData.fechaElaboracion || ''}
+                        onChange={(e) => setFormData({ ...formData, fechaElaboracion: e.target.value })}
+                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
+                      />
+                    )}
                   </div>
                   <div>
                     <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
@@ -1441,24 +1493,41 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                 </div>
               </div>
 
-              {/* Fechas de Fabricación y Vencimiento (Mes/Año por defecto + opción Sin vencimiento) */}
+              {/* Fechas de Fabricación y Vencimiento (Mes/Año por defecto + opción No incluye / Sin vencimiento) */}
               <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-800 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="flex items-center gap-2 text-xs font-bold text-stone-800 dark:text-stone-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(formData.sinVencimiento)}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          sinVencimiento: e.target.checked,
-                          fechaVencimiento: e.target.checked ? '' : formData.fechaVencimiento,
-                        })
-                      }
-                      className="rounded border-stone-300 dark:border-stone-700 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-stone-800"
-                    />
-                    <span>Sin fecha de vencimiento (solo fabricación)</span>
-                  </label>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                    <label className="flex items-center gap-2 text-xs font-bold text-stone-800 dark:text-stone-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(formData.sinElaboracion)}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            sinElaboracion: e.target.checked,
+                            fechaElaboracion: e.target.checked ? '' : formData.fechaElaboracion,
+                          })
+                        }
+                        className="rounded border-stone-300 dark:border-stone-700 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-stone-800"
+                      />
+                      <span>No incluye fecha de fabricación</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-xs font-bold text-stone-800 dark:text-stone-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(formData.sinVencimiento)}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            sinVencimiento: e.target.checked,
+                            fechaVencimiento: e.target.checked ? '' : formData.fechaVencimiento,
+                          })
+                        }
+                        className="rounded border-stone-300 dark:border-stone-700 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-stone-800"
+                      />
+                      <span>Sin fecha de vencimiento</span>
+                    </label>
+                  </div>
 
                   <label className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-600 dark:text-stone-400 cursor-pointer">
                     <input
@@ -1469,12 +1538,16 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                         setUsarDiaExacto(exact);
                         setFormData((prev) => ({
                           ...prev,
-                          fechaElaboracion: exact
-                            ? toDayValue(prev.fechaElaboracion)
-                            : toMonthValue(prev.fechaElaboracion),
-                          fechaVencimiento: exact
-                            ? toDayValue(prev.fechaVencimiento)
-                            : toMonthValue(prev.fechaVencimiento),
+                          fechaElaboracion: prev.sinElaboracion
+                            ? ''
+                            : exact
+                              ? toDayValue(prev.fechaElaboracion)
+                              : toMonthValue(prev.fechaElaboracion),
+                          fechaVencimiento: prev.sinVencimiento
+                            ? ''
+                            : exact
+                              ? toDayValue(prev.fechaVencimiento)
+                              : toMonthValue(prev.fechaVencimiento),
                         }));
                       }}
                       className="rounded border-stone-300 dark:border-stone-700 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-stone-800"
@@ -1488,12 +1561,18 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                     <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
                       Fecha Fabricación {usarDiaExacto ? '(Día/Mes/Año)' : '(Mes/Año)'}:
                     </label>
-                    <input
-                      type={usarDiaExacto ? 'date' : 'month'}
-                      value={formData.fechaElaboracion || ''}
-                      onChange={(e) => setFormData({ ...formData, fechaElaboracion: e.target.value })}
-                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
-                    />
+                    {formData.sinElaboracion ? (
+                      <div className="w-full p-2 bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-800 rounded-lg font-mono text-stone-500 dark:text-stone-400">
+                        No incluye fabricación (No aplica)
+                      </div>
+                    ) : (
+                      <input
+                        type={usarDiaExacto ? 'date' : 'month'}
+                        value={formData.fechaElaboracion || ''}
+                        onChange={(e) => setFormData({ ...formData, fechaElaboracion: e.target.value })}
+                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
+                      />
+                    )}
                   </div>
                   <div>
                     <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">

@@ -1539,8 +1539,8 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       stockActual: newTotalStock,
       unidad: autoAction.mode === 'created' ? unidadInput : undefined,
       lote: loteInput.trim() || undefined,
-      fechaElaboracion: elaboracionInput.trim() || undefined,
-      fechaVencimiento: vencimientoInput.trim() || undefined,
+      fechaElaboracion: elaboracionInput.trim(),
+      fechaVencimiento: vencimientoInput.trim(),
     });
     setAutoAction((prev) => (prev ? { ...prev, addedAmount: qty } : prev));
     setAdjustSavedMsg('✓ Ajuste guardado en Bodega.');
@@ -2025,13 +2025,13 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                       </div>
                       <div>
                         <label className="block text-[10px] font-bold text-stone-500 mb-0.5">
-                          F. Fabricación
+                          F. Fabricación <span className="font-normal">(opcional)</span>
                         </label>
                         <input
                           type="text"
                           value={elaboracionInput}
                           onChange={(e) => setElaboracionInput(e.target.value)}
-                          placeholder="AAAA-MM o AAAA-MM-DD"
+                          placeholder="No incluye o AAAA-MM"
                           className="w-full p-1.5 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg font-mono text-xs dark:text-stone-100"
                         />
                       </div>
@@ -2178,13 +2178,13 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                     </div>
                     <div>
                       <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
-                        F. Fabricación:
+                        F. Fabricación <span className="font-normal text-stone-500">(opcional)</span>:
                       </label>
                       <input
                         type="text"
                         value={elaboracionInput}
                         onChange={(e) => setElaboracionInput(e.target.value)}
-                        placeholder="AAAA-MM o AAAA-MM-DD"
+                        placeholder="No incluye o AAAA-MM"
                         className="w-full p-2 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono text-xs dark:text-stone-100"
                       />
                     </div>

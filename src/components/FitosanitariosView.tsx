@@ -14,6 +14,7 @@ import {
   formatProductDateLabel,
   getCurrentYearMonth,
   isFullDayDate,
+  isProductoSinElaboracion,
   isProductoSinVencimiento,
   resolveFechaElaboracionProducto,
   toDayValue,
@@ -148,6 +149,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
   const [cantidadReponer, setCantidadReponer] = useState<number | ''>(10);
   const [reponerModo, setReponerModo] = useState<'nuevo_lote' | 'sumar_lote'>('nuevo_lote');
   const [reponerLoteCodigo, setReponerLoteCodigo] = useState('');
+  const [reponerSinElaboracion, setReponerSinElaboracion] = useState(false);
   const [reponerFechaElaboracion, setReponerFechaElaboracion] = useState(getCurrentYearMonth());
   const [reponerFechaVencimiento, setReponerFechaVencimiento] = useState('');
   const [reponerSinVencimiento, setReponerSinVencimiento] = useState(false);
@@ -178,6 +180,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     estadoFertilizante: EstadoFertilizante;
     solubilidadFertilizante: SolubilidadFertilizante;
     composicionFertilizante: string;
+    sinElaboracion: boolean;
     fechaElaboracion: string;
     sinVencimiento: boolean;
     fechaVencimiento: string;
@@ -207,6 +210,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     estadoFertilizante: 'granulado',
     solubilidadFertilizante: 'soluble',
     composicionFertilizante: '',
+    sinElaboracion: false,
     fechaElaboracion: getCurrentYearMonth(),
     sinVencimiento: false,
     fechaVencimiento: '',
@@ -614,6 +618,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       estadoFertilizante: 'granulado',
       solubilidadFertilizante: 'soluble',
       composicionFertilizante: '',
+      sinElaboracion: false,
       fechaElaboracion: getCurrentYearMonth(),
       sinVencimiento: defaultCat === 'enmienda' || defaultCat === 'desinfectante',
       fechaVencimiento: '',
@@ -748,11 +753,12 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         defaultCat === 'fertilizante'
           ? scanned.composicionFertilizante || scanned.ingredienteActivo || ''
           : '',
+      sinElaboracion: !scanned.fechaElaboracion,
       fechaElaboracion: scanned.fechaElaboracion
         ? hasExactDay
           ? toDayValue(scanned.fechaElaboracion)
           : toMonthValue(scanned.fechaElaboracion)
-        : getCurrentYearMonth(),
+        : '',
       sinVencimiento: defaultCat === 'enmienda' && !scanned.fechaVencimiento,
       fechaVencimiento: scanned.fechaVencimiento
         ? hasExactDay
@@ -886,7 +892,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       estadoFertilizante: isFert ? 'granulado' : undefined,
       solubilidadFertilizante: isFert ? 'soluble' : undefined,
       composicionFertilizante: isFert ? finalComposicion : undefined,
-      fechaElaboracion: cleanFab || getCurrentYearMonth(),
+      sinElaboracion: !cleanFab,
+      fechaElaboracion: cleanFab || undefined,
       sinVencimiento: !cleanVenc,
       fechaVencimiento: cleanVenc || undefined,
       destinosUso: ['kiwi'],
@@ -908,7 +915,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         {
           id: `lot-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
           codigoLote: cleanLote,
-          fechaElaboracion: cleanFab || getCurrentYearMonth(),
+          sinElaboracion: !cleanFab,
+          fechaElaboracion: cleanFab || undefined,
           fechaVencimiento: cleanVenc || undefined,
           sinVencimiento: !cleanVenc,
           stockActual: cleanStock,
@@ -943,9 +951,11 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     let updated: InsumoInventario;
 
     if (scanned.lote || scanned.fechaVencimiento) {
+      const hasFabQr = Boolean(scanned.fechaElaboracion?.trim());
       updated = agregarNuevoLoteAInsumo(insumo, {
         codigoLote: (scanned.lote || '').trim() || `LT-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}`,
-        fechaElaboracion: scanned.fechaElaboracion || insumo.fechaElaboracion || undefined,
+        sinElaboracion: !hasFabQr && Boolean(insumo.sinElaboracion || !insumo.fechaElaboracion),
+        fechaElaboracion: scanned.fechaElaboracion?.trim() || (insumo.sinElaboracion ? undefined : insumo.fechaElaboracion) || undefined,
         fechaVencimiento: scanned.fechaVencimiento || undefined,
         sinVencimiento: !scanned.fechaVencimiento && Boolean(insumo.sinVencimiento),
         stockActual: cleanAdded,
@@ -960,6 +970,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
           ? {
               ...l,
               stockActual: roundAgroDecimal(l.stockActual + cleanAdded, 4),
+              sinElaboracion: scanned.fechaElaboracion?.trim() ? false : l.sinElaboracion,
               fechaElaboracion: scanned.fechaElaboracion?.trim() || l.fechaElaboracion,
             }
           : l
@@ -1038,7 +1049,9 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         lotesUpdated[targetIdx].codigoLote = patch.lote.trim();
       }
       if (patch.fechaElaboracion !== undefined) {
-        lotesUpdated[targetIdx].fechaElaboracion = patch.fechaElaboracion.trim() || undefined;
+        const cleanElabPatch = patch.fechaElaboracion.trim() || undefined;
+        lotesUpdated[targetIdx].fechaElaboracion = cleanElabPatch;
+        lotesUpdated[targetIdx].sinElaboracion = !cleanElabPatch;
       }
       if (patch.fechaVencimiento !== undefined) {
         lotesUpdated[targetIdx].fechaVencimiento = targetVenc;
@@ -1097,25 +1110,31 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       isFullDayDate(insumo.fechaElaboracion) ||
       isFullDayDate(insumo.fechaVencimiento);
     if (useExact) setUsarDiaExacto(true);
-    setFormFito((prev) => ({
-      ...prev,
-      codigoQR: mergeCodigoQr(prev.codigoQR, scanned.codigoQR) || '',
-      lote: scanned.lote || prev.lote,
-      fechaElaboracion:
+    setFormFito((prev) => {
+      const nextFechaElaboracion =
         prev.fechaElaboracion ||
         (scanned.fechaElaboracion
           ? useExact
             ? toDayValue(scanned.fechaElaboracion)
             : toMonthValue(scanned.fechaElaboracion)
-          : ''),
-      fechaVencimiento:
+          : '');
+      const nextFechaVencimiento =
         prev.fechaVencimiento ||
         (scanned.fechaVencimiento
           ? useExact
             ? toDayValue(scanned.fechaVencimiento)
             : toMonthValue(scanned.fechaVencimiento)
-          : ''),
-    }));
+          : '');
+      return {
+        ...prev,
+        codigoQR: mergeCodigoQr(prev.codigoQR, scanned.codigoQR) || '',
+        lote: scanned.lote || prev.lote,
+        fechaElaboracion: nextFechaElaboracion,
+        sinElaboracion: nextFechaElaboracion ? false : prev.sinElaboracion,
+        fechaVencimiento: nextFechaVencimiento,
+        sinVencimiento: nextFechaVencimiento ? false : prev.sinVencimiento,
+      };
+    });
   };
 
   // Apertura modal editar
@@ -1129,6 +1148,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     const hasExactDay = isFullDayDate(resolvedFab) || isFullDayDate(item.fechaVencimiento);
     setUsarDiaExacto(hasExactDay);
     const sinVenc = isProductoSinVencimiento(item);
+    const sinElab = isProductoSinElaboracion(item);
     setIngredienteManualOverride(
       Boolean((item.ingredienteActivo || '').trim() || (item.composicionFertilizante || '').trim())
     );
@@ -1149,7 +1169,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       estadoFertilizante: item.estadoFertilizante || 'granulado',
       solubilidadFertilizante: item.solubilidadFertilizante || 'soluble',
       composicionFertilizante: item.composicionFertilizante || '',
-      fechaElaboracion: hasExactDay ? toDayValue(resolvedFab) : toMonthValue(resolvedFab),
+      sinElaboracion: sinElab,
+      fechaElaboracion: sinElab ? '' : (hasExactDay ? toDayValue(resolvedFab) : toMonthValue(resolvedFab)),
       sinVencimiento: sinVenc,
       fechaVencimiento: sinVenc ? '' : (hasExactDay ? toDayValue(item.fechaVencimiento) : toMonthValue(item.fechaVencimiento)),
       destinosUso: item.destinosUso && item.destinosUso.length > 0 ? item.destinosUso : ['kiwi'],
@@ -1220,6 +1241,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         );
 
     const loteInicialCodigo = formFito.lote || `LT-${Date.now().toString().slice(-4)}`;
+    const sinElabNuevo = formFito.sinElaboracion || !formFito.fechaElaboracion.trim();
+    const elabNuevo = sinElabNuevo ? undefined : formFito.fechaElaboracion.trim();
     const sinVencNuevo = formFito.sinVencimiento || !formFito.fechaVencimiento.trim();
     const vencNuevo = sinVencNuevo ? undefined : formFito.fechaVencimiento.trim();
     const stockNuevo = roundAgroDecimal(Number(formFito.stockActual) || 0, 4);
@@ -1235,7 +1258,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       estadoFertilizante: formFito.categoriaFito === 'fertilizante' ? formFito.estadoFertilizante : undefined,
       solubilidadFertilizante: formFito.categoriaFito === 'fertilizante' ? formFito.solubilidadFertilizante : undefined,
       composicionFertilizante: formFito.categoriaFito === 'fertilizante' ? finalComposicion : undefined,
-      fechaElaboracion: formFito.fechaElaboracion.trim() || undefined,
+      sinElaboracion: sinElabNuevo,
+      fechaElaboracion: elabNuevo,
       sinVencimiento: sinVencNuevo,
       fechaVencimiento: vencNuevo,
       destinosUso: formFito.destinosUso,
@@ -1262,7 +1286,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
         {
           id: `lot-${Date.now()}`,
           codigoLote: loteInicialCodigo,
-          fechaElaboracion: formFito.fechaElaboracion.trim() || undefined,
+          sinElaboracion: sinElabNuevo,
+          fechaElaboracion: elabNuevo,
           fechaVencimiento: vencNuevo,
           sinVencimiento: sinVencNuevo,
           stockActual: stockNuevo,
@@ -1312,6 +1337,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
           formFito.categoriaFito
         );
 
+    const sinElabForm = formFito.sinElaboracion || !formFito.fechaElaboracion.trim();
+    const elabForm = sinElabForm ? undefined : formFito.fechaElaboracion.trim();
     const sinVencForm = formFito.sinVencimiento || !formFito.fechaVencimiento.trim();
     const vencForm = sinVencForm ? undefined : formFito.fechaVencimiento.trim();
     const stockForm = roundAgroDecimal(Number(formFito.stockActual) || 0, 4);
@@ -1320,23 +1347,28 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     // si hay 2+ lotes FEFO, respetamos la tabla granular editada por el usuario.
     const lotesFinales: LoteInsumoBodega[] =
       editingLotes.length > 1
-        ? editingLotes.map((l, idx) => ({
-            ...l,
-            id: l.id || `${editingInsumo.id}-lote-${idx + 1}`,
-            codigoLote: (l.codigoLote || '').trim() || `LT-${idx + 1}`,
-            fechaElaboracion: l.fechaElaboracion?.trim() || undefined,
-            stockActual: Math.max(0, roundAgroDecimal(Number(l.stockActual) || 0, 4)),
-            sinVencimiento: l.sinVencimiento === true || !(l.fechaVencimiento && l.fechaVencimiento.trim()),
-            fechaVencimiento:
-              l.sinVencimiento === true || !(l.fechaVencimiento && l.fechaVencimiento.trim())
-                ? undefined
-                : l.fechaVencimiento.trim(),
-          }))
+        ? editingLotes.map((l, idx) => {
+            const hasFabLot = Boolean(!l.sinElaboracion && l.fechaElaboracion && l.fechaElaboracion.trim());
+            return {
+              ...l,
+              id: l.id || `${editingInsumo.id}-lote-${idx + 1}`,
+              codigoLote: (l.codigoLote || '').trim() || `LT-${idx + 1}`,
+              sinElaboracion: l.sinElaboracion === true || !hasFabLot,
+              fechaElaboracion: hasFabLot ? l.fechaElaboracion!.trim() : undefined,
+              stockActual: Math.max(0, roundAgroDecimal(Number(l.stockActual) || 0, 4)),
+              sinVencimiento: l.sinVencimiento === true || !(l.fechaVencimiento && l.fechaVencimiento.trim()),
+              fechaVencimiento:
+                l.sinVencimiento === true || !(l.fechaVencimiento && l.fechaVencimiento.trim())
+                  ? undefined
+                  : l.fechaVencimiento.trim(),
+            };
+          })
         : [
             {
               id: editingLotes[0]?.id || `${editingInsumo.id}-lote-base`,
               codigoLote: formFito.lote.trim() || editingLotes[0]?.codigoLote || 'LOTE-BASE',
-              fechaElaboracion: formFito.fechaElaboracion.trim() || undefined,
+              sinElaboracion: sinElabForm,
+              fechaElaboracion: elabForm,
               fechaVencimiento: vencForm,
               sinVencimiento: sinVencForm,
               stockActual: stockForm,
@@ -1355,7 +1387,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
       estadoFertilizante: formFito.categoriaFito === 'fertilizante' ? formFito.estadoFertilizante : undefined,
       solubilidadFertilizante: formFito.categoriaFito === 'fertilizante' ? formFito.solubilidadFertilizante : undefined,
       composicionFertilizante: formFito.categoriaFito === 'fertilizante' ? finalComposicion : undefined,
-      fechaElaboracion: formFito.fechaElaboracion.trim() || undefined,
+      sinElaboracion: sinElabForm,
+      fechaElaboracion: elabForm,
       sinVencimiento: sinVencForm,
       fechaVencimiento: vencForm,
       destinosUso: formFito.destinosUso,
@@ -1391,11 +1424,13 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
     if (!item || !Number.isFinite(monto) || monto <= 0) return;
 
     if (reponerModo === 'nuevo_lote') {
+      const sinElabRep = reponerSinElaboracion || !reponerFechaElaboracion.trim();
       const updated = agregarNuevoLoteAInsumo(item, {
         codigoLote:
           reponerLoteCodigo.trim() ||
           `LT-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}`,
-        fechaElaboracion: reponerFechaElaboracion.trim() || undefined,
+        sinElaboracion: sinElabRep,
+        fechaElaboracion: sinElabRep ? undefined : reponerFechaElaboracion.trim(),
         fechaVencimiento: reponerSinVencimiento ? undefined : reponerFechaVencimiento.trim() || undefined,
         sinVencimiento: reponerSinVencimiento || !reponerFechaVencimiento.trim(),
         stockActual: roundAgroDecimal(monto, 4),
@@ -1945,21 +1980,28 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                             </strong>
                           );
                         }
+                        if (item.sinElaboracion) {
+                          return (
+                            <strong className="font-mono text-stone-600 dark:text-stone-400">
+                              No incluye
+                            </strong>
+                          );
+                        }
                         if (canEdit) {
                           return (
                             <button
                               type="button"
                               onClick={() => handleOpenEdit(item)}
-                              title="Agregar fecha de fabricación en la ficha del producto"
+                              title="Agregar fecha de fabricación o marcar No incluye"
                               className="font-mono font-bold text-amber-800 dark:text-amber-300 hover:underline cursor-pointer text-left"
                             >
-                              Sin fecha · Agregar
+                              Sin fecha · Editar
                             </button>
                           );
                         }
                         return (
                           <strong className="font-mono text-stone-500 dark:text-stone-400">
-                            No registrada
+                            No incluye
                           </strong>
                         );
                       })()}
@@ -2033,14 +2075,12 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                             >
                               <div className="min-w-0 truncate">
                                 <span className="font-mono font-bold">{lote.codigoLote}</span>
-                                {lote.fechaElaboracion && (
-                                  <>
-                                    <span className="mx-1 opacity-50">·</span>
-                                    <span className="text-[10px] opacity-85">
-                                      Fab {formatProductDateLabel(lote.fechaElaboracion)}
-                                    </span>
-                                  </>
-                                )}
+                                <span className="mx-1 opacity-50">·</span>
+                                <span className="text-[10px] opacity-85">
+                                  {lote.fechaElaboracion
+                                    ? `Fab ${formatProductDateLabel(lote.fechaElaboracion)}`
+                                    : 'Fab No incluye'}
+                                </span>
                                 <span className="mx-1 opacity-50">·</span>
                                 <span className="text-[10px]">
                                   {lote.sinVencimiento
@@ -2107,9 +2147,10 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                       );
                       setReponerModo('nuevo_lote');
                       setReponerLoteCodigo(`LT-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}`);
-                      setReponerFechaElaboracion(getCurrentYearMonth());
+                      setReponerSinElaboracion(Boolean(item.sinElaboracion));
+                      setReponerFechaElaboracion(item.sinElaboracion ? '' : getCurrentYearMonth());
                       setReponerFechaVencimiento('');
-                      setReponerSinVencimiento(false);
+                      setReponerSinVencimiento(Boolean(item.sinVencimiento));
                     }}
                     className="px-3 py-1.5 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-900 dark:text-emerald-200 font-bold rounded-xl text-xs flex items-center gap-1 transition-colors cursor-pointer"
                   >
@@ -2221,14 +2262,20 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
-                        F. Elaboración:
+                        F. Fabricación:
                       </label>
-                      <input
-                        type="month"
-                        value={reponerFechaElaboracion}
-                        onChange={(e) => setReponerFechaElaboracion(e.target.value)}
-                        className="w-full p-2 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
-                      />
+                      {reponerSinElaboracion ? (
+                        <div className="p-2 bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg font-mono text-stone-500">
+                          No incluye fabricación
+                        </div>
+                      ) : (
+                        <input
+                          type="month"
+                          value={reponerFechaElaboracion}
+                          onChange={(e) => setReponerFechaElaboracion(e.target.value)}
+                          className="w-full p-2 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
+                        />
+                      )}
                     </div>
                     <div>
                       <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
@@ -2248,18 +2295,32 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                       )}
                     </div>
                   </div>
-                  <label className="flex items-center gap-2 text-[11px] font-semibold text-stone-700 dark:text-stone-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={reponerSinVencimiento}
-                      onChange={(e) => {
-                        setReponerSinVencimiento(e.target.checked);
-                        if (e.target.checked) setReponerFechaVencimiento('');
-                      }}
-                      className="rounded border-stone-300 dark:border-stone-700 text-emerald-700"
-                    />
-                    <span>Sin fecha de vencimiento</span>
-                  </label>
+                  <div className="flex flex-wrap items-center gap-4">
+                    <label className="flex items-center gap-2 text-[11px] font-semibold text-stone-700 dark:text-stone-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={reponerSinElaboracion}
+                        onChange={(e) => {
+                          setReponerSinElaboracion(e.target.checked);
+                          if (e.target.checked) setReponerFechaElaboracion('');
+                        }}
+                        className="rounded border-stone-300 dark:border-stone-700 text-emerald-700"
+                      />
+                      <span>No incluye fecha de fabricación</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-[11px] font-semibold text-stone-700 dark:text-stone-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={reponerSinVencimiento}
+                        onChange={(e) => {
+                          setReponerSinVencimiento(e.target.checked);
+                          if (e.target.checked) setReponerFechaVencimiento('');
+                        }}
+                        className="rounded border-stone-300 dark:border-stone-700 text-emerald-700"
+                      />
+                      <span>Sin fecha de vencimiento</span>
+                    </label>
+                  </div>
                 </div>
               )}
 
@@ -2538,24 +2599,41 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                 </div>
               )}
 
-              {/* Fechas de Fabricación y Vencimiento (Mes/Año por defecto + opción Sin vencimiento) */}
+              {/* Fechas de Fabricación y Vencimiento (Mes/Año por defecto + opción No incluye / Sin vencimiento) */}
               <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-800 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="flex items-center gap-2 text-xs font-bold text-stone-800 dark:text-stone-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formFito.sinVencimiento}
-                      onChange={(e) =>
-                        setFormFito({
-                          ...formFito,
-                          sinVencimiento: e.target.checked,
-                          fechaVencimiento: e.target.checked ? '' : formFito.fechaVencimiento,
-                        })
-                      }
-                      className="rounded border-stone-300 dark:border-stone-700 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-stone-800"
-                    />
-                    <span>Sin fecha de vencimiento (ej. enmiendas minerales / productos que no vencen)</span>
-                  </label>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                    <label className="flex items-center gap-2 text-xs font-bold text-stone-800 dark:text-stone-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={formFito.sinElaboracion}
+                        onChange={(e) =>
+                          setFormFito({
+                            ...formFito,
+                            sinElaboracion: e.target.checked,
+                            fechaElaboracion: e.target.checked ? '' : formFito.fechaElaboracion,
+                          })
+                        }
+                        className="rounded border-stone-300 dark:border-stone-700 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-stone-800"
+                      />
+                      <span>No incluye fecha de fabricación</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-xs font-bold text-stone-800 dark:text-stone-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={formFito.sinVencimiento}
+                        onChange={(e) =>
+                          setFormFito({
+                            ...formFito,
+                            sinVencimiento: e.target.checked,
+                            fechaVencimiento: e.target.checked ? '' : formFito.fechaVencimiento,
+                          })
+                        }
+                        className="rounded border-stone-300 dark:border-stone-700 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-stone-800"
+                      />
+                      <span>Sin fecha de vencimiento (no vence)</span>
+                    </label>
+                  </div>
 
                   <label className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-600 dark:text-stone-400 cursor-pointer">
                     <input
@@ -2566,12 +2644,16 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                         setUsarDiaExacto(exact);
                         setFormFito((prev) => ({
                           ...prev,
-                          fechaElaboracion: exact
-                            ? toDayValue(prev.fechaElaboracion)
-                            : toMonthValue(prev.fechaElaboracion),
-                          fechaVencimiento: exact
-                            ? toDayValue(prev.fechaVencimiento)
-                            : toMonthValue(prev.fechaVencimiento),
+                          fechaElaboracion: prev.sinElaboracion
+                            ? ''
+                            : exact
+                              ? toDayValue(prev.fechaElaboracion)
+                              : toMonthValue(prev.fechaElaboracion),
+                          fechaVencimiento: prev.sinVencimiento
+                            ? ''
+                            : exact
+                              ? toDayValue(prev.fechaVencimiento)
+                              : toMonthValue(prev.fechaVencimiento),
                         }));
                       }}
                       className="rounded border-stone-300 dark:border-stone-700 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-stone-800"
@@ -2585,12 +2667,18 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                     <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
                       Fecha de Fabricación / Elaboración {usarDiaExacto ? '(Día/Mes/Año)' : '(Mes/Año)'}:
                     </label>
-                    <input
-                      type={usarDiaExacto ? 'date' : 'month'}
-                      value={formFito.fechaElaboracion}
-                      onChange={(e) => setFormFito({ ...formFito, fechaElaboracion: e.target.value })}
-                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
-                    />
+                    {formFito.sinElaboracion ? (
+                      <div className="w-full p-2 bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-800 rounded-lg font-mono text-stone-500 dark:text-stone-400">
+                        No incluye fabricación (No aplica)
+                      </div>
+                    ) : (
+                      <input
+                        type={usarDiaExacto ? 'date' : 'month'}
+                        value={formFito.fechaElaboracion}
+                        onChange={(e) => setFormFito({ ...formFito, fechaElaboracion: e.target.value })}
+                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
+                      />
+                    )}
                   </div>
                   <div>
                     <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
@@ -3138,21 +3226,38 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
               {/* Fechas de Fabricación y Vencimiento */}
               <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-800 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="flex items-center gap-2 text-xs font-bold text-stone-800 dark:text-stone-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formFito.sinVencimiento}
-                      onChange={(e) =>
-                        setFormFito({
-                          ...formFito,
-                          sinVencimiento: e.target.checked,
-                          fechaVencimiento: e.target.checked ? '' : formFito.fechaVencimiento,
-                        })
-                      }
-                      className="rounded border-stone-300 dark:border-stone-700 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-stone-800"
-                    />
-                    <span>Sin fecha de vencimiento (no vence)</span>
-                  </label>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                    <label className="flex items-center gap-2 text-xs font-bold text-stone-800 dark:text-stone-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={formFito.sinElaboracion}
+                        onChange={(e) =>
+                          setFormFito({
+                            ...formFito,
+                            sinElaboracion: e.target.checked,
+                            fechaElaboracion: e.target.checked ? '' : formFito.fechaElaboracion,
+                          })
+                        }
+                        className="rounded border-stone-300 dark:border-stone-700 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-stone-800"
+                      />
+                      <span>No incluye fecha de fabricación</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-xs font-bold text-stone-800 dark:text-stone-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={formFito.sinVencimiento}
+                        onChange={(e) =>
+                          setFormFito({
+                            ...formFito,
+                            sinVencimiento: e.target.checked,
+                            fechaVencimiento: e.target.checked ? '' : formFito.fechaVencimiento,
+                          })
+                        }
+                        className="rounded border-stone-300 dark:border-stone-700 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-stone-800"
+                      />
+                      <span>Sin fecha de vencimiento (no vence)</span>
+                    </label>
+                  </div>
 
                   <label className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-600 dark:text-stone-400 cursor-pointer">
                     <input
@@ -3163,12 +3268,16 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                         setUsarDiaExacto(exact);
                         setFormFito((prev) => ({
                           ...prev,
-                          fechaElaboracion: exact
-                            ? toDayValue(prev.fechaElaboracion)
-                            : toMonthValue(prev.fechaElaboracion),
-                          fechaVencimiento: exact
-                            ? toDayValue(prev.fechaVencimiento)
-                            : toMonthValue(prev.fechaVencimiento),
+                          fechaElaboracion: prev.sinElaboracion
+                            ? ''
+                            : exact
+                              ? toDayValue(prev.fechaElaboracion)
+                              : toMonthValue(prev.fechaElaboracion),
+                          fechaVencimiento: prev.sinVencimiento
+                            ? ''
+                            : exact
+                              ? toDayValue(prev.fechaVencimiento)
+                              : toMonthValue(prev.fechaVencimiento),
                         }));
                       }}
                       className="rounded border-stone-300 dark:border-stone-700 text-emerald-800 dark:text-emerald-300 bg-white dark:bg-stone-800"
@@ -3182,12 +3291,18 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                     <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
                       Fecha de Fabricación / Elaboración {usarDiaExacto ? '(Día/Mes/Año)' : '(Mes/Año)'}:
                     </label>
-                    <input
-                      type={usarDiaExacto ? 'date' : 'month'}
-                      value={formFito.fechaElaboracion}
-                      onChange={(e) => setFormFito({ ...formFito, fechaElaboracion: e.target.value })}
-                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
-                    />
+                    {formFito.sinElaboracion ? (
+                      <div className="w-full p-2 bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-800 rounded-lg font-mono text-stone-500 dark:text-stone-400">
+                        No incluye fabricación (No aplica)
+                      </div>
+                    ) : (
+                      <input
+                        type={usarDiaExacto ? 'date' : 'month'}
+                        value={formFito.fechaElaboracion}
+                        onChange={(e) => setFormFito({ ...formFito, fechaElaboracion: e.target.value })}
+                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
+                      />
+                    )}
                   </div>
                   <div>
                     <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
@@ -3312,6 +3427,7 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      const sinElabActual = formFito.sinElaboracion || !formFito.fechaElaboracion.trim();
                       const sinVencActual = formFito.sinVencimiento || !formFito.fechaVencimiento.trim();
                       const baseList: LoteInsumoBodega[] =
                         editingLotes.length > 0
@@ -3320,7 +3436,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                                 ? {
                                     ...l,
                                     codigoLote: formFito.lote.trim() || l.codigoLote,
-                                    fechaElaboracion: formFito.fechaElaboracion.trim() || undefined,
+                                    sinElaboracion: sinElabActual,
+                                    fechaElaboracion: sinElabActual ? undefined : formFito.fechaElaboracion.trim(),
                                     fechaVencimiento: sinVencActual ? undefined : formFito.fechaVencimiento.trim(),
                                     sinVencimiento: sinVencActual,
                                     stockActual: Math.max(0, roundAgroDecimal(Number(formFito.stockActual) || 0, 4)),
@@ -3331,7 +3448,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                               {
                                 id: `${editingInsumo.id}-lote-1`,
                                 codigoLote: formFito.lote.trim() || 'LOTE-BASE',
-                                fechaElaboracion: formFito.fechaElaboracion.trim() || undefined,
+                                sinElaboracion: sinElabActual,
+                                fechaElaboracion: sinElabActual ? undefined : formFito.fechaElaboracion.trim(),
                                 fechaVencimiento: sinVencActual ? undefined : formFito.fechaVencimiento.trim(),
                                 sinVencimiento: sinVencActual,
                                 stockActual: Math.max(0, roundAgroDecimal(Number(formFito.stockActual) || 0, 4)),
@@ -3340,7 +3458,8 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                       const nuevo: LoteInsumoBodega = {
                         id: `lot-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
                         codigoLote: `LT-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${baseList.length + 1}`,
-                        fechaElaboracion: getCurrentYearMonth(),
+                        sinElaboracion: formFito.sinElaboracion,
+                        fechaElaboracion: formFito.sinElaboracion ? undefined : getCurrentYearMonth(),
                         fechaVencimiento: '',
                         sinVencimiento: false,
                         stockActual: 0,
@@ -3372,11 +3491,13 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                           ...prev,
                           stockActual: total,
                           lote: first?.codigoLote || prev.lote,
-                          fechaElaboracion: first?.fechaElaboracion
-                            ? usarDiaExacto
-                              ? toDayValue(first.fechaElaboracion)
-                              : toMonthValue(first.fechaElaboracion)
-                            : prev.fechaElaboracion,
+                          sinElaboracion: first ? Boolean(first.sinElaboracion || !first.fechaElaboracion) : prev.sinElaboracion,
+                          fechaElaboracion:
+                            first && !first.sinElaboracion && first.fechaElaboracion
+                              ? usarDiaExacto
+                                ? toDayValue(first.fechaElaboracion)
+                                : toMonthValue(first.fechaElaboracion)
+                              : '',
                           sinVencimiento: first ? Boolean(first.sinVencimiento) : prev.sinVencimiento,
                           fechaVencimiento: first && !first.sinVencimiento ? (first.fechaVencimiento || '') : '',
                         }));
@@ -3406,17 +3527,44 @@ export const FitosanitariosView: React.FC<FitosanitariosViewProps> = ({
                           </div>
                           <div className="sm:col-span-3">
                             <label className="block text-[10px] font-bold text-stone-500 mb-0.5">Fabricación:</label>
-                            <input
-                              type="month"
-                              value={toMonthValue(lot.fechaElaboracion)}
-                              onChange={(e) => {
-                                const next = editingLotes.map((x, i) =>
-                                  i === idx ? { ...x, fechaElaboracion: e.target.value } : x
-                                );
-                                syncEditingLotes(next);
-                              }}
-                              className="w-full p-1 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded font-mono text-[11px] dark:text-stone-100"
-                            />
+                            <div className="flex items-center gap-1.5">
+                              {lot.sinElaboracion ? (
+                                <span className="text-[11px] font-mono text-stone-500">No incluye</span>
+                              ) : (
+                                <input
+                                  type="month"
+                                  value={toMonthValue(lot.fechaElaboracion)}
+                                  onChange={(e) => {
+                                    const next = editingLotes.map((x, i) =>
+                                      i === idx
+                                        ? { ...x, fechaElaboracion: e.target.value, sinElaboracion: false }
+                                        : x
+                                    );
+                                    syncEditingLotes(next);
+                                  }}
+                                  className="w-full p-1 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded font-mono text-[11px] dark:text-stone-100"
+                                />
+                              )}
+                              <label className="flex items-center gap-1 text-[10px] text-stone-500 cursor-pointer shrink-0">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(lot.sinElaboracion)}
+                                  onChange={(e) => {
+                                    const next = editingLotes.map((x, i) =>
+                                      i === idx
+                                        ? {
+                                            ...x,
+                                            sinElaboracion: e.target.checked,
+                                            fechaElaboracion: e.target.checked ? undefined : x.fechaElaboracion,
+                                          }
+                                        : x
+                                    );
+                                    syncEditingLotes(next);
+                                  }}
+                                />
+                                <span>N/A</span>
+                              </label>
+                            </div>
                           </div>
                           <div className="sm:col-span-3">
                             <label className="block text-[10px] font-bold text-stone-500 mb-0.5">Vencimiento:</label>

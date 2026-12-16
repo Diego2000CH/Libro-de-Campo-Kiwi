@@ -55,26 +55,34 @@ export function isLoteVencido(
 
 export function getLotesEfectivosInsumo(item: InsumoInventario): LoteInsumoBodega[] {
   if (Array.isArray(item.lotes) && item.lotes.length > 0) {
-    return item.lotes.map((l, idx) => ({
-      ...l,
-      id: l.id || `${item.id}-lote-${idx + 1}`,
-      codigoLote: (l.codigoLote || '').trim() || item.lote || `LT-${idx + 1}`,
-      sinVencimiento:
-        l.sinVencimiento === true || !(l.fechaVencimiento && l.fechaVencimiento.trim()),
-      fechaVencimiento:
-        l.sinVencimiento === true || !(l.fechaVencimiento && l.fechaVencimiento.trim())
-          ? undefined
-          : l.fechaVencimiento.trim(),
-      stockActual: Math.max(0, roundAgroDecimal(Number(l.stockActual) || 0, 4)),
-    }));
+    return item.lotes.map((l, idx) => {
+      const hasFab = Boolean(!l.sinElaboracion && l.fechaElaboracion && l.fechaElaboracion.trim());
+      return {
+        ...l,
+        id: l.id || `${item.id}-lote-${idx + 1}`,
+        codigoLote: (l.codigoLote || '').trim() || item.lote || `LT-${idx + 1}`,
+        sinElaboracion: l.sinElaboracion === true || !hasFab,
+        fechaElaboracion: hasFab ? l.fechaElaboracion!.trim() : undefined,
+        sinVencimiento:
+          l.sinVencimiento === true || !(l.fechaVencimiento && l.fechaVencimiento.trim()),
+        fechaVencimiento:
+          l.sinVencimiento === true || !(l.fechaVencimiento && l.fechaVencimiento.trim())
+            ? undefined
+            : l.fechaVencimiento.trim(),
+        stockActual: Math.max(0, roundAgroDecimal(Number(l.stockActual) || 0, 4)),
+      };
+    });
   }
 
   const sinVenc = isProductoSinVencimiento(item);
+  const hasFab = Boolean(!item.sinElaboracion && item.fechaElaboracion && item.fechaElaboracion.trim());
+  const sinElab = item.sinElaboracion === true || !hasFab;
   return [
     {
       id: `${item.id}-lote-base`,
       codigoLote: (item.lote || '').trim() || 'LOTE-BASE',
-      fechaElaboracion: item.fechaElaboracion,
+      sinElaboracion: sinElab,
+      fechaElaboracion: sinElab ? undefined : item.fechaElaboracion!.trim(),
       fechaVencimiento: sinVenc ? undefined : item.fechaVencimiento,
       sinVencimiento: sinVenc,
       stockActual: Math.max(0, roundAgroDecimal(Number(item.stockActual) || 0, 4)),
@@ -312,18 +320,23 @@ export function sincronizarResumenLotesInsumo(item: InsumoInventario): InsumoInv
     return item;
   }
 
-  const lotesLimpios = item.lotes.map((l, idx) => ({
-    ...l,
-    id: l.id || `${item.id}-lote-${idx + 1}`,
-    codigoLote: (l.codigoLote || '').trim() || `LT-${idx + 1}`,
-    stockActual: Math.max(0, roundAgroDecimal(Number(l.stockActual) || 0, 4)),
-    sinVencimiento:
-      l.sinVencimiento === true || !(l.fechaVencimiento && l.fechaVencimiento.trim()),
-    fechaVencimiento:
-      l.sinVencimiento === true || !(l.fechaVencimiento && l.fechaVencimiento.trim())
-        ? undefined
-        : l.fechaVencimiento.trim(),
-  }));
+  const lotesLimpios = item.lotes.map((l, idx) => {
+    const hasFab = Boolean(!l.sinElaboracion && l.fechaElaboracion && l.fechaElaboracion.trim());
+    return {
+      ...l,
+      id: l.id || `${item.id}-lote-${idx + 1}`,
+      codigoLote: (l.codigoLote || '').trim() || `LT-${idx + 1}`,
+      sinElaboracion: l.sinElaboracion === true || !hasFab,
+      fechaElaboracion: hasFab ? l.fechaElaboracion!.trim() : undefined,
+      stockActual: Math.max(0, roundAgroDecimal(Number(l.stockActual) || 0, 4)),
+      sinVencimiento:
+        l.sinVencimiento === true || !(l.fechaVencimiento && l.fechaVencimiento.trim()),
+      fechaVencimiento:
+        l.sinVencimiento === true || !(l.fechaVencimiento && l.fechaVencimiento.trim())
+          ? undefined
+          : l.fechaVencimiento.trim(),
+    };
+  });
 
   const ordenados = ordenarLotesFefo(lotesLimpios, item.id);
   const resumen =
@@ -336,21 +349,20 @@ export function sincronizarResumenLotesInsumo(item: InsumoInventario): InsumoInv
     4
   );
   const fallbackFab =
-    lotesLimpios.find((l) => l.fechaElaboracion && l.fechaElaboracion.trim() && l.stockActual > 0)
+    lotesLimpios.find((l) => !l.sinElaboracion && l.fechaElaboracion && l.fechaElaboracion.trim() && l.stockActual > 0)
       ?.fechaElaboracion?.trim() ||
-    lotesLimpios.find((l) => l.fechaElaboracion && l.fechaElaboracion.trim())
+    lotesLimpios.find((l) => !l.sinElaboracion && l.fechaElaboracion && l.fechaElaboracion.trim())
       ?.fechaElaboracion?.trim();
+  const resumenFab = resumen && !resumen.sinElaboracion ? resumen.fechaElaboracion?.trim() : undefined;
+  const finalFab = resumenFab || fallbackFab || undefined;
 
   return {
     ...item,
     stockActual: totalStock,
     lotes: lotesLimpios,
     lote: resumen?.codigoLote || item.lote,
-    fechaElaboracion:
-      resumen?.fechaElaboracion?.trim() ||
-      fallbackFab ||
-      item.fechaElaboracion?.trim() ||
-      undefined,
+    sinElaboracion: !finalFab,
+    fechaElaboracion: finalFab,
     sinVencimiento: resumen ? resumen.sinVencimiento : item.sinVencimiento,
     fechaVencimiento: resumen
       ? resumen.sinVencimiento
@@ -373,6 +385,10 @@ export function agregarNuevoLoteAInsumo(
     nuevoLote.sinVencimiento === true ||
     !(nuevoLote.fechaVencimiento && nuevoLote.fechaVencimiento.trim());
   const vencNuevo = sinVencNuevo ? undefined : nuevoLote.fechaVencimiento!.trim();
+  const sinElabNuevo =
+    nuevoLote.sinElaboracion === true ||
+    !(nuevoLote.fechaElaboracion && nuevoLote.fechaElaboracion.trim());
+  const fabNuevo = sinElabNuevo ? undefined : nuevoLote.fechaElaboracion!.trim();
   const codigoClean =
     (nuevoLote.codigoLote || '').trim() ||
     `LT-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}`;
@@ -398,7 +414,8 @@ export function agregarNuevoLoteAInsumo(
         ? {
             ...l,
             stockActual: roundAgroDecimal(l.stockActual + qty, 4),
-            fechaElaboracion: nuevoLote.fechaElaboracion || l.fechaElaboracion,
+            sinElaboracion: sinElabNuevo && Boolean(l.sinElaboracion || !l.fechaElaboracion),
+            fechaElaboracion: fabNuevo || (l.sinElaboracion ? undefined : l.fechaElaboracion),
             fechaIngreso: nuevoLote.fechaIngreso || l.fechaIngreso || hoyIso,
           }
         : l
@@ -407,7 +424,8 @@ export function agregarNuevoLoteAInsumo(
     const added: LoteInsumoBodega = {
       id: nuevoLote.id || `lot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       codigoLote: codigoClean,
-      fechaElaboracion: nuevoLote.fechaElaboracion || undefined,
+      sinElaboracion: sinElabNuevo,
+      fechaElaboracion: fabNuevo,
       fechaVencimiento: vencNuevo,
       sinVencimiento: sinVencNuevo,
       stockActual: qty,
@@ -548,7 +566,8 @@ export function revertirDeduccionFefoInventario(
         lotes.push({
           id: ref.loteId || `lot-rest-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
           codigoLote: ref.codigoLote || 'LOTE-BASE',
-          fechaElaboracion: item.fechaElaboracion,
+          sinElaboracion: item.sinElaboracion === true || !item.fechaElaboracion,
+          fechaElaboracion: item.sinElaboracion ? undefined : item.fechaElaboracion,
           fechaVencimiento: ref.fechaVencimiento,
           sinVencimiento: !ref.fechaVencimiento,
           stockActual: qty,

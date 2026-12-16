@@ -960,6 +960,13 @@ function buildBodegaFitoSection(b: ReportBuilder, items: InsumoInventario[]) {
       .filter(Boolean)
       .join('\n');
 
+    const fabResolved = resolveFechaElaboracionProducto(item);
+    const fabTxt = fabResolved
+      ? formatProductDateLabel(fabResolved)
+      : item.sinElaboracion
+      ? 'No incluye'
+      : '—';
+
     return [
       `${item.nombreComercial}\nSAG: ${str(item.numeroRegistroSAG, 'S/R')} · ${
         lotesFefo.length > 1 ? 'Lotes FEFO' : 'Lote'
@@ -969,7 +976,7 @@ function buildBodegaFitoSection(b: ReportBuilder, items: InsumoInventario[]) {
       `${num(item.stockActual, 2)} ${item.unidad}\nMín: ${num(item.stockMinimo, 2)} ${getUnidadStockMinimo(
         item
       )}${bajoMin ? '\n[BAJO MÍNIMO]' : ''}`,
-      `${carenciaTxt}\nFab: ${formatProductDateLabel(resolveFechaElaboracionProducto(item))}\nVenc: ${vencTxt}${
+      `${carenciaTxt}\nFab: ${fabTxt}\nVenc: ${vencTxt}${
         tieneLoteVencido ? '\n[LOTE VENCIDO]' : ''
       }`,
       dosisObs || '—',
@@ -1014,6 +1021,13 @@ function buildBodegaMaterialesSection(b: ReportBuilder, items: InsumoInventario[
       ? 'Sin vencimiento'
       : formatProductDateLabel(item.fechaVencimiento, 'Sin vencimiento');
 
+    const fabResolved = resolveFechaElaboracionProducto(item);
+    const fabTxt = fabResolved
+      ? formatProductDateLabel(fabResolved)
+      : item.sinElaboracion
+      ? 'No incluye'
+      : '—';
+
     return [
       `${item.nombreComercial}\nProv: ${str(item.fabricante)}`,
       catTxt,
@@ -1023,7 +1037,7 @@ function buildBodegaMaterialesSection(b: ReportBuilder, items: InsumoInventario[
       )}${bajoMin ? ' [BAJO]' : ''}\nConsumo: ${num(item.consumoHistoricoAcumulado || 0, 2)} ${
         item.unidad
       }`,
-      `Fab: ${formatProductDateLabel(resolveFechaElaboracionProducto(item))}\nVenc: ${vencTxt}`,
+      `Fab: ${fabTxt}\nVenc: ${vencTxt}`,
       `${destinosTxt}\n${str(item.ubicacionBodega)}${
         item.observaciones ? `\n${item.observaciones}` : ''
       }`,

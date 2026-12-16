@@ -243,6 +243,7 @@ export type EstadoAutorizacionKiwi = 'autorizado' | 'no_autorizado' | 'revisar_e
 export interface LoteInsumoBodega {
   id: string;
   codigoLote: string;
+  sinElaboracion?: boolean;
   fechaElaboracion?: string;
   fechaVencimiento?: string;
   sinVencimiento?: boolean;
@@ -280,6 +281,7 @@ export interface InsumoInventario {
   composicionFertilizante?: string; // Composición N-P-K y microelementos
   
   // Fechas de fabricación / elaboración y vencimiento (soporta YYYY-MM o YYYY-MM-DD)
+  sinElaboracion?: boolean;
   fechaElaboracion?: string;
   sinVencimiento?: boolean;
   fechaVencimiento?: string;
