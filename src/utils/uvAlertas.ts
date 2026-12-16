@@ -105,6 +105,31 @@ export function clasificarRiesgoUv(uv: number): ClasificacionUv {
   };
 }
 
+export const CLIMA_LOCATION_EVENT = 'fundo_clima_location_changed';
+
+export function saveOrchardGeoLocation(
+  lat: number,
+  lng: number,
+  nombre?: string
+): void {
+  if (typeof window === 'undefined') return;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+  try {
+    localStorage.setItem('fundo_clima_lat', lat.toString());
+    localStorage.setItem('fundo_clima_lng', lng.toString());
+    if (nombre && nombre.trim()) {
+      localStorage.setItem('fundo_clima_nombre', nombre.trim());
+    }
+    window.dispatchEvent(
+      new CustomEvent(CLIMA_LOCATION_EVENT, {
+        detail: { lat, lng, nombre: nombre?.trim() },
+      })
+    );
+  } catch {
+    // Ignorar si localStorage no está disponible
+  }
+}
+
 export function resolveOrchardGeoLocation(
   explotacion?: ExplotacionAgricola | null,
   parcelas?: Parcela[] | null,
@@ -133,7 +158,7 @@ export function resolveOrchardGeoLocation(
       const savedLat = Number.parseFloat(localStorage.getItem('fundo_clima_lat') || '');
       const savedLng = Number.parseFloat(localStorage.getItem('fundo_clima_lng') || '');
       const savedName = localStorage.getItem('fundo_clima_nombre') || '';
-      if (Number.isFinite(savedLat) && Number.isFinite(savedLng) && savedLat !== -34.9828) {
+      if (Number.isFinite(savedLat) && Number.isFinite(savedLng)) {
         return {
           lat: savedLat,
           lng: savedLng,
@@ -223,16 +248,29 @@ export function parseUvForecastResponse(data: any): PronosticoUvGeorreferenciado
   }
 
   const ochoAmEntry = todayHourly.find((h) => h.hora.startsWith('08:'));
-  const uvActualRaw = Number(data?.current?.uv_index);
-  const uvActual = Number.isFinite(uvActualRaw) ? Math.round(uvActualRaw * 10) / 10 : 0;
+  const horaPrefix = horaLocalActual.slice(0, 2);
+  const currentHourEntry = todayHourly.find((h) => h.hora.startsWith(`${horaPrefix}:`));
+  const uvActualRaw = data?.current?.uv_index;
+  const uvActualParsed =
+    typeof uvActualRaw === 'number' && Number.isFinite(uvActualRaw)
+      ? uvActualRaw
+      : typeof uvActualRaw === 'string' && uvActualRaw.trim() !== '' && Number.isFinite(Number(uvActualRaw))
+      ? Number(uvActualRaw)
+      : currentHourEntry
+      ? currentHourEntry.uv
+      : 0;
+  const uvActual = Math.max(0, Math.round(uvActualParsed * 10) / 10);
   const uvOchoAm = ochoAmEntry ? ochoAmEntry.uv : uvActual;
 
-  const dailyMaxRaw = Number(data?.daily?.uv_index_max?.[0]);
+  const dailyTimes: string[] = Array.isArray(data?.daily?.time) ? data.daily.time : [];
+  const matchedDailyIdx = dailyTimes.indexOf(fechaLocal);
+  const dailyIdx = matchedDailyIdx >= 0 ? matchedDailyIdx : 0;
+  const dailyMaxRaw = Number(data?.daily?.uv_index_max?.[dailyIdx]);
   const maxFromHourly =
     todayHourly.length > 0 ? Math.max(...todayHourly.map((h) => h.uv)) : uvActual;
   const uvMaximoDia = Number.isFinite(dailyMaxRaw)
-    ? Math.round(Math.max(dailyMaxRaw, maxFromHourly) * 10) / 10
-    : Math.round(maxFromHourly * 10) / 10;
+    ? Math.max(0, Math.round(Math.max(dailyMaxRaw, maxFromHourly) * 10) / 10)
+    : Math.max(0, Math.round(maxFromHourly * 10) / 10);
 
   let horaPicoUv = '13:00 hrs';
   if (todayHourly.length > 0) {

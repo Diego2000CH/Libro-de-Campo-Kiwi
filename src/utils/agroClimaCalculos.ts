@@ -76,6 +76,22 @@ export const ETAPAS_GDD_KIWI: EtapaFenologicaKiwiGDD[] = [
   },
 ];
 
+/**
+ * Devuelve la fecha actual en zona horaria America/Santiago en formato YYYY-MM-DD.
+ */
+export function getChileTodayISO(now: Date = new Date()): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Santiago',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now);
+  } catch {
+    return now.toISOString().split('T')[0];
+  }
+}
+
 export function getTemporadaDefaults(refDate?: string): {
   fechaInicioHF: string;
   fechaFinHF: string;
@@ -224,7 +240,7 @@ export function normalizarCondicionHorasFrio(
   const pctHF = Number(((totalHF / metaHF) * 100).toFixed(1));
 
   return {
-    fechaCorte: hf?.fechaCorte || new Date().toISOString().split('T')[0],
+    fechaCorte: hf?.fechaCorte || getChileTodayISO(),
     totalAcumuladoHF: totalHF,
     metaVariedadHF: metaHF,
     modeloCalculo: hf?.modeloCalculo || 'Weinberger (< 7.2°C)',
@@ -252,6 +268,7 @@ export function normalizarCondicionHorasFrio(
     sincronizarDesdeRegistros: hf?.sincronizarDesdeRegistros ?? true,
     autoActualizarDiario: hf?.autoActualizarDiario ?? true,
     ...(hf?.ultimaCoordAuto ? { ultimaCoordAuto: hf.ultimaCoordAuto } : {}),
+    ...(hf?.ultimaModeloAuto ? { ultimaModeloAuto: hf.ultimaModeloAuto } : {}),
   };
 }
 

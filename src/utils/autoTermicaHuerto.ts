@@ -7,31 +7,18 @@ import {
 } from '../types/campo';
 import {
   calcularGradosDiaPeriodo,
+  getChileTodayISO,
   getTemporadaDefaults,
   sumarRegistrosTermicos,
 } from './agroClimaCalculos';
 import { resolveOrchardGeoLocation } from './uvAlertas';
 
+export { getChileTodayISO };
+
 export const AUTO_TERMICA_ID_PREFIX = 'auto-om-';
 
 export function isAutoRegistroTermico(reg: Pick<RegistroTermicoHuerto, 'id'>): boolean {
   return typeof reg.id === 'string' && reg.id.startsWith(AUTO_TERMICA_ID_PREFIX);
-}
-
-/**
- * Devuelve la fecha actual en zona horaria America/Santiago en formato YYYY-MM-DD.
- */
-export function getChileTodayISO(now: Date = new Date()): string {
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Santiago',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(now);
-  } catch {
-    return now.toISOString().split('T')[0];
-  }
 }
 
 export function addDaysISO(isoDate: string, deltaDays: number): string {
@@ -176,6 +163,7 @@ export function recalcularRegistrosAutoParaVentanas(
   const tempBase = cond.tempBaseGddC ?? defaults.tempBaseGddC;
   const tempTecho = cond.tempTechoGddC ?? defaults.tempTechoGddC;
   const modelo = cond.modeloCalculo || 'Weinberger (< 7.2°C)';
+  const modeloChanged = Boolean(cond.ultimaModeloAuto && cond.ultimaModeloAuto !== modelo);
 
   const manualCovered = buildManualCoveredDatesSet(registros);
   const nonAuto = registros.filter((r) => !isAutoRegistroTermico(r));
@@ -197,7 +185,7 @@ export function recalcularRegistrosAutoParaVentanas(
         : r.gradosDiaPeriodo
       : 0;
     const nextHF = inHF
-      ? r.horasFrioPeriodo > 0
+      ? !modeloChanged && r.horasFrioPeriodo > 0
         ? r.horasFrioPeriodo
         : hasTemps
         ? calcularHorasFrioDiarias(undefined, modelo, r.tempMinC, r.tempMaxC)
@@ -403,7 +391,9 @@ function isCondicionEqual(a: CondicionHorasFrio, b: CondicionHorasFrio): boolean
     a.tempTechoGddC === b.tempTechoGddC &&
     a.sincronizarDesdeRegistros === b.sincronizarDesdeRegistros &&
     a.autoActualizarDiario === b.autoActualizarDiario &&
-    a.ultimaCoordAuto === b.ultimaCoordAuto
+    a.ultimaCoordAuto === b.ultimaCoordAuto &&
+    a.ultimaModeloAuto === b.ultimaModeloAuto &&
+    a.modeloCalculo === b.modeloCalculo
   );
 }
 
@@ -473,6 +463,7 @@ export async function syncTermicaDiariaAutomatica(params: {
   }
 
   const coordChanged = Boolean(horasFrio.ultimaCoordAuto && horasFrio.ultimaCoordAuto !== coordKey);
+  const modeloChanged = Boolean(horasFrio.ultimaModeloAuto && horasFrio.ultimaModeloAuto !== modelo);
   const manualCovered = buildManualCoveredDatesSet(registrosTermicos);
   const existingAutoMap = new Map<string, RegistroTermicoHuerto>();
   if (!coordChanged && !forceRefetch) {
@@ -503,7 +494,8 @@ export async function syncTermicaDiariaAutomatica(params: {
     const existing = existingAutoMap.get(d);
     const hasTemps =
       existing && typeof existing.tempMinC === 'number' && typeof existing.tempMaxC === 'number';
-    if (!hasTemps || forceRefetch || coordChanged) {
+    const inHF = d >= iniHF && d <= finHF;
+    if (!hasTemps || forceRefetch || coordChanged || (modeloChanged && inHF)) {
       missingArchiveDays.push(d);
     }
   }
@@ -521,7 +513,7 @@ export async function syncTermicaDiariaAutomatica(params: {
       geo.lat.toFixed(6)
     )}&longitude=${encodeURIComponent(
       geo.lng.toFixed(6)
-    )}&start_date=${startArch}&end_date=${endArch}&hourly=temperature_2m&daily=temperature_2m_max,temperature_2m_min&timezone=America%2FSantiago`;
+    )}&start_date=${startArch}&end_date=${endArch}&hourly=temperature_2m&daily=temperature_2m_max,temperature_2m_min&timezone=auto`;
 
     requests.push(
       fetchOpenMeteoWithTimeout(archiveUrl, 18000).then((json) => {
@@ -537,12 +529,12 @@ export async function syncTermicaDiariaAutomatica(params: {
     );
   }
 
-  if (needsRecentForecast || forceRefetch) {
+  if (needsRecentForecast || forceRefetch || modeloChanged || coordChanged) {
     const forecastUrl = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(
       geo.lat.toFixed(6)
     )}&longitude=${encodeURIComponent(
       geo.lng.toFixed(6)
-    )}&hourly=temperature_2m&daily=temperature_2m_max,temperature_2m_min&timezone=America%2FSantiago&past_days=14&forecast_days=1`;
+    )}&hourly=temperature_2m&daily=temperature_2m_max,temperature_2m_min&timezone=auto&past_days=14&forecast_days=1`;
 
     requests.push(
       fetchOpenMeteoWithTimeout(forecastUrl, 15000).then((json) => {
@@ -637,10 +629,19 @@ export async function syncTermicaDiariaAutomatica(params: {
       : 0;
 
     let hfDia = 0;
+    const latestModeloChanged =
+      modeloChanged ||
+      Boolean(latestHF.ultimaModeloAuto && latestHF.ultimaModeloAuto !== latestModelo);
     if (inHF) {
       if (fetched?.hourlyTemps && fetched.hourlyTemps.length >= 18) {
         hfDia = calcularHorasFrioDiarias(fetched.hourlyTemps, latestModelo, tMin, tMax);
-      } else if (existing && !coordChanged && typeof existing.horasFrioPeriodo === 'number' && latestModelo === modelo) {
+      } else if (
+        existing &&
+        !coordChanged &&
+        !latestModeloChanged &&
+        !forceRefetch &&
+        typeof existing.horasFrioPeriodo === 'number'
+      ) {
         hfDia = existing.horasFrioPeriodo;
       } else {
         hfDia = calcularHorasFrioDiarias(undefined, latestModelo, tMin, tMax);
@@ -728,6 +729,7 @@ export async function syncTermicaDiariaAutomatica(params: {
     sincronizarDesdeRegistros: shouldAutoSyncTotals,
     autoActualizarDiario: latestHF.autoActualizarDiario ?? true,
     ultimaCoordAuto: coordKey,
+    ultimaModeloAuto: latestModelo,
   };
 
   const changed =

@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ExplotacionAgricola } from '../types/campo';
-import { X, Save, Home, ShieldCheck } from 'lucide-react';
+import { X, Save, Home, MapPin } from 'lucide-react';
+import { saveOrchardGeoLocation } from '../utils/uvAlertas';
 
 interface ModalExplotacionProps {
   isOpen: boolean;
@@ -17,10 +18,25 @@ export const ModalExplotacion: React.FC<ModalExplotacionProps> = ({
 }) => {
   const [formData, setFormData] = useState<ExplotacionAgricola>({ ...explotacion });
 
+  useEffect(() => {
+    if (isOpen) {
+      setFormData({ ...explotacion });
+    }
+  }, [isOpen, explotacion]);
+
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (
+      typeof formData.latitud === 'number' &&
+      typeof formData.longitud === 'number' &&
+      Number.isFinite(formData.latitud) &&
+      Number.isFinite(formData.longitud)
+    ) {
+      const label = `${formData.nombreFundo}${formData.comuna ? ` (${formData.comuna})` : ''}`;
+      saveOrchardGeoLocation(formData.latitud, formData.longitud, label);
+    }
     onSave(formData);
     onClose();
   };
@@ -82,6 +98,43 @@ export const ModalExplotacion: React.FC<ModalExplotacionProps> = ({
               className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 text-stone-900 dark:text-stone-100 rounded-lg"
               required
             />
+          </div>
+
+          <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-800 space-y-2">
+            <div className="font-bold text-stone-800 dark:text-stone-200 flex items-center gap-1.5 text-[11px]">
+              <MapPin className="w-3.5 h-3.5 text-blue-600" />
+              <span>Coordenadas Georreferenciadas (Clima, UV, Heladas, Horas Frío y GDD)</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block font-semibold text-stone-600 dark:text-stone-400 mb-1">Latitud (°):</label>
+                <input
+                  type="number"
+                  step="0.000001"
+                  value={formData.latitud ?? ''}
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value);
+                    setFormData({ ...formData, latitud: Number.isFinite(v) ? v : formData.latitud });
+                  }}
+                  placeholder="-39.628593"
+                  className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 text-stone-900 dark:text-stone-100 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-stone-600 dark:text-stone-400 mb-1">Longitud (°):</label>
+                <input
+                  type="number"
+                  step="0.000001"
+                  value={formData.longitud ?? ''}
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value);
+                    setFormData({ ...formData, longitud: Number.isFinite(v) ? v : formData.longitud });
+                  }}
+                  placeholder="-72.461085"
+                  className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 text-stone-900 dark:text-stone-100 rounded-lg font-mono"
+                />
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2">

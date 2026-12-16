@@ -600,26 +600,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <Thermometer className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
               <h2 className="font-bold text-sm text-stone-900 dark:text-stone-100">Estación {explotacion.nombreFundo}</h2>
             </div>
-            <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold text-[10px]">
-              En Línea
+            <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
+              hasLiveClima
+                ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+            }`}>
+              {hasLiveClima ? 'En Línea' : 'Sincronizando...'}
             </span>
           </div>
 
           <div className="flex items-center justify-between">
             <div>
-              <div className="text-3xl font-black text-stone-900 dark:text-stone-100">{clima?.temperaturaActual ?? 21.5}°C</div>
+              <div className="text-3xl font-black text-stone-900 dark:text-stone-100">
+                {hasLiveClima ? `${clima.temperaturaActual}°C` : '—'}
+              </div>
               <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
-                Mín: {clima?.tempMinima ?? 7.8}°C · Máx: {clima?.tempMaxima ?? 26.2}°C
+                Mín: {hasLiveClima ? `${clima.tempMinima}°C` : '—'} · Máx: {hasLiveClima ? `${clima.tempMaxima}°C` : '—'}
               </div>
               <div className="text-[11px] text-amber-800 dark:text-amber-300 font-bold mt-0.5">
-                +{gddHoy} °D hoy (base {hfNorm.tempBaseGddC}°C)
+                +{gddHoy} °D hoy (base {hfNorm.tempBaseGddC ?? 10}°C)
               </div>
             </div>
             <div className="text-right">
               <span className="inline-block px-2.5 py-1 rounded-xl bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 font-bold text-xs">
                 {clima?.estadoCielo ?? 'Despejado'}
               </span>
-              <div className="text-[11px] text-stone-400 mt-1">HR: {clima?.humedadRelativa ?? 58}%</div>
+              <div className="text-[11px] text-stone-400 mt-1">HR: {hasLiveClima ? `${clima.humedadRelativa}%` : '—'}</div>
             </div>
           </div>
 
@@ -638,32 +644,45 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span className="truncate">{clima?.riesgoBotrytis ?? 'Bajo'}</span>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('clima')}
-              className={`p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
-                typeof clima?.indiceUvMaximo === 'number'
-                  ? clasificarRiesgoUv(clima.indiceUvMaximo).cardClass
-                  : 'bg-amber-50/60 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/80'
-              }`}
-              title="Ver Alerta UV Georreferenciada 08:00 hrs"
-            >
-              <div className="text-[10px] text-stone-500 dark:text-stone-400 font-bold uppercase flex items-center gap-1">
-                <Sun className="w-3 h-3 text-amber-600 shrink-0" />
-                <span>UV Máx</span>
-              </div>
-              <div
-                className={`font-bold mt-0.5 truncate ${
-                  typeof clima?.indiceUvMaximo === 'number'
-                    ? clasificarRiesgoUv(clima.indiceUvMaximo).textClass
-                    : 'text-amber-800 dark:text-amber-300'
-                }`}
-              >
-                {typeof clima?.indiceUvMaximo === 'number'
-                  ? `${clima.indiceUvMaximo.toFixed(1)} · ${clima.nivelRiesgoUv || clasificarRiesgoUv(clima.indiceUvMaximo).nivel}`
-                  : '08:00 Activo'}
-              </div>
-            </button>
+            {(() => {
+              const hasUvActual = typeof clima?.indiceUvActual === 'number';
+              const hasUvMax = typeof clima?.indiceUvMaximo === 'number';
+              const uvShow = hasUvActual ? clima.indiceUvActual! : hasUvMax ? clima.indiceUvMaximo! : 0;
+              const clasif = clasificarRiesgoUv(uvShow);
+              return (
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('clima')}
+                  className={`p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                    hasUvActual || hasUvMax
+                      ? clasif.cardClass
+                      : 'bg-amber-50/60 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/80'
+                  }`}
+                  title="Ver Alerta UV Georreferenciada 08:00 hrs"
+                >
+                  <div className="text-[10px] text-stone-500 dark:text-stone-400 font-bold uppercase flex items-center gap-1">
+                    <Sun className="w-3 h-3 text-amber-600 shrink-0" />
+                    <span>UV Ahora</span>
+                  </div>
+                  <div
+                    className={`font-bold mt-0.5 truncate ${
+                      hasUvActual || hasUvMax
+                        ? clasif.textClass
+                        : 'text-amber-800 dark:text-amber-300'
+                    }`}
+                  >
+                    {hasUvActual || hasUvMax
+                      ? `${uvShow.toFixed(1)} · ${clasif.nivel}`
+                      : '08:00 Activo'}
+                  </div>
+                  {hasUvMax && (
+                    <div className="text-[9px] text-stone-500 dark:text-stone-400 font-mono truncate">
+                      Máx hoy: {clima.indiceUvMaximo!.toFixed(1)}
+                    </div>
+                  )}
+                </button>
+              );
+            })()}
           </div>
 
           <button

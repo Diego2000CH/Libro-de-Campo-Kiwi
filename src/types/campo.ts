@@ -569,6 +569,7 @@ export interface CondicionHorasFrio {
   sincronizarDesdeRegistros?: boolean; // Recalcular totales sumando los registros dentro de cada ventana
   autoActualizarDiario?: boolean; // Actualización automática día a día desde Open-Meteo / estación predial
   ultimaCoordAuto?: string; // Lat,Lng usada en la última sincronización térmica automática
+  ultimaModeloAuto?: CondicionHorasFrio['modeloCalculo']; // Modelo de horas frío usado en la última sincronización
 }
 
 export interface SeguimientoFenologico {

@@ -36,21 +36,24 @@ import {
   X
 } from 'lucide-react';
 import { ExportDocButtons } from './ExportDocButtons';
-import { calcularGradosDiaPeriodo } from '../utils/agroClimaCalculos';
+import { calcularGradosDiaPeriodo, getChileTodayISO } from '../utils/agroClimaCalculos';
 import { exportEventualidadesPDF } from '../utils/pdfExport';
 import { ConfigAlertaUv } from '../types/campo';
 import {
+  CLIMA_LOCATION_EVENT,
   clasificarRiesgoUv,
   DEFAULT_UV_ALERT_CONFIG,
-  parseUvForecastResponse,
   PronosticoUvGeorreferenciado,
+  resolveOrchardGeoLocation,
+  saveOrchardGeoLocation,
 } from '../utils/uvAlertas';
+import {
+  type DiaPronosticoLive,
+  fetchLiveOrchardWeather,
+} from '../utils/liveWeather';
 import { getBrowserNotificationPermission } from '../utils/notificacionesHelada';
 import { compressImageToDataUrl } from '../utils/imageCompress';
-import {
-  type HoraVentanaPulverizacion,
-  parseOpenMeteoHourlyPulverizacion,
-} from '../utils/pulverizacionHelper';
+import { type HoraVentanaPulverizacion } from '../utils/pulverizacionHelper';
 import {
   ESTACIONES_KC_KIWI,
   calcularETc,
@@ -120,19 +123,9 @@ interface GeoResultado {
   longitude: number;
 }
 
-interface DiaPronostico {
-  fecha: string;
-  tempMin: number;
-  tempMax: number;
-  precipitacionMm: number;
-  probabilidadLluvia: number;
-  eto: number;
-  uvMax?: number;
-  codigoClima: number;
-  descripcion: string;
-}
+type DiaPronostico = DiaPronosticoLive;
 
-// Ubicación oficial configurada por el usuario: Entrada Principal
+// Ubicación por defecto de respaldo (Entrada Principal)
 export const UBICACION_ENTRADA_PRINCIPAL = {
   nombre: 'Entrada Principal (-39.6286, -72.4611)',
   lat: -39.628593,
@@ -172,6 +165,9 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
   registrosTermicos = [],
 }) => {
   const [localClima, setLocalClima] = useState<ClimaCondiciones>(climaProp);
+  useEffect(() => {
+    setLocalClima(climaProp);
+  }, [climaProp]);
   const clima = canEdit ? climaProp : localClima;
   const { kc: kcActual, label: kcLabel, presetId: kcPresetId } = resolveClimaKc(clima);
   const etcActual = calcularETc(clima.evapotranspiracionEtoMmDia, kcActual);
@@ -181,28 +177,16 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
 
   const [fotoZoomUrl, setFotoZoomUrl] = useState<string | null>(null);
 
-  // Ubicación seleccionada (prioriza la Entrada Principal especificada por el usuario)
-  const [ubicacionNombre, setUbicacionNombre] = useState<string>(() => {
-    const saved = localStorage.getItem('fundo_clima_nombre');
-    if (!saved || saved.includes('Curicó')) {
-      return UBICACION_ENTRADA_PRINCIPAL.nombre;
-    }
-    return saved;
+  // Ubicación seleccionada unificada (localStorage / explotación / UV personalizada)
+  const initialGeo = resolveOrchardGeoLocation(explotacion, parcelas, alertaUvConfig);
+  const [ubicacionNombre, setUbicacionNombre] = useState<string>(initialGeo.nombre);
+  const [coords, setCoords] = useState<{ lat: number; lng: number }>({
+    lat: initialGeo.lat,
+    lng: initialGeo.lng,
   });
-  const [coords, setCoords] = useState<{ lat: number; lng: number }>(() => {
-    const savedLat = localStorage.getItem('fundo_clima_lat');
-    const savedLng = localStorage.getItem('fundo_clima_lng');
-    if (!savedLat || parseFloat(savedLat) === -34.9828) {
-      return {
-        lat: UBICACION_ENTRADA_PRINCIPAL.lat,
-        lng: UBICACION_ENTRADA_PRINCIPAL.lng
-      };
-    }
-    return {
-      lat: parseFloat(savedLat),
-      lng: savedLng ? parseFloat(savedLng) : UBICACION_ENTRADA_PRINCIPAL.lng
-    };
-  });
+  const [showCoordEditor, setShowCoordEditor] = useState(false);
+  const [manualLatInput, setManualLatInput] = useState<string>(() => initialGeo.lat.toFixed(6));
+  const [manualLngInput, setManualLngInput] = useState<string>(() => initialGeo.lng.toFixed(6));
 
   const [busquedaTexto, setBusquedaTexto] = useState('');
   const [resultadosBusqueda, setResultadosBusqueda] = useState<GeoResultado[]>([]);
@@ -228,7 +212,7 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
   const [editingEvento, setEditingEvento] = useState<EventualidadHuerto | null>(null);
   const [eventoToDelete, setEventoToDelete] = useState<EventualidadHuerto | null>(null);
   const [eventoForm, setEventoForm] = useState<Partial<EventualidadHuerto>>({
-    fecha: new Date().toISOString().split('T')[0],
+    fecha: getChileTodayISO(),
     horaInicio: '03:00',
     horaTermino: '07:30',
     duracionHoras: 4.5,
@@ -284,127 +268,20 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
     };
   }, [eventualidadesFiltradas]);
 
-  // Función para convertir grados a puntos cardinales
-  const getDireccionViento = (deg: number): string => {
-    const direcciones = [
-      'Norte (N)', 'Nor-Este (NE)', 'Este (E)', 'Sur-Este (SE)', 
-      'Sur (S)', 'Sur-Poniente (SW)', 'Poniente (W)', 'Nor-Poniente (NW)'
-    ];
-    const idx = Math.round(deg / 45) % 8;
-    return direcciones[idx] || 'Sur (S)';
-  };
-
-  // Función para interpretar el código WMO de clima
-  const interpretarCodigoWmo = (codigo: number): { descripcion: string; estadoCielo: ClimaCondiciones['estadoCielo'] } => {
-    if (codigo === 0) return { descripcion: 'Despejado / Soleado', estadoCielo: 'Soleado' };
-    if (codigo === 1 || codigo === 2) return { descripcion: 'Parcialmente Nublado', estadoCielo: 'Parcialmente Nublado' };
-    if (codigo === 3) return { descripcion: 'Nublado', estadoCielo: 'Nublado' };
-    if (codigo === 45 || codigo === 48) return { descripcion: 'Niebla / Neblina matinal', estadoCielo: 'Nublado' };
-    if (codigo >= 51 && codigo <= 55) return { descripcion: 'Llovizna leve', estadoCielo: 'Lluvia Moderada' };
-    if (codigo >= 61 && codigo <= 67) return { descripcion: 'Lluvia Moderada / Intensa', estadoCielo: 'Lluvia Moderada' };
-    if (codigo >= 80 && codigo <= 82) return { descripcion: 'Chubascos', estadoCielo: 'Lluvia Moderada' };
-    if (codigo >= 95) return { descripcion: 'Tormenta Eléctrica', estadoCielo: 'Lluvia Moderada' };
-    return { descripcion: 'Despejado', estadoCielo: 'Soleado' };
-  };
-
   // Consulta en vivo a Open-Meteo API
   const fetchClimaEnVivo = async (lat: number, lng: number, nombre?: string) => {
     setIsLoadingClima(true);
     setErrorMensaje(null);
     try {
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,uv_index&hourly=uv_index,temperature_2m,relative_humidity_2m,precipitation,precipitation_probability,wind_speed_10m,wind_gusts_10m&daily=temperature_2m_max,temperature_2m_min,et0_fao_evapotranspiration,precipitation_sum,precipitation_probability_max,uv_index_max,weather_code&timezone=auto`;
-      
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`Error en servidor meteorológico (${res.status})`);
-      const data = await res.json();
-      const uvParsed = parseUvForecastResponse(data);
-      setUvForecastLive(uvParsed);
-      setHourlyPulv(parseOpenMeteoHourlyPulverizacion(data));
+      const live = await fetchLiveOrchardWeather({
+        lat,
+        lng,
+        existingClima: clima,
+      });
 
-      const current = data.current;
-      const daily = data.daily;
-
-      if (!current || !daily) {
-        throw new Error('Datos climáticos incompletos recibidos');
-      }
-
-      const tempActual = Math.round((current.temperature_2m ?? 20) * 10) / 10;
-      const tempMin = Math.round((daily.temperature_2m_min?.[0] ?? 8) * 10) / 10;
-      const tempMax = Math.round((daily.temperature_2m_max?.[0] ?? 25) * 10) / 10;
-      const humedad = Math.round(current.relative_humidity_2m ?? 60);
-      const vientoKmH = Math.round((current.wind_speed_10m ?? 5) * 10) / 10;
-      const direccionViento = getDireccionViento(current.wind_direction_10m ?? 180);
-      const precipitacionActual = current.precipitation ?? 0;
-      const probLluvia = daily.precipitation_probability_max?.[0] ?? 0;
-      const eto = Math.round((daily.et0_fao_evapotranspiration?.[0] ?? 4.2) * 10) / 10;
-      const weatherCode = current.weather_code ?? 0;
-      const { estadoCielo } = interpretarCodigoWmo(weatherCode);
-
-      // Modelos Fitosanitarios para Kiwi Hayward:
-      // Psa (Pseudomonas syringae pv. actinidiae):
-      // Favorable: temp entre 10°C y 20°C, alta humedad (>80%) o lluvia.
-      let riesgoPsa: ClimaCondiciones['riesgoPsa'] = 'Bajo';
-      if ((tempActual >= 9 && tempActual <= 22) && (precipitacionActual > 0.5 || probLluvia >= 60 || humedad >= 85)) {
-        riesgoPsa = precipitacionActual > 2 ? 'Crítico' : 'Alto';
-      } else if ((tempActual >= 9 && tempActual <= 22) && (humedad >= 70 || probLluvia >= 30)) {
-        riesgoPsa = 'Medio';
-      }
-
-      // Botrytis cinerea:
-      // Favorable: alta humedad relativa (>80-85%) y temperaturas moderadas (14°C - 23°C).
-      let riesgoBotrytis: ClimaCondiciones['riesgoBotrytis'] = 'Bajo';
-      if (humedad >= 85 && tempActual >= 13) {
-        riesgoBotrytis = 'Alto';
-      } else if (humedad >= 75) {
-        riesgoBotrytis = 'Medio';
-      }
-
-      const nuevoClima: ClimaCondiciones = {
-        temperaturaActual: tempActual,
-        tempMinima: tempMin,
-        tempMaxima: tempMax,
-        humedadRelativa: humedad,
-        velocidadVientoKmH: vientoKmH,
-        direccionViento: direccionViento,
-        probabilidadLluvia: probLluvia,
-        alertaHelada: tempMin <= 1.5,
-        riesgoPsa: riesgoPsa,
-        riesgoBotrytis: riesgoBotrytis,
-        evapotranspiracionEtoMmDia: eto,
-        kcCultivo: clima.kcCultivo,
-        kcEstacionLabel: clima.kcEstacionLabel,
-        estadoCielo: estadoCielo,
-        indiceUvActual: uvParsed.uvActual,
-        indiceUvMaximo: uvParsed.uvMaximoDia,
-        nivelRiesgoUv: uvParsed.nivelRiesgo,
-        horaPicoUv: uvParsed.horaPicoUv,
-        fuenteDatos: 'Open-Meteo Satelital',
-        precipitacionDiaMm: Number((daily.precipitation_sum?.[0] ?? precipitacionActual ?? 0).toFixed(1)),
-      };
-
-      // Guardar pronóstico de 7 días
-      const pronosticos: DiaPronostico[] = [];
-      if (daily.time && Array.isArray(daily.time)) {
-        for (let i = 0; i < Math.min(daily.time.length, 7); i++) {
-          const wCode = daily.weather_code?.[i] ?? 0;
-          const { descripcion } = interpretarCodigoWmo(wCode);
-          pronosticos.push({
-            fecha: daily.time[i],
-            tempMin: Math.round((daily.temperature_2m_min?.[i] ?? 0) * 10) / 10,
-            tempMax: Math.round((daily.temperature_2m_max?.[i] ?? 0) * 10) / 10,
-            precipitacionMm: Math.round((daily.precipitation_sum?.[i] ?? 0) * 10) / 10,
-            probabilidadLluvia: daily.precipitation_probability_max?.[i] ?? 0,
-            eto: Math.round((daily.et0_fao_evapotranspiration?.[i] ?? 0) * 10) / 10,
-            uvMax:
-              typeof daily.uv_index_max?.[i] === 'number'
-                ? Math.round(daily.uv_index_max[i] * 10) / 10
-                : undefined,
-            codigoClima: wCode,
-            descripcion
-          });
-        }
-      }
-      setPronostico7Dias(pronosticos);
+      setUvForecastLive(live.uvForecast);
+      setHourlyPulv(live.hourlyPulv);
+      setPronostico7Dias(live.pronostico7Dias);
 
       const timestamp = `Hoy a las ${new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })} hrs`;
       setUltimaSincronizacion(timestamp);
@@ -417,11 +294,12 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
       localStorage.setItem('fundo_clima_lat', lat.toString());
       localStorage.setItem('fundo_clima_lng', lng.toString());
       setCoords({ lat, lng });
+      setManualLatInput(lat.toFixed(6));
+      setManualLngInput(lng.toFixed(6));
 
-      // Actualizar vista local y estado global si tiene permiso de edición
-      setLocalClima(nuevoClima);
+      setLocalClima(live.clima);
       if (canEdit) {
-        onUpdateClima(nuevoClima);
+        onUpdateClima(live.clima);
       }
     } catch (err: any) {
       console.error('Error al obtener clima en vivo:', err);
@@ -431,12 +309,66 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
     }
   };
 
+  // Propaga cambio explícito de ubicación del huerto a localStorage, explotación, alertas UV y cálculo térmico
+  const applyAndFetchLocation = (lat: number, lng: number, nombre: string) => {
+    saveOrchardGeoLocation(lat, lng, nombre);
+    setUbicacionNombre(nombre);
+    setCoords({ lat, lng });
+    setManualLatInput(lat.toFixed(6));
+    setManualLngInput(lng.toFixed(6));
+
+    if (canEdit && onUpdateExplotacion && explotacion) {
+      const diffLat = Math.abs((explotacion.latitud ?? 0) - lat);
+      const diffLng = Math.abs((explotacion.longitud ?? 0) - lng);
+      if (diffLat > 0.0001 || diffLng > 0.0001) {
+        onUpdateExplotacion({
+          ...explotacion,
+          latitud: Number(lat.toFixed(6)),
+          longitud: Number(lng.toFixed(6)),
+        });
+      }
+    }
+
+    if (canEdit && onUpdateAlertaUvConfig && alertaUvConfig) {
+      onUpdateAlertaUvConfig({
+        ...alertaUvConfig,
+        usarUbicacionClima: true,
+        ubicacionNombre: nombre,
+      });
+    }
+
+    void fetchClimaEnVivo(lat, lng, nombre);
+  };
+
   // Carga automática inicial al montar el componente (clima georreferenciado)
   useEffect(() => {
-    fetchClimaEnVivo(coords.lat, coords.lng, ubicacionNombre);
+    void fetchClimaEnVivo(coords.lat, coords.lng, ubicacionNombre);
   }, []);
 
-  // Búsqueda de comuna en Open-Meteo Geocoding
+  // Escuchar cambios externos de coordenadas (ej. desde ModalExplotacion)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onExternalGeo = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ lat?: number; lng?: number; nombre?: string }>).detail;
+      if (
+        detail &&
+        typeof detail.lat === 'number' &&
+        typeof detail.lng === 'number' &&
+        Number.isFinite(detail.lat) &&
+        Number.isFinite(detail.lng)
+      ) {
+        if (Math.abs(detail.lat - coords.lat) > 0.0001 || Math.abs(detail.lng - coords.lng) > 0.0001) {
+          void fetchClimaEnVivo(detail.lat, detail.lng, detail.nombre || ubicacionNombre);
+        } else if (detail.nombre && detail.nombre !== ubicacionNombre) {
+          setUbicacionNombre(detail.nombre);
+        }
+      }
+    };
+    window.addEventListener(CLIMA_LOCATION_EVENT, onExternalGeo);
+    return () => window.removeEventListener(CLIMA_LOCATION_EVENT, onExternalGeo);
+  }, [coords.lat, coords.lng, ubicacionNombre]);
+
+  // Búsqueda de comuna en Open-Meteo Geocoding (prioriza resultados de Chile)
   const handleBuscar = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!busquedaTexto.trim()) return;
@@ -444,11 +376,16 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
     setIsSearching(true);
     setErrorMensaje(null);
     try {
-      const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(busquedaTexto.trim())}&count=6&language=es&format=json`;
+      const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(busquedaTexto.trim())}&count=8&language=es&format=json`;
       const res = await fetch(url);
       const data = await res.json();
       if (data.results && data.results.length > 0) {
-        setResultadosBusqueda(data.results);
+        const sorted = [...data.results].sort((a: GeoResultado & { country_code?: string }, b: GeoResultado & { country_code?: string }) => {
+          const aCl = a.country_code === 'CL' || a.country === 'Chile' ? 1 : 0;
+          const bCl = b.country_code === 'CL' || b.country === 'Chile' ? 1 : 0;
+          return bCl - aCl;
+        });
+        setResultadosBusqueda(sorted);
         setShowResultados(true);
       } else {
         setResultadosBusqueda([]);
@@ -466,22 +403,41 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
     const nombreCompleto = `${item.name}${item.admin1 ? `, ${item.admin1}` : ''}${item.country ? ` (${item.country})` : ''}`;
     setShowResultados(false);
     setBusquedaTexto('');
-    fetchClimaEnVivo(item.latitude, item.longitude, nombreCompleto);
+    applyAndFetchLocation(item.latitude, item.longitude, nombreCompleto);
   };
 
-  // Obtener GPS del navegador
+  // Obtener GPS del navegador con geocodificación inversa de respaldo
   const handleUsarGps = () => {
     if (!navigator.geolocation) {
       setErrorMensaje('Tu navegador no soporta geolocalización GPS.');
       return;
     }
     setIsLoadingClima(true);
+    setErrorMensaje(null);
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        const nombreGps = `GPS Mi Huerto (${lat.toFixed(4)}°, ${lng.toFixed(4)}°)`;
-        fetchClimaEnVivo(lat, lng, nombreGps);
+      async (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        let nombreGps = `GPS Mi Huerto (${lat.toFixed(4)}°, ${lng.toFixed(4)}°)`;
+        try {
+          const ctrl = new AbortController();
+          const t = setTimeout(() => ctrl.abort(), 3500);
+          const geoRes = await fetch(
+            `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=es`,
+            { signal: ctrl.signal }
+          );
+          clearTimeout(t);
+          if (geoRes.ok) {
+            const g = await geoRes.json();
+            const loc = g.city || g.locality || g.principalSubdivision;
+            if (loc) {
+              nombreGps = `GPS ${loc}${g.principalSubdivision && loc !== g.principalSubdivision ? `, ${g.principalSubdivision}` : ''}`;
+            }
+          }
+        } catch {
+          // Mantener nombre con coordenadas exactas
+        }
+        applyAndFetchLocation(lat, lng, nombreGps);
       },
       (err) => {
         setIsLoadingClima(false);
@@ -489,6 +445,19 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
       },
       { timeout: 10000, enableHighAccuracy: true }
     );
+  };
+
+  const handleApplyManualCoords = (e: React.FormEvent) => {
+    e.preventDefault();
+    const lat = Number.parseFloat(manualLatInput);
+    const lng = Number.parseFloat(manualLngInput);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      setErrorMensaje('Ingresa coordenadas válidas (Latitud entre -90 y 90, Longitud entre -180 y 180).');
+      return;
+    }
+    const label = `${explotacion?.nombreFundo || 'Mi Huerto'} (${lat.toFixed(4)}°, ${lng.toFixed(4)}°)`;
+    setShowCoordEditor(false);
+    applyAndFetchLocation(lat, lng, label);
   };
 
   // Manejo de guardado manual de emergencia
@@ -526,7 +495,7 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
 
   // Gestión de Eventualidades Climáticas (Heladas, Granizo, etc.)
   const handleOpenNewEvento = (preset?: Partial<EventualidadHuerto>) => {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getChileTodayISO();
     const yearFromDate = parseInt(today.split('-')[0], 10) || currentYear;
     setEditingEvento(null);
     setEventoForm({
@@ -717,8 +686,50 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
                 <Navigation className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Mi GPS</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => setShowCoordEditor((v) => !v)}
+                className="px-2.5 py-1.5 bg-stone-200 dark:bg-stone-700 hover:bg-stone-300 dark:hover:bg-stone-600 text-stone-800 dark:text-stone-100 rounded-lg text-xs font-bold cursor-pointer transition-colors"
+                title="Ingresar latitud y longitud exactas del huerto"
+              >
+                Lat/Lng
+              </button>
             </form>
           </div>
+
+          {showCoordEditor && (
+            <form onSubmit={handleApplyManualCoords} className="p-3 bg-white dark:bg-stone-900 rounded-xl border border-stone-200 dark:border-stone-700 flex flex-wrap items-end gap-2 text-xs">
+              <div className="flex-1 min-w-[120px]">
+                <label className="block text-[10px] font-bold uppercase text-stone-500 dark:text-stone-400 mb-1">Latitud (°)</label>
+                <input
+                  type="number"
+                  step="0.000001"
+                  value={manualLatInput}
+                  onChange={(e) => setManualLatInput(e.target.value)}
+                  className="w-full p-1.5 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono text-stone-900 dark:text-stone-100"
+                  required
+                />
+              </div>
+              <div className="flex-1 min-w-[120px]">
+                <label className="block text-[10px] font-bold uppercase text-stone-500 dark:text-stone-400 mb-1">Longitud (°)</label>
+                <input
+                  type="number"
+                  step="0.000001"
+                  value={manualLngInput}
+                  onChange={(e) => setManualLngInput(e.target.value)}
+                  className="w-full p-1.5 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono text-stone-900 dark:text-stone-100"
+                  required
+                />
+              </div>
+              <button
+                type="submit"
+                className="px-3 py-1.5 bg-blue-800 hover:bg-blue-700 text-white rounded-lg font-bold cursor-pointer"
+              >
+                Aplicar Coordenadas
+              </button>
+            </form>
+          )}
 
           {/* Menú flotante de resultados de búsqueda */}
           {showResultados && resultadosBusqueda.length > 0 && (
@@ -759,29 +770,32 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
           {/* Chips rápidos de comunas kiwistas y ubicación principal */}
           <div className="flex items-center flex-wrap gap-1.5 pt-1 border-t border-stone-200/60 dark:border-stone-800">
             <span className="text-[10px] font-bold text-stone-400 uppercase tracking-wider mr-1">Ubicación predial:</span>
-            {COMUNAS_RAPIDAS.map((c) => (
-              <button
-                key={c.nombre}
-                onClick={() => {
-                  const label = c.nombre === 'Entrada Principal Fundo'
-                    ? 'Entrada Principal (-39.6286, -72.4611)'
-                    : `${c.nombre}, Región del ${c.region}`;
-                  fetchClimaEnVivo(c.lat, c.lng, label);
-                }}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer border flex items-center gap-1 ${
-                  c.nombre === 'Entrada Principal Fundo'
-                    ? ubicacionNombre.includes('Entrada Principal')
-                      ? 'bg-emerald-800 text-white border-emerald-800 font-bold shadow-2xs'
-                      : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 border-emerald-300 dark:border-emerald-700 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 font-bold'
-                    : ubicacionNombre.startsWith(c.nombre)
-                    ? 'bg-blue-700 text-white border-blue-700 font-bold'
-                    : 'bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300 border-stone-200 dark:border-stone-800 hover:bg-stone-100 dark:hover:bg-stone-800'
-                }`}
-              >
-                {c.nombre === 'Entrada Principal Fundo' && <span>⭐</span>}
-                {c.nombre}
-              </button>
-            ))}
+            {COMUNAS_RAPIDAS.map((c) => {
+              const isSelected = Math.abs(coords.lat - c.lat) < 0.01 && Math.abs(coords.lng - c.lng) < 0.01;
+              return (
+                <button
+                  key={c.nombre}
+                  onClick={() => {
+                    const label = c.nombre === 'Entrada Principal Fundo'
+                      ? 'Entrada Principal (-39.6286, -72.4611)'
+                      : `${c.nombre}, Región del ${c.region}`;
+                    applyAndFetchLocation(c.lat, c.lng, label);
+                  }}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer border flex items-center gap-1 ${
+                    c.nombre === 'Entrada Principal Fundo'
+                      ? isSelected
+                        ? 'bg-emerald-800 text-white border-emerald-800 font-bold shadow-2xs'
+                        : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 border-emerald-300 dark:border-emerald-700 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 font-bold'
+                      : isSelected
+                      ? 'bg-blue-700 text-white border-blue-700 font-bold'
+                      : 'bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300 border-stone-200 dark:border-stone-800 hover:bg-stone-100 dark:hover:bg-stone-800'
+                  }`}
+                >
+                  {c.nombre === 'Entrada Principal Fundo' && <span>⭐</span>}
+                  {c.nombre}
+                </button>
+              );
+            })}
           </div>
 
           {/* Alerta de sincronización o error */}
@@ -870,19 +884,40 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
             <span className="text-[10px] font-bold uppercase tracking-wider">Temperatura Aire</span>
             <Thermometer className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
           </div>
-          <div className="text-3xl font-black text-stone-900 dark:text-stone-100">
-            {clima.temperaturaActual}°C
-          </div>
-          <div className="text-[11px] text-stone-600 dark:text-stone-400 flex justify-between font-mono bg-stone-50 dark:bg-stone-800/70 px-2 py-1 rounded">
-            <span>Mín: <strong className="text-blue-700 dark:text-blue-400">{clima.tempMinima}°C</strong></span>
-            <span>Máx: <strong className="text-amber-700 dark:text-amber-400">{clima.tempMaxima}°C</strong></span>
-          </div>
-          <div className="text-[10px] text-amber-800 dark:text-amber-300 font-bold flex items-center justify-between">
-            <span>GDD hoy (base 10°C):</span>
-            <span className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 font-mono">
-              +{calcularGradosDiaPeriodo(clima.tempMinima, clima.tempMaxima, 10, 30, 1)} °D
-            </span>
-          </div>
+          {(() => {
+            const gddBase = horasFrio?.tempBaseGddC ?? 10;
+            const gddTecho = horasFrio?.tempTechoGddC ?? 30;
+            const hasLiveTemp =
+              clima.direccionViento !== 'Sin datos' ||
+              clima.tempMinima !== 0 ||
+              clima.tempMaxima !== 0;
+            const gddHoyVal = hasLiveTemp
+              ? calcularGradosDiaPeriodo(clima.tempMinima, clima.tempMaxima, gddBase, gddTecho, 1)
+              : 0;
+            return (
+              <>
+                <div className="text-3xl font-black text-stone-900 dark:text-stone-100">
+                  {hasLiveTemp ? `${clima.temperaturaActual}°C` : '—'}
+                </div>
+                <div className="text-[11px] text-stone-600 dark:text-stone-400 flex justify-between font-mono bg-stone-50 dark:bg-stone-800/70 px-2 py-1 rounded">
+                  <span>Mín: <strong className="text-blue-700 dark:text-blue-400">{hasLiveTemp ? `${clima.tempMinima}°C` : '—'}</strong></span>
+                  <span>Máx: <strong className="text-amber-700 dark:text-amber-400">{hasLiveTemp ? `${clima.tempMaxima}°C` : '—'}</strong></span>
+                </div>
+                <div className="text-[10px] text-amber-800 dark:text-amber-300 font-bold flex items-center justify-between">
+                  <span>GDD hoy (base {gddBase}°C):</span>
+                  <span className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 font-mono">
+                    +{gddHoyVal} °D
+                  </span>
+                </div>
+                {horasFrio && (
+                  <div className="text-[10px] text-stone-500 dark:text-stone-400 flex items-center justify-between font-mono pt-0.5 border-t border-stone-100 dark:border-stone-800">
+                    <span>Temp.: {horasFrio.totalAcumuladoHF ?? 0} HF</span>
+                    <span>{horasFrio.totalAcumuladoGD ?? 0} °D acum.</span>
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         {/* Humedad & Estado Cielo */}
@@ -995,27 +1030,28 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
           const uvActual = uvForecastLive?.uvActual ?? clima.indiceUvActual ?? 0;
           const uvMax = uvForecastLive?.uvMaximoDia ?? clima.indiceUvMaximo ?? uvActual;
           const picoHora = uvForecastLive?.horaPicoUv ?? clima.horaPicoUv ?? '13:00 hrs';
-          const clasif = clasificarRiesgoUv(uvMax);
+          const clasifActual = clasificarRiesgoUv(uvActual);
+          const clasifMax = clasificarRiesgoUv(uvMax);
           return (
             <div className="p-5 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs space-y-2">
               <div className="flex items-center justify-between text-stone-500 dark:text-stone-400">
-                <span className="text-[10px] font-bold uppercase tracking-wider">Radiación UV Solar</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider">Radiación UV Actual</span>
                 <Sun className="w-4 h-4 text-orange-600" />
               </div>
               <div className="flex items-baseline justify-between gap-2">
                 <div className="text-3xl font-black text-stone-900 dark:text-stone-100 font-mono tabular-nums">
-                  {uvMax.toFixed(1)}
+                  {uvActual.toFixed(1)}
                 </div>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${clasif.badgeClass}`}>
-                  {clasif.nivel}
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${clasifActual.badgeClass}`}>
+                  {clasifActual.nivel}
                 </span>
               </div>
               <div className="text-[11px] text-stone-700 dark:text-stone-300 bg-stone-50 dark:bg-stone-800/70 px-2 py-1 rounded flex justify-between font-mono tabular-nums">
-                <span>Actual: <strong>{uvActual.toFixed(1)}</strong></span>
+                <span>Máx hoy: <strong className={clasifMax.textClass}>{uvMax.toFixed(1)}</strong></span>
                 <span>Pico: <strong>{picoHora}</strong></span>
               </div>
               <div className="text-[10px] text-stone-400">
-                Ley 20.096 · Alerta celular diaria {alertaUvConfig.horaEnvio || '08:00'} hrs
+                {uvForecastLive?.horaLocalActual ? `Hora local ${uvForecastLive.horaLocalActual} · ` : ''}Alerta {alertaUvConfig.horaEnvio || '08:00'} hrs
               </div>
             </div>
           );
@@ -1043,7 +1079,7 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
         const subsCount = alertaUvConfig.pushSubscriptions?.length ?? 0;
         const historialUv = alertaUvConfig.historialUv || [];
         const hourlyBlocks = (uvForecastLive?.hourlyToday || []).filter((h) =>
-          ['08:00', '10:00', '12:00', '13:00', '15:00', '17:00'].includes(h.hora)
+          ['08:00', '10:00', '12:00', '14:00', '16:00', '18:00'].includes(h.hora)
         );
 
         return (
@@ -1153,7 +1189,11 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
                     Riesgo {clasif.nivel}
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-2 text-center bg-white/80 dark:bg-stone-900/90 rounded-xl p-2.5 border border-stone-200/70 dark:border-stone-800">
+                <div className="grid grid-cols-4 gap-2 text-center bg-white/80 dark:bg-stone-900/90 rounded-xl p-2.5 border border-stone-200/70 dark:border-stone-800">
+                  <div>
+                    <div className="text-[10px] text-stone-500 dark:text-stone-400 font-bold uppercase">Ahora</div>
+                    <div className="text-lg font-black text-stone-900 dark:text-stone-100 font-mono tabular-nums">{uvActual.toFixed(1)}</div>
+                  </div>
                   <div>
                     <div className="text-[10px] text-stone-500 dark:text-stone-400 font-bold uppercase">08:00 AM</div>
                     <div className="text-lg font-black text-stone-900 dark:text-stone-100 font-mono tabular-nums">{uvOcho.toFixed(1)}</div>
@@ -1166,7 +1206,7 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
                   </div>
                   <div>
                     <div className="text-[10px] text-stone-500 dark:text-stone-400 font-bold uppercase">Hora Pico</div>
-                    <div className="text-sm font-black text-stone-900 dark:text-stone-100 font-mono tabular-nums mt-0.5">
+                    <div className="text-xs sm:text-sm font-black text-stone-900 dark:text-stone-100 font-mono tabular-nums mt-0.5">
                       {uvForecastLive?.horaPicoUv || clima.horaPicoUv || '13:00 hrs'}
                     </div>
                   </div>

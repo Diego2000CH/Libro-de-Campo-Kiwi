@@ -205,6 +205,7 @@ import {
   subscribeFrostBroadcast,
 } from './utils/notificacionesHelada';
 import {
+  CLIMA_LOCATION_EVENT,
   buildNotificacionUv,
   fetchGeoreferencedUvForecast,
   resolveOrchardGeoLocation,
@@ -213,6 +214,7 @@ import {
   shouldTriggerDailyUvAlert,
   subscribeDeviceToWebPush,
 } from './utils/uvAlertas';
+import { fetchLiveOrchardWeather } from './utils/liveWeather';
 import { BellRing, Check, KeyRound, Lock, RotateCcw, ShieldAlert, Snowflake, Sun, X } from 'lucide-react';
 
 export default function App() {
@@ -352,6 +354,14 @@ export default function App() {
   const lastAutoTermicaSigRef = useRef<string>('');
   const [isAutoSyncingTermica, setIsAutoSyncingTermica] = useState(false);
   const [termicaTickDay, setTermicaTickDay] = useState<string>(() => getChileTodayISO());
+  const [climaGeoTick, setClimaGeoTick] = useState<number>(0);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onGeoChanged = () => setClimaGeoTick((n) => n + 1);
+    window.addEventListener(CLIMA_LOCATION_EVENT, onGeoChanged);
+    return () => window.removeEventListener(CLIMA_LOCATION_EVENT, onGeoChanged);
+  }, []);
 
   // Estados de Modales
   const [isLaborModalOpen, setIsLaborModalOpen] = useState(false);
@@ -1553,6 +1563,7 @@ export default function App() {
   }, [
     isLoadedInitially,
     termicaTickDay,
+    climaGeoTick,
     horasFrio.fechaInicioHF,
     horasFrio.fechaFinHF,
     horasFrio.fechaInicioGD,
@@ -2523,7 +2534,7 @@ export default function App() {
   const [unreadUvNotif, setUnreadUvNotif] = useState<NotificacionUv | null>(null);
 
   useEffect(() => {
-    const todayIso = new Date().toISOString().split('T')[0];
+    const todayIso = getChileTodayISO();
     const pendingToday = (alertaUvConfig.historialUv || []).find(
       (n) => n.fechaLocal === todayIso && !n.leida
     );
@@ -2542,6 +2553,88 @@ export default function App() {
     };
     return () => channel.close();
   }, []);
+
+  // Sincronización automática en vivo de Temperatura, Mín/Máx, HR, Viento, ETo y UV al iniciar y al cambiar ubicación
+  useEffect(() => {
+    if (!isLoadedInitially) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    let cancelled = false;
+    const controller = new AbortController();
+
+    const syncLiveWeatherAndUv = async () => {
+      try {
+        const ubicacion = resolveOrchardGeoLocation(explotacion, parcelas, alertaUvConfig);
+        const live = await fetchLiveOrchardWeather({
+          lat: ubicacion.lat,
+          lng: ubicacion.lng,
+          existingClima: termicaSnapshotRef.current.clima,
+          signal: controller.signal,
+        });
+        if (cancelled) return;
+
+        const todayIso = getChileTodayISO();
+        setClima((prev) => {
+          const hasLocalStationToday = Boolean(
+            prev.estacionUltimaLecturaIso?.startsWith(todayIso) &&
+              prev.fuenteDatos &&
+              prev.fuenteDatos !== 'Open-Meteo Satelital'
+          );
+          if (hasLocalStationToday) {
+            return {
+              ...prev,
+              indiceUvActual: live.uvForecast.uvActual,
+              indiceUvMaximo: live.uvForecast.uvMaximoDia,
+              nivelRiesgoUv: live.uvForecast.nivelRiesgo,
+              horaPicoUv: live.uvForecast.horaPicoUv,
+            };
+          }
+          return {
+            ...live.clima,
+            kcCultivo: prev.kcCultivo,
+            kcEstacionLabel: prev.kcEstacionLabel,
+          };
+        });
+      } catch (err) {
+        if ((err as { name?: string })?.name !== 'AbortError') {
+          console.warn('Error actualizando clima y UV en vivo:', err);
+        }
+      }
+    };
+
+    void syncLiveWeatherAndUv();
+    const weatherInterval = window.setInterval(() => {
+      void syncLiveWeatherAndUv();
+    }, 15 * 60 * 1000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void syncLiveWeatherAndUv();
+      }
+    };
+    const onOnline = () => {
+      void syncLiveWeatherAndUv();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      window.clearInterval(weatherInterval);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [
+    isLoadedInitially,
+    climaGeoTick,
+    alertaUvConfig.usarUbicacionClima,
+    alertaUvConfig.latitudPersonalizada,
+    alertaUvConfig.longitudPersonalizada,
+    explotacion.latitud,
+    explotacion.longitud,
+    parcelas,
+  ]);
 
   useEffect(() => {
     if (!isLoadedInitially || !alertaUvConfig.habilitada) return;
@@ -2637,7 +2730,7 @@ export default function App() {
     void checkAndDispatchUvAlert();
     const interval = window.setInterval(() => {
       void checkAndDispatchUvAlert();
-    }, 60 * 1000);
+    }, 5 * 60 * 1000);
 
     // Programación exacta a la hora configurada (08:00 AM por defecto) si la pestaña queda abierta
     const [targetHourStr, targetMinStr] = (alertaUvConfig.horaEnvio || '08:00').split(':');
@@ -2670,6 +2763,7 @@ export default function App() {
   }, [
     isLoadedInitially,
     isAdmin,
+    climaGeoTick,
     alertaUvConfig.habilitada,
     alertaUvConfig.horaEnvio,
     alertaUvConfig.umbralMinimoUv,

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActiveTab,
 } from './Navbar';
@@ -65,6 +65,8 @@ import {
   requestBrowserNotificationPermission,
   sendBrowserFrostNotification,
 } from '../utils/notificacionesHelada';
+import { resolveOrchardGeoLocation } from '../utils/uvAlertas';
+import { fetchLiveOrchardWeather } from '../utils/liveWeather';
 
 interface ControlHeladasViewProps {
   controles: ControlHeladaRegistro[];
@@ -219,6 +221,7 @@ export const ControlHeladasView: React.FC<ControlHeladasViewProps> = ({
   );
   const [isSyncingSensor, setIsSyncingSensor] = useState<boolean>(false);
   const [sensorFeedback, setSensorFeedback] = useState<string | null>(null);
+  const sensorEditedRef = useRef<boolean>(false);
   const [sensorTempInput, setSensorTempInput] = useState<string>(() =>
     clima.direccionViento !== 'Sin datos' ? String(clima.temperaturaActual) : ''
   );
@@ -229,6 +232,15 @@ export const ControlHeladasView: React.FC<ControlHeladasViewProps> = ({
     clima.velocidadVientoKmH > 0 ? String(clima.velocidadVientoKmH) : '3'
   );
   const [copiedNotifId, setCopiedNotifId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (sensorEditedRef.current) return;
+    if (clima.direccionViento !== 'Sin datos') {
+      setSensorTempInput(String(clima.temperaturaActual));
+      if (clima.humedadRelativa > 0) setSensorHrInput(String(clima.humedadRelativa));
+      setSensorVientoInput(String(clima.velocidadVientoKmH));
+    }
+  }, [clima.temperaturaActual, clima.humedadRelativa, clima.velocidadVientoKmH, clima.direccionViento]);
 
   // Estado editable local de configuración al abrir el panel
   const [draftConfig, setDraftConfig] = useState<ConfigControlHeladas>(config);
@@ -341,43 +353,31 @@ export const ControlHeladasView: React.FC<ControlHeladasViewProps> = ({
     if (!onUpdateClima) return;
     setIsSyncingSensor(true);
     setSensorFeedback(null);
-    const lat = explotacion?.latitud ?? -39.628593;
-    const lng = explotacion?.longitud ?? -72.461085;
+    const geo = resolveOrchardGeoLocation(explotacion, parcelas);
     try {
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,et0_fao_evapotranspiration&timezone=America%2FSantiago&forecast_days=3`;
-      const resp = await fetch(url);
-      if (!resp.ok) throw new Error('Error consultando Open-Meteo');
-      const data = await resp.json();
-      const tActual = Number((data?.current?.temperature_2m ?? clima.temperaturaActual).toFixed(1));
-      const tMin = Number((data?.daily?.temperature_2m_min?.[0] ?? tActual).toFixed(1));
-      const tMax = Number((data?.daily?.temperature_2m_max?.[0] ?? Math.max(tActual, 12)).toFixed(1));
-      const hr = Math.round(data?.current?.relative_humidity_2m ?? 75);
-      const wind = Number((data?.current?.wind_speed_10m ?? 4).toFixed(1));
-      const rainProb = Math.round(data?.daily?.precipitation_probability_max?.[0] ?? 10);
-      const eto = Number((data?.daily?.et0_fao_evapotranspiration?.[0] ?? 2.0).toFixed(2));
-      const wCode = Number(data?.current?.weather_code ?? 0);
+      const live = await fetchLiveOrchardWeather({
+        lat: geo.lat,
+        lng: geo.lng,
+        existingClima: clima,
+      });
+      const tActual = live.clima.temperaturaActual;
+      const tMin = live.clima.tempMinima;
+      const hr = live.clima.humedadRelativa;
+      const wind = live.clima.velocidadVientoKmH;
 
       const nextClima: ClimaCondiciones = {
-        ...clima,
-        temperaturaActual: tActual,
-        tempMinima: tMin,
-        tempMaxima: tMax,
-        humedadRelativa: hr,
-        velocidadVientoKmH: wind,
-        direccionViento: 'Sensor Estación / Open-Meteo',
-        probabilidadLluvia: rainProb,
-        evapotranspiracionEtoMmDia: eto,
+        ...live.clima,
         alertaHelada: tActual < umbralCriticoActivo || tMin <= config.umbralAlertaC,
-        estadoCielo: wCode >= 51 ? 'Lluvia Moderada' : wCode >= 2 ? 'Nublado' : 'Soleado',
       };
       onUpdateClima(nextClima);
+      sensorEditedRef.current = false;
       setSensorTempInput(String(tActual));
       setSensorHrInput(String(hr));
       setSensorVientoInput(String(wind));
       setSensorFeedback(
         tActual < umbralCriticoActivo
-          ? `Sensor actualizado en ${tActual.toFixed(1)}°C (< umbral crítico ${umbralCriticoActivo.toFixed(1)}°C). Notificación automática activada.`
-          : `Sensor sincronizado en vivo: ${tActual.toFixed(1)}°C (mínima hoy ${tMin.toFixed(1)}°C, HR ${hr}%).`
+          ? `Sensor actualizado en ${tActual.toFixed(1)}°C (< umbral crítico ${umbralCriticoActivo.toFixed(1)}°C) en ${geo.nombre}. Notificación automática activada.`
+          : `Sensor sincronizado en vivo (${geo.nombre}): ${tActual.toFixed(1)}°C (mínima hoy ${tMin.toFixed(1)}°C, HR ${hr}%).`
       );
     } catch {
       setSensorFeedback('No se pudo conectar con la estación meteorológica en línea. Puedes ingresar la lectura manual del sensor de terreno.');
@@ -389,6 +389,7 @@ export const ControlHeladasView: React.FC<ControlHeladasViewProps> = ({
   const handleApplySensorTerreno = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit || !onUpdateClima) return;
+    sensorEditedRef.current = true;
     const tNum = Number(sensorTempInput);
     if (!Number.isFinite(tNum)) {
       setSensorFeedback('Ingresa una temperatura numérica válida para el sensor.');
@@ -405,11 +406,13 @@ export const ControlHeladasView: React.FC<ControlHeladasViewProps> = ({
           : Math.min(clima.tempMinima, Number(tNum.toFixed(1))),
       tempMaxima:
         clima.direccionViento === 'Sin datos'
-          ? Number(Math.max(tNum, 8).toFixed(1))
-          : clima.tempMaxima,
+          ? Number(Math.max(tNum, tNum).toFixed(1))
+          : Math.max(clima.tempMaxima, Number(tNum.toFixed(1))),
       humedadRelativa: hrNum,
       velocidadVientoKmH: vientoNum,
       direccionViento: 'Sensor Terreno Predio',
+      fuenteDatos: 'Manual',
+      estacionUltimaLecturaIso: new Date().toISOString(),
       alertaHelada: tNum < umbralCriticoActivo || tNum <= config.umbralAlertaC,
     };
     onUpdateClima(nextClima);

@@ -40,7 +40,7 @@ import {
   ConfigAlertaUv
 } from '../types/campo';
 import { getNivelAcceso } from './permissions';
-import { getTemporadaDefaults, normalizarCondicionHorasFrio } from './agroClimaCalculos';
+import { getChileTodayISO, getTemporadaDefaults, normalizarCondicionHorasFrio } from './agroClimaCalculos';
 import { HELADAS_CONFIG } from '../config/heladasConfig';
 import { DEFAULT_UV_ALERT_CONFIG } from './uvAlertas';
 import {
@@ -192,7 +192,7 @@ export function getBlankExplotacion(): ExplotacionAgricola {
 export function getBlankHorasFrio(): CondicionHorasFrio {
   const defaults = getTemporadaDefaults();
   return {
-    fechaCorte: new Date().toISOString().split('T')[0],
+    fechaCorte: getChileTodayISO(),
     totalAcumuladoHF: 0,
     metaVariedadHF: defaults.metaVariedadHF,
     modeloCalculo: 'Weinberger (< 7.2°C)',

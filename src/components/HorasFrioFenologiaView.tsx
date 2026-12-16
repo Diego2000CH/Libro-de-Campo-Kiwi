@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ClimaCondiciones,
   CondicionHorasFrio,
@@ -22,6 +22,7 @@ import {
 } from '../utils/agroClimaCalculos';
 import {
   addDaysISO,
+  calcularHorasFrioDiarias,
   getChileTodayISO,
   recalcularRegistrosAutoParaVentanas,
 } from '../utils/autoTermicaHuerto';
@@ -34,7 +35,7 @@ import {
   parseEstadoFenologicoTexto,
   resolveEstadoEtapa,
 } from '../utils/fenologiaHelper';
-import { resolveOrchardGeoLocation } from '../utils/uvAlertas';
+import { CLIMA_LOCATION_EVENT, resolveOrchardGeoLocation } from '../utils/uvAlertas';
 import { resolveClimaKc } from '../utils/evapotranspiracion';
 import { GraficosTermicosHuerto } from './GraficosTermicosHuerto';
 import { TablaTelemetriaClimaticaPanel } from './TablaTelemetriaClimaticaPanel';
@@ -148,9 +149,17 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
 
   const todayISO = () => getChileTodayISO();
 
+  const [geoTick, setGeoTick] = useState(0);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onGeoChanged = () => setGeoTick((n) => n + 1);
+    window.addEventListener(CLIMA_LOCATION_EVENT, onGeoChanged);
+    return () => window.removeEventListener(CLIMA_LOCATION_EVENT, onGeoChanged);
+  }, []);
+
   const orchardGeo = useMemo(
     () => resolveOrchardGeoLocation(explotacion, parcelas),
-    [explotacion, parcelas]
+    [explotacion, parcelas, geoTick]
   );
 
   const kcActualClima = useMemo(
@@ -356,6 +365,7 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
       autoActualizarDiario: hfForm.autoActualizarDiario,
     };
 
+    const modelChanged = hfForm.modeloCalculo !== safeHF.modeloCalculo;
     const recalc = recalcularRegistrosAutoParaVentanas(registrosTermicos, baseCond);
     if (onReplaceRegistrosTermicos) {
       onReplaceRegistrosTermicos(recalc.registrosTermicos);
@@ -366,6 +376,11 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
       estadoDormancia: hfForm.sincronizarDesdeRegistros ? recalc.horasFrio.estadoDormancia : hfForm.estadoDormancia,
     });
     setIsEditHFOpen(false);
+    if (modelChanged && baseCond.autoActualizarDiario !== false && onAutoSyncTermica) {
+      setTimeout(() => {
+        void onAutoSyncTermica(true);
+      }, 60);
+    }
   };
 
   // Abrir modal nuevo / editar registro térmico (diario, semanal, mensual)
@@ -466,15 +481,17 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
     const gdd = calcularGradosDiaPeriodo(
       clima.tempMinima,
       clima.tempMaxima,
-      Number(regForm.tempBaseGddC) || 10,
+      Number(regForm.tempBaseGddC) || safeHF.tempBaseGddC || 10,
       safeHF.tempTechoGddC ?? 30,
       dias
     );
-    // Estimación orientativa de horas frío si Tmin < 7.2°C
-    const hfEstimada =
-      clima.tempMinima < 7.2
-        ? Number((Math.max(0, Math.min(14, (7.2 - clima.tempMinima) * 1.4)) * dias).toFixed(1))
-        : 0;
+    const hfDiariaEstimada = calcularHorasFrioDiarias(
+      undefined,
+      safeHF.modeloCalculo,
+      clima.tempMinima,
+      clima.tempMaxima
+    );
+    const hfEstimada = Number((hfDiariaEstimada * dias).toFixed(1));
     setRegForm((prev) => ({
       ...prev,
       tempMinC: clima.tempMinima,
@@ -804,7 +821,8 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
             Horas Frío, Grados Día (°D) &amp; Fenología
           </h1>
           <p className="text-xs text-stone-500 dark:text-stone-400">
-            Acumulación de Frío (22 May – 31 Ago), Grados Día (1 Jul – 30 Abr), gráficos interactivos, escala BBCH y polinización.
+            Acumulación de Frío (22 May – 31 Ago), Grados Día (1 Jul – 30 Abr), escala BBCH y polinización · Ubicación activa:{' '}
+            <strong className="text-stone-700 dark:text-stone-300">{orchardGeo.nombre}</strong> ({orchardGeo.lat.toFixed(3)}°, {orchardGeo.lng.toFixed(3)}°).
           </p>
         </div>
 
