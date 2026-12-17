@@ -28,11 +28,16 @@ import {
   TipoEquipoAplicacion,
   calcularCargasNebulizador,
   calcularDosisPorCargaEstanque,
+  esOrdenSinMojamiento,
   formatDosisCargaConEquivalente,
+  formatOrdenDestinosLabel,
   getInstruccionDefaultPorFormulacion,
+  getOrdenDestinos,
   getOrdenProductosMezcla,
+  getOrdenSectoresTexto,
   inferTipoEquipoAplicacion,
   inferTipoFormulacion,
+  ordenIncluyeKiwi,
   ordenarProductosParaNebulizador,
 } from '../utils/mezclaNebulizador';
 import { PlanAnualAsesorPanel } from './PlanAnualAsesorPanel';
@@ -100,6 +105,7 @@ type DestinoOrdenEntrega = DestinoProducto | 'general';
 interface ProductoMezclaDraft {
   insumoId: string;
   dosisPorHa: number;
+  cantidadUsada: number;
   tipoFormulacion?: string;
   instruccionTanque?: string;
 }
@@ -307,10 +313,10 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
   }, [ordenesMaterialesRiego, materialSearch, materialEstadoFilter]);
 
   // ==================== ESTADO FORMULARIO FITOSANITARIO ====================
-  const [destinoSeleccionado, setDestinoSeleccionado] = useState<DestinoProducto>('kiwi');
+  const [destinosSeleccionados, setDestinosSeleccionados] = useState<DestinoProducto[]>(['kiwi']);
   const [selectedCuartelIds, setSelectedCuartelIds] = useState<string[]>(parcelas[0]?.id ? [parcelas[0].id] : []);
   const [nombreSectorNoKiwi, setNombreSectorNoKiwi] = useState<string>('');
-  const [superficieNoKiwiHa, setSuperficieNoKiwiHa] = useState<number>(1.0);
+  const [superficieNoKiwiHa, setSuperficieNoKiwiHa] = useState<number>(0);
   const [objetivoFitosanitario, setObjetivoFitosanitario] = useState<string>('');
   const [volumenCaldoLHa, setVolumenCaldoLHa] = useState<number>(1000);
   const [capacidadEstanqueL, setCapacidadEstanqueL] = useState<number>(2000);
@@ -348,6 +354,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     {
       insumoId: productosFitoDisponibles[0]?.id || '',
       dosisPorHa: 2.5,
+      cantidadUsada: 1,
       tipoFormulacion: productosFitoDisponibles[0]
         ? inferTipoFormulacion(
             productosFitoDisponibles[0].nombreComercial,
@@ -359,7 +366,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
   ]);
 
   // ==================== ESTADO FORMULARIO ENTREGA BODEGA RIEGO / MATERIALES ====================
-  const [matDestino, setMatDestino] = useState<DestinoOrdenEntrega>('kiwi');
+  const [matDestinos, setMatDestinos] = useState<DestinoOrdenEntrega[]>(['kiwi']);
   const [matCuartelIds, setMatCuartelIds] = useState<string[]>(parcelas[0]?.id ? [parcelas[0].id] : []);
   const [matSectorTexto, setMatSectorTexto] = useState<string>('Sistema de Riego / Predio General');
   const [matFaenaMotivo, setMatFaenaMotivo] = useState<string>('');
@@ -379,18 +386,72 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
   ]);
   const [matFormError, setMatFormError] = useState<string | null>(null);
 
+  const incluyeKiwiNuevo = destinosSeleccionados.includes('kiwi');
+  const incluyeNoKiwiNuevo = destinosSeleccionados.some((d) => d !== 'kiwi');
+  const esSinMojamientoNuevo = !incluyeKiwiNuevo;
+
+  const formatNonKiwiDefaultSector = (dests: DestinoProducto[]): string =>
+    dests
+      .filter((d) => d !== 'kiwi')
+      .map((d) => DESTINOS_APLICACION.find((cfg) => cfg.id === d)?.label || d)
+      .join(' + ');
+
+  const handleToggleDestino = (destinoId: DestinoProducto) => {
+    setDestinosSeleccionados((prev) => {
+      const exists = prev.includes(destinoId);
+      if (exists && prev.length === 1) return prev;
+      const next = exists ? prev.filter((d) => d !== destinoId) : [...prev, destinoId];
+      const prevDefault = formatNonKiwiDefaultSector(prev);
+      const nextDefault = formatNonKiwiDefaultSector(next);
+      if (!nombreSectorNoKiwi.trim() || nombreSectorNoKiwi.trim() === prevDefault) {
+        setNombreSectorNoKiwi(nextDefault);
+      }
+      if (!exists && destinoId === 'kiwi' && selectedCuartelIds.length === 0 && parcelas[0]?.id) {
+        setSelectedCuartelIds([parcelas[0].id]);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleMatDestino = (destinoId: DestinoOrdenEntrega) => {
+    setMatDestinos((prev) => {
+      const exists = prev.includes(destinoId);
+      if (exists && prev.length === 1) return prev;
+      const next = exists ? prev.filter((d) => d !== destinoId) : [...prev, destinoId];
+      const prevDefault = prev
+        .filter((d) => d !== 'kiwi')
+        .map((d) => DESTINOS_MATERIALES.find((cfg) => cfg.id === d)?.label || d)
+        .join(' + ');
+      const nextDefault = next
+        .filter((d) => d !== 'kiwi')
+        .map((d) => DESTINOS_MATERIALES.find((cfg) => cfg.id === d)?.label || d)
+        .join(' + ');
+      if (
+        !matSectorTexto.trim() ||
+        matSectorTexto === 'Sistema de Riego / Predio General' ||
+        matSectorTexto.trim() === prevDefault
+      ) {
+        setMatSectorTexto(nextDefault || 'Sistema de Riego / Predio General');
+      }
+      if (!exists && destinoId === 'kiwi' && matCuartelIds.length === 0 && parcelas[0]?.id) {
+        setMatCuartelIds([parcelas[0].id]);
+      }
+      return next;
+    });
+  };
+
   // Superficie Total Calculada (Fitosanitario)
-  const superficieTotalCalculada =
-    destinoSeleccionado === 'kiwi'
-      ? Number(
-          selectedCuartelIds
-            .reduce((sum, id) => {
-              const p = parcelas.find((item) => item.id === id);
-              return sum + (p?.superficieHa || 0);
-            }, 0)
-            .toFixed(2)
-        )
-      : Number(superficieNoKiwiHa || 0);
+  const superficieKiwiSeleccionadaHa = Number(
+    selectedCuartelIds
+      .reduce((sum, id) => {
+        const p = parcelas.find((item) => item.id === id);
+        return sum + (p?.superficieHa || 0);
+      }, 0)
+      .toFixed(2)
+  );
+  const superficieTotalCalculada = esSinMojamientoNuevo
+    ? 0
+    : Number((superficieKiwiSeleccionadaHa + (incluyeNoKiwiNuevo ? Number(superficieNoKiwiHa || 0) : 0)).toFixed(2));
 
   const handleToggleCuartel = (cuartelId: string) => {
     setSelectedCuartelIds((prev) => {
@@ -431,6 +492,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       {
         insumoId: primerDisponible.id,
         dosisPorHa: primerDisponible.categoriaFito === 'coadyuvante' ? 0.5 : 1.0,
+        cantidadUsada: 1,
         tipoFormulacion: tipoForm,
         instruccionTanque: getInstruccionDefaultPorFormulacion(tipoForm),
       },
@@ -492,9 +554,10 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
         };
       });
       return ordenarProductosParaNebulizador(enriched).map(
-        ({ insumoId, dosisPorHa, tipoFormulacion, instruccionTanque }) => ({
+        ({ insumoId, dosisPorHa, cantidadUsada, tipoFormulacion, instruccionTanque }) => ({
           insumoId,
           dosisPorHa,
+          cantidadUsada,
           tipoFormulacion,
           instruccionTanque,
         })
@@ -506,10 +569,10 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
   const handleOpenNewOrden = () => {
     setFormError(null);
     setPlanAsesorOrigenId(null);
-    setDestinoSeleccionado('kiwi');
+    setDestinosSeleccionados(['kiwi']);
     setSelectedCuartelIds(parcelas[0]?.id ? [parcelas[0].id] : []);
     setNombreSectorNoKiwi('');
-    setSuperficieNoKiwiHa(1.0);
+    setSuperficieNoKiwiHa(0);
     setObjetivoFitosanitario('');
     setVolumenCaldoLHa(1000);
     setCapacidadEstanqueL(2000);
@@ -533,6 +596,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       {
         insumoId: p0?.id || '',
         dosisPorHa: 1.0,
+        cantidadUsada: 1,
         tipoFormulacion: form0,
         instruccionTanque: form0 ? getInstruccionDefaultPorFormulacion(form0) : '',
       },
@@ -543,14 +607,14 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
   const handleGenerarOrdenDesdePlanAsesor = (plan: TareaAgronomica) => {
     setFormError(null);
     setPlanAsesorOrigenId(plan.id);
-    setDestinoSeleccionado('kiwi');
+    setDestinosSeleccionados(['kiwi']);
     if (plan.parcelaId && parcelas.some((p) => p.id === plan.parcelaId)) {
       setSelectedCuartelIds([plan.parcelaId]);
     } else {
       setSelectedCuartelIds(parcelas.map((p) => p.id));
     }
     setNombreSectorNoKiwi('');
-    setSuperficieNoKiwiHa(1.0);
+    setSuperficieNoKiwiHa(0);
     setObjetivoFitosanitario(plan.titulo);
     setVolumenCaldoLHa(1000);
     setCapacidadEstanqueL(2000);
@@ -581,6 +645,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       {
         insumoId: p0?.id || '',
         dosisPorHa: 1.0,
+        cantidadUsada: 1,
         tipoFormulacion: form0,
         instruccionTanque: form0 ? getInstruccionDefaultPorFormulacion(form0) : '',
       },
@@ -589,10 +654,10 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     setIsNewOrdenOpen(true);
   };
 
-  // Apertura modal nueva orden de entrega Bodega de Riego & Materiales
+  // Apertura modal nueva orden de entrega Bodega Riego & Materiales
   const handleOpenNewMaterialOrden = () => {
     setMatFormError(null);
-    setMatDestino(parcelas.length > 0 ? 'kiwi' : 'general');
+    setMatDestinos([parcelas.length > 0 ? 'kiwi' : 'general']);
     setMatCuartelIds(parcelas[0]?.id ? [parcelas[0].id] : []);
     setMatSectorTexto('Sistema de Riego / Predio General');
     setMatFaenaMotivo('');
@@ -653,21 +718,44 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     e.preventDefault();
     setFormError(null);
 
-    if (destinoSeleccionado === 'kiwi' && selectedCuartelIds.length === 0) {
+    if (destinosSeleccionados.length === 0) {
+      setFormError('Debe seleccionar al menos 1 destino para emitir la orden.');
+      return;
+    }
+
+    if (incluyeKiwiNuevo && selectedCuartelIds.length === 0) {
       setFormError('Debe seleccionar al menos 1 cuartel de Kiwi para la aplicación.');
       return;
     }
 
     if (productosMezcla.length === 0) {
-      setFormError('Debe agregar al menos un producto a la mezcla fitosanitaria.');
+      setFormError('Debe agregar al menos un producto a la orden.');
       return;
+    }
+
+    const sectorNoKiwiFinal = incluyeNoKiwiNuevo
+      ? nombreSectorNoKiwi.trim() || formatNonKiwiDefaultSector(destinosSeleccionados)
+      : undefined;
+
+    for (const item of productosMezcla) {
+      if (esSinMojamientoNuevo) {
+        if (!Number.isFinite(item.cantidadUsada) || item.cantidadUsada <= 0) {
+          setFormError('Todas las cantidades usadas de producto deben ser mayores a 0.');
+          return;
+        }
+      } else if (!Number.isFinite(item.dosisPorHa) || item.dosisPorHa <= 0) {
+        setFormError('Todas las dosis por hectárea deben ser mayores a 0.');
+        return;
+      }
     }
 
     const productosOrden: ProductoItemOrden[] = productosMezcla
       .map((item, idx) => {
         const ins = productosFitoDisponibles.find((i) => i.id === item.insumoId);
         if (!ins) return null;
-        const totalReq = roundAgroDecimal(superficieTotalCalculada * item.dosisPorHa, 4);
+        const totalReq = esSinMojamientoNuevo
+          ? roundAgroDecimal(item.cantidadUsada, 4)
+          : roundAgroDecimal(superficieTotalCalculada * item.dosisPorHa, 4);
         const ingFinal =
           ins.composicionFertilizante || ins.ingredienteActivo || ins.especificacionTecnica || '';
         const kiwiEval =
@@ -693,10 +781,12 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
           numeroRegistroSAG: ins.numeroRegistroSAG || 'SAG',
           ordenMezcla: idx + 1,
           tipoFormulacion: tipoForm,
-          instruccionTanque:
-            item.instruccionTanque?.trim() || getInstruccionDefaultPorFormulacion(tipoForm),
-          dosisPorHa: Number(item.dosisPorHa),
+          instruccionTanque: esSinMojamientoNuevo
+            ? undefined
+            : item.instruccionTanque?.trim() || getInstruccionDefaultPorFormulacion(tipoForm),
+          dosisPorHa: esSinMojamientoNuevo ? 0 : Number(item.dosisPorHa),
           totalProductoRequerido: totalReq,
+          soloCantidadTotal: esSinMojamientoNuevo || undefined,
           unidad: ins.unidad || 'kg',
           carenciaDias: ins.periodoCarenciaDias || 0,
           tiempoReingresoHoras: ins.tiempoReingresoHoras || 0,
@@ -739,12 +829,16 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     const primerProd = productosOrdenConFefo[0];
     const maxCarencia = Math.max(...productosOrdenConFefo.map((p) => p.carenciaDias), 0);
     const maxReingreso = Math.max(...productosOrdenConFefo.map((p) => p.tiempoReingresoHoras), 0);
-    const totalAguaCalculadaL = Number((superficieTotalCalculada * (Number(volumenCaldoLHa) || 0)).toFixed(0));
+    const totalAguaCalculadaL = esSinMojamientoNuevo
+      ? 0
+      : Number((superficieTotalCalculada * (Number(volumenCaldoLHa) || 0)).toFixed(0));
 
-    const nombresCuarteles =
-      destinoSeleccionado === 'kiwi'
-        ? selectedCuartelIds.map((id) => parcelas.find((p) => p.id === id)?.nombre || id)
-        : [nombreSectorNoKiwi];
+    const nombresCuarteles = incluyeKiwiNuevo
+      ? [
+          ...selectedCuartelIds.map((id) => parcelas.find((p) => p.id === id)?.nombre || id),
+          ...(sectorNoKiwiFinal ? [sectorNoKiwiFinal] : []),
+        ]
+      : [sectorNoKiwiFinal || formatNonKiwiDefaultSector(destinosSeleccionados)];
 
     const evalVentana = evaluarVentanaPulverizacion(clima);
     const fechaProg = fechaProgramada || new Date().toISOString().split('T')[0];
@@ -770,10 +864,12 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       codigoReceta: `REC-AGR-2026-${Math.floor(10 + Math.random() * 89)}`,
       fechaEmision: new Date().toISOString().split('T')[0],
       fechaProgramada: fechaProg,
-      destinoAplicacion: destinoSeleccionado,
-      parcelaIds: destinoSeleccionado === 'kiwi' ? selectedCuartelIds : [],
+      destinoAplicacion: destinosSeleccionados[0],
+      destinosAplicacion: destinosSeleccionados,
+      sinMojamiento: esSinMojamientoNuevo || undefined,
+      parcelaIds: incluyeKiwiNuevo ? selectedCuartelIds : [],
       parcelasNombres: nombresCuarteles,
-      nombreSectorNoKiwi: destinoSeleccionado !== 'kiwi' ? nombreSectorNoKiwi : undefined,
+      nombreSectorNoKiwi: sectorNoKiwiFinal,
       superficieTotalHa: superficieTotalCalculada,
       objetivoFitosanitario,
       productos: productosOrdenConFefo,
@@ -784,22 +880,24 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
         .filter(Boolean)
         .join(' + '),
       numeroRegistroSAG: productosOrdenConFefo.map((p) => p.numeroRegistroSAG).join(' / '),
-      dosisPorHa: primerProd.dosisPorHa,
-      volumenCaldoLHa: Number(volumenCaldoLHa),
+      dosisPorHa: esSinMojamientoNuevo ? 0 : primerProd.dosisPorHa,
+      volumenCaldoLHa: esSinMojamientoNuevo ? 0 : Number(volumenCaldoLHa),
       totalAguaAplicadaL: totalAguaCalculadaL,
-      capacidadEstanqueL:
-        capacidadEstanqueL > 0
-          ? Number(capacidadEstanqueL)
-          : tipoEquipoAplicacion === 'bomba_espalda'
-          ? 16
-          : 2000,
-      equipoAplicacion:
-        equipoAplicacion.trim() ||
-        (tipoEquipoAplicacion === 'bomba_espalda'
-          ? 'Bomba de Espalda'
-          : 'Nebulizador / Turbo Pulverizador'),
-      tipoEquipoAplicacion,
-      ...(maquinariaIdSeleccionada ? { maquinariaId: maquinariaIdSeleccionada } : {}),
+      capacidadEstanqueL: esSinMojamientoNuevo
+        ? undefined
+        : capacidadEstanqueL > 0
+        ? Number(capacidadEstanqueL)
+        : tipoEquipoAplicacion === 'bomba_espalda'
+        ? 16
+        : 2000,
+      equipoAplicacion: esSinMojamientoNuevo
+        ? undefined
+        : equipoAplicacion.trim() ||
+          (tipoEquipoAplicacion === 'bomba_espalda'
+            ? 'Bomba de Espalda'
+            : 'Nebulizador / Turbo Pulverizador'),
+      tipoEquipoAplicacion: esSinMojamientoNuevo ? undefined : tipoEquipoAplicacion,
+      ...(!esSinMojamientoNuevo && maquinariaIdSeleccionada ? { maquinariaId: maquinariaIdSeleccionada } : {}),
       planAsesorId: planAsesorOrigenId || undefined,
       totalProductoRequerido: primerProd.totalProductoRequerido,
       unidad: primerProd.unidad,
@@ -820,15 +918,16 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       lotesConsumidos:
         planFefo.lotesConsumidosTotales.length > 0 ? planFefo.lotesConsumidosTotales : undefined,
       observacionesTecnicas,
-      ventanaPulverizacionEstado: clima ? evalVentana.estado : undefined,
-      condicionesPulverizacion: clima
-        ? {
-            temperaturaC: clima.temperaturaActual,
-            humedadRelativa: clima.humedadRelativa,
-            velocidadVientoKmH: clima.velocidadVientoKmH,
-            probabilidadLluvia: clima.probabilidadLluvia,
-          }
-        : undefined,
+      ventanaPulverizacionEstado: !esSinMojamientoNuevo && clima ? evalVentana.estado : undefined,
+      condicionesPulverizacion:
+        !esSinMojamientoNuevo && clima
+          ? {
+              temperaturaC: clima.temperaturaActual,
+              humedadRelativa: clima.humedadRelativa,
+              velocidadVientoKmH: clima.velocidadVientoKmH,
+              probabilidadLluvia: clima.probabilidadLluvia,
+            }
+          : undefined,
       fechaCosechaEstimadaRef: fechaCosechaEstimadaRef || undefined,
       alertaCarenciaSuperaCosecha: evalCarencia.nivel === 'critico',
     };
@@ -859,12 +958,20 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     e.preventDefault();
     setMatFormError(null);
 
-    if (matDestino === 'kiwi' && matCuartelIds.length === 0 && parcelas.length > 0) {
-      setMatFormError('Seleccione al menos un cuartel de Kiwi o cambie el destino de la entrega.');
+    const matIncluyeKiwi = matDestinos.includes('kiwi');
+    const matIncluyeNoKiwi = matDestinos.some((d) => d !== 'kiwi');
+
+    if (matDestinos.length === 0) {
+      setMatFormError('Seleccione al menos un destino para la entrega.');
       return;
     }
 
-    if (matDestino !== 'kiwi' && !matSectorTexto.trim()) {
+    if (matIncluyeKiwi && matCuartelIds.length === 0 && parcelas.length > 0) {
+      setMatFormError('Seleccione al menos un cuartel de Kiwi o desmarque Kiwi Hayward.');
+      return;
+    }
+
+    if (matIncluyeNoKiwi && !matSectorTexto.trim()) {
       setMatFormError('Indique el sector o destino donde se utilizarán los materiales.');
       return;
     }
@@ -932,21 +1039,23 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     }
 
     const primerMat = itemsConstruidos[0];
-    const nombresCuarteles =
-      matDestino === 'kiwi'
-        ? matCuartelIds.map((id) => parcelas.find((p) => p.id === id)?.nombre || id)
-        : [matSectorTexto.trim()];
+    const sectorMatFinal = matIncluyeNoKiwi ? matSectorTexto.trim() : undefined;
+    const nombresCuarteles = matIncluyeKiwi
+      ? [
+          ...matCuartelIds.map((id) => parcelas.find((p) => p.id === id)?.nombre || id),
+          ...(sectorMatFinal ? [sectorMatFinal] : []),
+        ]
+      : [sectorMatFinal || 'General Predio'];
 
     const receptorNombre = matEntregadoA.trim() || 'Cuadrilla de Terreno';
     const fechaEnt = matFechaEntrega || new Date().toISOString().split('T')[0];
-    const superficieRef =
-      matDestino === 'kiwi'
-        ? Number(
-            matCuartelIds
-              .reduce((sum, id) => sum + (parcelas.find((p) => p.id === id)?.superficieHa || 0), 0)
-              .toFixed(2)
-          )
-        : 0;
+    const superficieRef = matIncluyeKiwi
+      ? Number(
+          matCuartelIds
+            .reduce((sum, id) => sum + (parcelas.find((p) => p.id === id)?.superficieHa || 0), 0)
+            .toFixed(2)
+        )
+      : 0;
 
     const nuevaOrdenMat: OrdenTrabajoFitosanitaria = {
       id: `ot-mat-${Date.now()}`,
@@ -954,10 +1063,11 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       codigoReceta: `ORD-MAT-2026-${Math.floor(10 + Math.random() * 89)}`,
       fechaEmision: new Date().toISOString().split('T')[0],
       fechaProgramada: fechaEnt,
-      destinoAplicacion: matDestino,
-      parcelaIds: matDestino === 'kiwi' ? matCuartelIds : [],
+      destinoAplicacion: matDestinos[0],
+      destinosAplicacion: matDestinos,
+      parcelaIds: matIncluyeKiwi ? matCuartelIds : [],
       parcelasNombres: nombresCuarteles,
-      nombreSectorNoKiwi: matDestino !== 'kiwi' ? matSectorTexto.trim() : undefined,
+      nombreSectorNoKiwi: sectorMatFinal,
       superficieTotalHa: superficieRef,
       objetivoFitosanitario: matFaenaMotivo.trim(),
       productos: itemsConstruidos,
@@ -994,6 +1104,8 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
 
   // Abrir Modal de Edición
   const handleOpenEdit = (orden: OrdenTrabajoFitosanitaria) => {
+    const sinMoj = esOrdenSinMojamiento(orden);
+    const destinosInit = getOrdenDestinos(orden);
     const inferredTipo = inferTipoEquipoAplicacion(
       orden.equipoAplicacion,
       orden.capacidadEstanqueL,
@@ -1001,11 +1113,17 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     );
     setEditingOrden({
       ...orden,
-      capacidadEstanqueL: orden.capacidadEstanqueL || (inferredTipo === 'bomba_espalda' ? 16 : 2000),
-      equipoAplicacion:
-        orden.equipoAplicacion ||
-        (inferredTipo === 'bomba_espalda' ? 'Bomba de Espalda' : 'Nebulizador / Turbo Pulverizador'),
-      tipoEquipoAplicacion: inferredTipo,
+      destinoAplicacion: destinosInit[0],
+      destinosAplicacion: destinosInit,
+      sinMojamiento: sinMoj || orden.sinMojamiento,
+      capacidadEstanqueL: sinMoj
+        ? undefined
+        : orden.capacidadEstanqueL || (inferredTipo === 'bomba_espalda' ? 16 : 2000),
+      equipoAplicacion: sinMoj
+        ? undefined
+        : orden.equipoAplicacion ||
+          (inferredTipo === 'bomba_espalda' ? 'Bomba de Espalda' : 'Nebulizador / Turbo Pulverizador'),
+      tipoEquipoAplicacion: sinMoj ? undefined : inferredTipo,
       productos:
         orden.tipoOrden !== 'entrega_material_riego'
           ? getOrdenProductosMezcla(orden)
@@ -1019,18 +1137,35 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     e.preventDefault();
     if (!editingOrden || !onUpdateOrden) return;
 
-    const normalizedOrden: OrdenTrabajoFitosanitaria =
-      editingOrden.tipoOrden !== 'entrega_material_riego' &&
-      editingOrden.productos &&
-      editingOrden.productos.length > 0
-        ? {
-            ...editingOrden,
-            productos: editingOrden.productos.map((p, idx) => ({
-              ...p,
-              ordenMezcla: idx + 1,
-            })),
-          }
-        : editingOrden;
+    const dests = getOrdenDestinos(editingOrden);
+    const sinMoj = esOrdenSinMojamiento(editingOrden);
+
+    let normalizedOrden: OrdenTrabajoFitosanitaria = {
+      ...editingOrden,
+      destinoAplicacion: dests[0],
+      destinosAplicacion: dests,
+      sinMojamiento: sinMoj || undefined,
+    };
+
+    if (
+      normalizedOrden.tipoOrden !== 'entrega_material_riego' &&
+      normalizedOrden.productos &&
+      normalizedOrden.productos.length > 0
+    ) {
+      const prodsNorm = normalizedOrden.productos.map((p, idx) => ({
+        ...p,
+        ordenMezcla: idx + 1,
+        dosisPorHa: sinMoj ? 0 : p.dosisPorHa,
+        soloCantidadTotal: sinMoj || undefined,
+      }));
+      normalizedOrden = {
+        ...normalizedOrden,
+        productos: prodsNorm,
+        totalProductoRequerido: prodsNorm[0].totalProductoRequerido,
+        dosisPorHa: sinMoj ? 0 : prodsNorm[0].dosisPorHa,
+        ...(sinMoj ? { volumenCaldoLHa: 0, totalAguaAplicadaL: 0 } : {}),
+      };
+    }
 
     if (normalizedOrden.aplicadorNombre) {
       rememberAplicadorExterno(normalizedOrden.aplicadorNombre);
@@ -1268,12 +1403,15 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
             <div className="space-y-4">
               {ordenesFitosanitarias.map((orden) => {
                 const isCompletada = orden.estado === 'completada';
-                const destino = orden.destinoAplicacion || 'kiwi';
-                const cfgDestino = DESTINOS_APLICACION.find((d) => d.id === destino);
+                const destinosOrden = getOrdenDestinos(orden);
+                const incluyeKiwi = ordenIncluyeKiwi(orden);
+                const sinMojamiento = esOrdenSinMojamiento(orden);
+                const sectoresTexto = getOrdenSectoresTexto(orden);
                 const listaProductos = getOrdenProductosMezcla(orden);
-                const totalAguaOrdenL =
-                  orden.totalAguaAplicadaL ??
-                  Number((orden.superficieTotalHa * (orden.volumenCaldoLHa || 1000)).toFixed(0));
+                const totalAguaOrdenL = sinMojamiento
+                  ? 0
+                  : orden.totalAguaAplicadaL ??
+                    Number((orden.superficieTotalHa * (orden.volumenCaldoLHa || 1000)).toFixed(0));
                 const capEstanqueOrden =
                   orden.capacidadEstanqueL && orden.capacidadEstanqueL > 0
                     ? orden.capacidadEstanqueL
@@ -1313,10 +1451,24 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                               {orden.codigoReceta}
                             </span>
 
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 flex items-center gap-1 border border-emerald-200 dark:border-emerald-800/80">
-                              <span>{cfgDestino?.icon}</span>
-                              <span>{cfgDestino?.label}</span>
-                            </span>
+                            {destinosOrden.map((destId) => {
+                              const cfgDest = DESTINOS_APLICACION.find((d) => d.id === destId);
+                              return (
+                                <span
+                                  key={destId}
+                                  className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 flex items-center gap-1 border border-emerald-200 dark:border-emerald-800/80"
+                                >
+                                  <span>{cfgDest?.icon || '📍'}</span>
+                                  <span>{cfgDest?.label || destId}</span>
+                                </span>
+                              );
+                            })}
+
+                            {sinMojamiento && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-purple-100 dark:bg-purple-950/60 text-purple-900 dark:text-purple-200 border border-purple-200 dark:border-purple-800/80">
+                                Sin mojamiento · Cantidad directa
+                              </span>
+                            )}
 
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
@@ -1335,7 +1487,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                               </span>
                             )}
 
-                            {orden.ventanaPulverizacionEstado && (
+                            {!sinMojamiento && orden.ventanaPulverizacionEstado && (
                               <span
                                 className={`px-2 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 border ${
                                   orden.ventanaPulverizacionEstado === 'No Apta'
@@ -1376,7 +1528,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                           type="button"
                           onClick={() => setPrintingOrden(orden)}
                           className="px-2.5 py-1.5 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
-                          title="Vista previa e impresión directa de la orden para nebulizador"
+                          title="Vista previa e impresión directa de la orden"
                         >
                           <Printer className="w-3.5 h-3.5" />
                           <span>Imprimir</span>
@@ -1430,30 +1582,44 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
                       <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200/80 dark:border-stone-800">
                         <div className="text-[10px] text-stone-400 font-bold uppercase">
-                          {destino === 'kiwi' ? 'Cuarteles de Kiwi Tratados' : 'Sector / Zona Tratada'}
+                          {incluyeKiwi ? 'Cuarteles & Destinos Tratados' : 'Destinos / Sectores Tratados'}
                         </div>
                         <div className="font-bold text-stone-900 dark:text-stone-100 mt-0.5">
-                          {(orden.parcelasNombres || []).join(', ') || 'Cuarteles de Kiwi'}
+                          {sectoresTexto}
                         </div>
-                        <div className="text-[11px] text-emerald-800 dark:text-emerald-300 font-bold mt-0.5 font-mono tabular-nums">
-                          Superficie Total: {orden.superficieTotalHa} ha
-                        </div>
+                        {(!sinMojamiento || orden.superficieTotalHa > 0) && (
+                          <div className="text-[11px] text-emerald-800 dark:text-emerald-300 font-bold mt-0.5 font-mono tabular-nums">
+                            Superficie Total: {orden.superficieTotalHa} ha
+                          </div>
+                        )}
                       </div>
 
                       <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200/80 dark:border-stone-800">
                         <div className="text-[10px] text-stone-400 font-bold uppercase">
-                          {isBombaOrden ? 'Objetivo & Bombas de Espalda' : 'Objetivo & Cargas de Nebulizador'}
+                          {sinMojamiento
+                            ? 'Objetivo & Salida de Bodega'
+                            : isBombaOrden
+                            ? 'Objetivo & Bombas de Espalda'
+                            : 'Objetivo & Cargas de Nebulizador'}
                         </div>
                         <div className="font-bold text-stone-900 dark:text-stone-100 mt-0.5">{orden.objetivoFitosanitario}</div>
-                        <div className="text-[11px] text-cyan-950 dark:text-cyan-100 font-bold font-mono tabular-nums mt-0.5">
-                          Agua: {totalAguaOrdenL.toLocaleString('es-CL')} L{' '}
-                          <span className="font-normal text-stone-500 dark:text-stone-400">
-                            ({orden.volumenCaldoLHa || 1000} L/ha)
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-purple-900 dark:text-purple-200 font-bold mt-0.5">
-                          {isBombaOrden ? 'Bomba de Espalda' : 'Estanque'} {capEstanqueOrden.toLocaleString('es-CL')} L · {cargasOrden.resumenTexto}
-                        </div>
+                        {sinMojamiento ? (
+                          <div className="text-[11px] text-purple-900 dark:text-purple-200 font-semibold mt-0.5">
+                            Solo cantidades totales usadas (sin mojamiento)
+                          </div>
+                        ) : (
+                          <>
+                            <div className="text-[11px] text-cyan-950 dark:text-cyan-100 font-bold font-mono tabular-nums mt-0.5">
+                              Agua: {totalAguaOrdenL.toLocaleString('es-CL')} L{' '}
+                              <span className="font-normal text-stone-500 dark:text-stone-400">
+                                ({orden.volumenCaldoLHa || 1000} L/ha)
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-purple-900 dark:text-purple-200 font-bold mt-0.5">
+                              {isBombaOrden ? 'Bomba de Espalda' : 'Estanque'} {capEstanqueOrden.toLocaleString('es-CL')} L · {cargasOrden.resumenTexto}
+                            </div>
+                          </>
+                        )}
                       </div>
 
                       <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200/80 dark:border-stone-800">
@@ -1467,32 +1633,42 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                       </div>
                     </div>
 
-                    {/* TABLA DE PRODUCTOS EN ORDEN DE INCORPORACIÓN */}
+                    {/* TABLA DE PRODUCTOS */}
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                         <span className="text-[11px] font-bold text-stone-700 dark:text-stone-300 flex items-center gap-1.5 uppercase">
                           <FlaskConical className="w-3.5 h-3.5 text-purple-700 dark:text-purple-400" />
-                          Receta en Orden de Mezcla para {isBombaOrden ? 'Bomba de Espalda' : 'Nebulizador'} ({listaProductos.length} insumos):
+                          {sinMojamiento
+                            ? `Productos y Cantidades Usadas (${listaProductos.length} insumos):`
+                            : `Receta en Orden de Mezcla para ${isBombaOrden ? 'Bomba de Espalda' : 'Nebulizador'} (${listaProductos.length} insumos):`}
                         </span>
-                        <span className="text-[10px] text-stone-500 dark:text-stone-400 font-mono">
-                          {isBombaOrden
-                            ? `Incorporar en cada bomba de ${capEstanqueOrden.toLocaleString('es-CL')} L en secuencia 1° → ${listaProductos.length}°`
-                            : `Incorporar al estanque en secuencia 1° → ${listaProductos.length}° (con agua al 50% y agitador)`}
-                        </span>
+                        {!sinMojamiento && (
+                          <span className="text-[10px] text-stone-500 dark:text-stone-400 font-mono">
+                            {isBombaOrden
+                              ? `Incorporar en cada bomba de ${capEstanqueOrden.toLocaleString('es-CL')} L en secuencia 1° → ${listaProductos.length}°`
+                              : `Incorporar al estanque en secuencia 1° → ${listaProductos.length}° (con agua al 50% y agitador)`}
+                          </span>
+                        )}
                       </div>
 
                       <div className="overflow-x-auto rounded-xl border border-stone-200 dark:border-stone-800">
                         <table className="w-full text-left text-xs">
                           <thead className="bg-stone-50 dark:bg-stone-800/70 text-[10px] text-stone-500 dark:text-stone-400 uppercase font-bold border-b border-stone-200 dark:border-stone-800">
                             <tr>
-                              <th className="p-2.5 text-center w-14">Orden</th>
-                              <th className="p-2.5">Producto & Instrucción en Estanque</th>
-                              <th className="p-2.5">Ing. Activo / Reg. SAG</th>
-                              <th className="p-2.5 text-right">Dosis / Ha</th>
-                              <th className="p-2.5 text-right text-cyan-900 dark:text-cyan-200">
-                                {isBombaOrden ? 'Por Bomba' : 'Por Estanque'} ({capEstanqueOrden.toLocaleString('es-CL')} L)
+                              {!sinMojamiento && <th className="p-2.5 text-center w-14">Orden</th>}
+                              <th className="p-2.5">
+                                {sinMojamiento ? 'Producto & Lote FEFO' : 'Producto & Instrucción en Estanque'}
                               </th>
-                              <th className="p-2.5 text-right font-black text-emerald-950 dark:text-emerald-100">Total Bodega</th>
+                              <th className="p-2.5">Ing. Activo / Reg. SAG</th>
+                              {!sinMojamiento && <th className="p-2.5 text-right">Dosis / Ha</th>}
+                              {!sinMojamiento && (
+                                <th className="p-2.5 text-right text-cyan-900 dark:text-cyan-200">
+                                  {isBombaOrden ? 'Por Bomba' : 'Por Estanque'} ({capEstanqueOrden.toLocaleString('es-CL')} L)
+                                </th>
+                              )}
+                              <th className="p-2.5 text-right font-black text-emerald-950 dark:text-emerald-100">
+                                {sinMojamiento ? 'Cantidad Usada' : 'Total Bodega'}
+                              </th>
                               <th className="p-2.5 text-center">Carencia / REI</th>
                             </tr>
                           </thead>
@@ -1506,21 +1682,23 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                               );
                               return (
                                 <tr key={idx} className="hover:bg-stone-50/70 dark:hover:bg-stone-800/70">
-                                  <td className="p-2.5 text-center">
-                                    <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-purple-100 dark:bg-purple-950/70 text-purple-900 dark:text-purple-200 font-black font-mono text-xs border border-purple-200 dark:border-purple-800">
-                                      {prod.ordenMezcla || idx + 1}°
-                                    </span>
-                                  </td>
+                                  {!sinMojamiento && (
+                                    <td className="p-2.5 text-center">
+                                      <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-purple-100 dark:bg-purple-950/70 text-purple-900 dark:text-purple-200 font-black font-mono text-xs border border-purple-200 dark:border-purple-800">
+                                        {prod.ordenMezcla || idx + 1}°
+                                      </span>
+                                    </td>
+                                  )}
                                   <td className="p-2.5 font-bold text-stone-900 dark:text-stone-100">
                                     <div>
                                       {prod.nombreInsumo}
-                                      {prod.tipoFormulacion && (
+                                      {!sinMojamiento && prod.tipoFormulacion && (
                                         <span className="ml-1.5 px-1.5 py-0.2 rounded text-[9px] font-semibold bg-purple-50 dark:bg-purple-950/50 text-purple-800 dark:text-purple-200 border border-purple-200 dark:border-purple-800">
                                           {prod.tipoFormulacion}
                                         </span>
                                       )}
                                     </div>
-                                    {prod.instruccionTanque && (
+                                    {!sinMojamiento && prod.instruccionTanque && (
                                       <div className="text-[10px] font-normal text-stone-500 dark:text-stone-400 mt-0.5">
                                         {prod.instruccionTanque}
                                       </div>
@@ -1537,7 +1715,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                                             }`}
                                       </div>
                                     )}
-                                    {(() => {
+                                    {incluyeKiwi && (() => {
                                       const kEval =
                                         typeof prod.autorizadoKiwi === 'boolean' && prod.estadoAutorizacionKiwi
                                           ? {
@@ -1580,27 +1758,31 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                                     <div>{prod.ingredienteActivoOComposicion || 'N/A'}</div>
                                     <div className="text-[10px] text-stone-400">{prod.numeroRegistroSAG || 'SAG'}</div>
                                   </td>
-                                  <td className="p-2.5 text-right font-bold text-stone-800 dark:text-stone-200 font-mono tabular-nums">
-                                    {prod.dosisPorHa} {prod.unidad}/ha
-                                  </td>
-                                  <td className="p-2.5 text-right font-bold text-cyan-950 dark:text-cyan-100 bg-cyan-50/40 dark:bg-cyan-950/30 font-mono tabular-nums">
-                                    <div>
-                                      {dosisEst.porEstanqueCompleto} {prod.unidad}
-                                    </div>
-                                    {formatDosisCargaConEquivalente(dosisEst.porEstanqueCompleto, prod.unidad) && (
-                                      <div className="text-[10px] font-semibold text-cyan-700 dark:text-cyan-300">
-                                        ({formatDosisCargaConEquivalente(dosisEst.porEstanqueCompleto, prod.unidad)})
+                                  {!sinMojamiento && (
+                                    <td className="p-2.5 text-right font-bold text-stone-800 dark:text-stone-200 font-mono tabular-nums">
+                                      {prod.dosisPorHa} {prod.unidad}/ha
+                                    </td>
+                                  )}
+                                  {!sinMojamiento && (
+                                    <td className="p-2.5 text-right font-bold text-cyan-950 dark:text-cyan-100 bg-cyan-50/40 dark:bg-cyan-950/30 font-mono tabular-nums">
+                                      <div>
+                                        {dosisEst.porEstanqueCompleto} {prod.unidad}
                                       </div>
-                                    )}
-                                    {dosisEst.porUltimoEstanque !== null && (
-                                      <div className="text-[10px] font-normal text-cyan-800 dark:text-cyan-300">
-                                        Últ. {cargasOrden.ultimoEstanqueL}L: {dosisEst.porUltimoEstanque} {prod.unidad}
-                                        {formatDosisCargaConEquivalente(dosisEst.porUltimoEstanque, prod.unidad)
-                                          ? ` (${formatDosisCargaConEquivalente(dosisEst.porUltimoEstanque, prod.unidad)})`
-                                          : ''}
-                                      </div>
-                                    )}
-                                  </td>
+                                      {formatDosisCargaConEquivalente(dosisEst.porEstanqueCompleto, prod.unidad) && (
+                                        <div className="text-[10px] font-semibold text-cyan-700 dark:text-cyan-300">
+                                          ({formatDosisCargaConEquivalente(dosisEst.porEstanqueCompleto, prod.unidad)})
+                                        </div>
+                                      )}
+                                      {dosisEst.porUltimoEstanque !== null && (
+                                        <div className="text-[10px] font-normal text-cyan-800 dark:text-cyan-300">
+                                          Últ. {cargasOrden.ultimoEstanqueL}L: {dosisEst.porUltimoEstanque} {prod.unidad}
+                                          {formatDosisCargaConEquivalente(dosisEst.porUltimoEstanque, prod.unidad)
+                                            ? ` (${formatDosisCargaConEquivalente(dosisEst.porUltimoEstanque, prod.unidad)})`
+                                            : ''}
+                                        </div>
+                                      )}
+                                    </td>
+                                  )}
                                   <td className="p-2.5 text-right font-black text-emerald-900 dark:text-emerald-200 bg-emerald-50/50 dark:bg-emerald-950/40 font-mono tabular-nums">
                                     {prod.totalProductoRequerido} {prod.unidad}
                                   </td>
@@ -1782,10 +1964,9 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
             <div className="space-y-4">
               {ordenesMaterialesFiltradas.map((orden) => {
                 const isCompletada = orden.estado === 'completada';
-                const destino = (orden.destinoAplicacion || 'general') as DestinoOrdenEntrega;
-                const cfgDestino =
-                  DESTINOS_MATERIALES.find((d) => d.id === destino) ||
-                  DESTINOS_MATERIALES[DESTINOS_MATERIALES.length - 1];
+                const destinosMat = getOrdenDestinos(orden);
+                const matIncluyeKiwi = ordenIncluyeKiwi(orden);
+                const sectoresMatTxt = getOrdenSectoresTexto(orden);
                 const listaMateriales =
                   orden.productos && orden.productos.length > 0
                     ? orden.productos
@@ -1833,10 +2014,20 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                               {orden.codigoReceta}
                             </span>
 
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-900 dark:text-blue-200 flex items-center gap-1 border border-blue-200 dark:border-blue-800/80">
-                              <span>{cfgDestino.icon}</span>
-                              <span>{cfgDestino.label}</span>
-                            </span>
+                            {destinosMat.map((destId) => {
+                              const cfgDest =
+                                DESTINOS_MATERIALES.find((d) => d.id === destId) ||
+                                DESTINOS_MATERIALES[DESTINOS_MATERIALES.length - 1];
+                              return (
+                                <span
+                                  key={destId}
+                                  className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-900 dark:text-blue-200 flex items-center gap-1 border border-blue-200 dark:border-blue-800/80"
+                                >
+                                  <span>{cfgDest.icon}</span>
+                                  <span>{cfgDest.label}</span>
+                                </span>
+                              );
+                            })}
 
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
@@ -1905,10 +2096,10 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
                       <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200/80 dark:border-stone-800">
                         <div className="text-[10px] text-stone-400 font-bold uppercase">
-                          {destino === 'kiwi' ? 'Cuarteles de Destino' : 'Sector / Área Destino'}
+                          {matIncluyeKiwi ? 'Cuarteles & Destinos de Uso' : 'Sectores / Áreas Destino'}
                         </div>
                         <div className="font-bold text-stone-900 dark:text-stone-100 mt-0.5">
-                          {(orden.parcelasNombres || []).join(', ') || orden.nombreSectorNoKiwi || 'General Predio'}
+                          {sectoresMatTxt}
                         </div>
                         {orden.superficieTotalHa > 0 && (
                           <div className="text-[11px] text-blue-800 dark:text-blue-300 font-semibold mt-0.5 font-mono tabular-nums">
@@ -2028,30 +2219,35 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 </span>
               </div>
 
-              {/* 1. Destino */}
+              {/* 1. Destinos (múltiple selección) */}
               <div>
-                <label className="block font-bold text-stone-800 dark:text-stone-200 mb-1.5 uppercase tracking-wider text-[11px]">
-                  1. Destino / Sector de Uso:
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="block font-bold text-stone-800 dark:text-stone-200 uppercase tracking-wider text-[11px]">
+                    1. Destinos / Sectores de Uso (puedes marcar más de 1):
+                  </label>
+                  <span className="text-[10px] font-bold text-blue-800 dark:text-blue-300">
+                    {matDestinos.length} seleccionado{matDestinos.length !== 1 ? 's' : ''}
+                  </span>
+                </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {DESTINOS_MATERIALES.map((d) => {
-                    const isSelected = matDestino === d.id;
+                    const isSelected = matDestinos.includes(d.id);
                     return (
                       <button
                         key={d.id}
                         type="button"
-                        onClick={() => {
-                          setMatDestino(d.id);
-                          if (d.id === 'fundo_los_castanos' && (!matSectorTexto.trim() || matSectorTexto === 'Sistema de Riego / Predio General')) {
-                            setMatSectorTexto('Fundo Los Castaños');
-                          }
-                        }}
-                        className={`p-2 rounded-xl border text-center font-bold text-[11px] flex flex-col items-center gap-1 cursor-pointer transition-all ${
+                        onClick={() => handleToggleMatDestino(d.id)}
+                        className={`p-2 rounded-xl border text-center font-bold text-[11px] flex flex-col items-center gap-1 cursor-pointer transition-all relative ${
                           isSelected
                             ? 'bg-blue-100 dark:bg-blue-950/60 border-blue-500 text-blue-950 dark:text-blue-100 ring-1 ring-blue-300 shadow-xs'
                             : 'bg-stone-50 dark:bg-stone-800/70 border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800'
                         }`}
                       >
+                        {isSelected && (
+                          <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-blue-700 text-white text-[9px] flex items-center justify-center">
+                            ✓
+                          </span>
+                        )}
                         <span className="text-lg">{d.icon}</span>
                         <span className="leading-tight">{d.label}</span>
                       </button>
@@ -2060,7 +2256,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 </div>
               </div>
 
-              {matDestino === 'kiwi' ? (
+              {matDestinos.includes('kiwi') && (
                 <div className="p-3.5 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/80 rounded-xl space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-emerald-950 dark:text-emerald-100 text-xs">
@@ -2122,7 +2318,9 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                     </div>
                   )}
                 </div>
-              ) : (
+              )}
+
+              {matDestinos.some((d) => d !== 'kiwi') && (
                 <div className="p-3 bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-800 rounded-xl">
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
                     Nombre del Sector / Zona de Entrega:
@@ -2131,7 +2329,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                     type="text"
                     value={matSectorTexto}
                     onChange={(e) => setMatSectorTexto(e.target.value)}
-                    placeholder="ej. Sector Riego 1 y 2, Cabezal Pozo, Parrón Norte..."
+                    placeholder="ej. Sector Riego 1 y 2, Cabezal Pozo, Fundo Los Castaños..."
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
                     required
                   />
@@ -2543,40 +2741,53 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 </div>
               </div>
 
-              {/* 1. Destino */}
+              {/* 1. Destinos (selección múltiple) */}
               <div>
-                <label className="block font-bold text-stone-800 dark:text-stone-200 mb-1.5 uppercase tracking-wider text-[11px]">
-                  1. Destino de la Aplicación:
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="block font-bold text-stone-800 dark:text-stone-200 uppercase tracking-wider text-[11px]">
+                    1. Destinos de la Aplicación (puedes seleccionar más de 1):
+                  </label>
+                  <span className="text-[10px] font-bold text-purple-800 dark:text-purple-300">
+                    {destinosSeleccionados.length} seleccionado{destinosSeleccionados.length !== 1 ? 's' : ''}
+                  </span>
+                </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
                   {DESTINOS_APLICACION.map((d) => {
-                    const isSelected = destinoSeleccionado === d.id;
+                    const isSelected = destinosSeleccionados.includes(d.id);
                     return (
                       <button
                         key={d.id}
                         type="button"
-                        onClick={() => {
-                          setDestinoSeleccionado(d.id);
-                          if (d.id === 'fundo_los_castanos' && !nombreSectorNoKiwi.trim()) {
-                            setNombreSectorNoKiwi('Fundo Los Castaños');
-                          }
-                        }}
-                        className={`p-2.5 rounded-xl border text-center font-bold text-xs flex flex-col items-center gap-1 cursor-pointer transition-all ${
+                        onClick={() => handleToggleDestino(d.id)}
+                        className={`p-2.5 rounded-xl border text-center font-bold text-xs flex flex-col items-center gap-1 cursor-pointer transition-all relative ${
                           isSelected
                             ? 'bg-purple-100 dark:bg-purple-950/60 border-purple-400 dark:border-purple-600 text-purple-950 dark:text-purple-100 ring-1 ring-purple-300 shadow-xs'
                             : 'bg-stone-50 dark:bg-stone-800/70 border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800'
                         }`}
                       >
+                        {isSelected && (
+                          <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-purple-700 text-white text-[9px] flex items-center justify-center">
+                            ✓
+                          </span>
+                        )}
                         <span className="text-xl">{d.icon}</span>
                         <span>{d.label}</span>
                       </button>
                     );
                   })}
                 </div>
+                {esSinMojamientoNuevo && (
+                  <div className="mt-2 p-2.5 bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800/80 rounded-xl text-[11px] text-purple-950 dark:text-purple-100 flex items-center gap-2">
+                    <Info className="w-4 h-4 text-purple-700 dark:text-purple-300 shrink-0" />
+                    <span>
+                      Modo <strong>Fuera de Kiwi</strong>: no se solicita mojamiento (L/ha) ni cargas de estanque; solo ingresa las <strong>cantidades totales usadas</strong> de cada producto.
+                    </span>
+                  </div>
+                )}
               </div>
 
-              {/* 2. Cuarteles / Sector */}
-              {destinoSeleccionado === 'kiwi' ? (
+              {/* 2. Cuarteles de Kiwi (si Kiwi está entre los destinos) */}
+              {incluyeKiwiNuevo && (
                 <div className="p-3.5 bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/80 rounded-xl space-y-2.5">
                   <div className="flex items-center justify-between">
                     <div>
@@ -2610,7 +2821,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {parcelas.length === 0 ? (
                       <div className="col-span-full p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 rounded-xl text-amber-900 dark:text-amber-200 text-xs">
-                        ⚠️ No tienes cuarteles registrados. Ve a la pestaña <strong>Cuarteles & Mapa</strong> para crear tus cuarteles reales o selecciona otro destino (Quinta Frutal, Vivero, o Casa Patronal) arriba.
+                        ⚠️ No tienes cuarteles registrados. Ve a la pestaña <strong>Cuarteles & Mapa</strong> para crear tus cuarteles reales o desmarca Kiwi arriba.
                       </div>
                     ) : (
                       parcelas.map((p) => {
@@ -2647,54 +2858,69 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                     <span className="text-sm">Superficie Total a Tratar: {superficieTotalCalculada} ha</span>
                   </div>
                 </div>
-              ) : (
+              )}
+
+              {/* 2b. Detalle de sectores adicionales fuera de Kiwi */}
+              {incluyeNoKiwiNuevo && (
                 <div className="p-3.5 bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-800 rounded-xl space-y-2.5">
                   <div className="font-bold text-stone-900 dark:text-stone-100 text-xs flex items-center gap-1.5">
                     <Info className="w-4 h-4 text-purple-700 dark:text-purple-400" />
-                    Destino no-kiwi: Ingrese sector específico y superficie
+                    <span>
+                      {incluyeKiwiNuevo
+                        ? 'Sectores adicionales (fuera de Kiwi):'
+                        : 'Detalle específico del sector (opcional):'}
+                    </span>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <div className="sm:col-span-2">
-                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Nombre del Sector o Plantación:</label>
+                  <div className={`grid grid-cols-1 ${incluyeKiwiNuevo ? 'sm:grid-cols-3' : ''} gap-2.5`}>
+                    <div className={incluyeKiwiNuevo ? 'sm:col-span-2' : ''}>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                        Nombre del Sector, Cuartel o Zona:
+                      </label>
                       <input
                         type="text"
                         value={nombreSectorNoKiwi}
                         onChange={(e) => setNombreSectorNoKiwi(e.target.value)}
                         className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold dark:text-stone-100"
-                        placeholder="ej. Quinta Frutal - Manzanos y Nogales"
-                        required
+                        placeholder={formatNonKiwiDefaultSector(destinosSeleccionados) || 'ej. Quinta Frutal - Manzanos y Nogales'}
                       />
                     </div>
-                    <div>
-                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Superficie a Tratar (ha):</label>
-                      <NumericInput
-                        step="any"
-                        min="0.001"
-                        value={superficieNoKiwiHa}
-                        emptyFallback={0}
-                        onChangeNumber={(val) => setSuperficieNoKiwiHa(val)}
-                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-emerald-900 dark:text-emerald-200"
-                        required
-                      />
-                    </div>
+                    {incluyeKiwiNuevo && (
+                      <div>
+                        <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                          Superficie Extra (ha, opc.):
+                        </label>
+                        <NumericInput
+                          step="any"
+                          min="0"
+                          value={superficieNoKiwiHa}
+                          emptyFallback={0}
+                          onChangeNumber={(val) => setSuperficieNoKiwiHa(val)}
+                          className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-emerald-900 dark:text-emerald-200"
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
 
-              {/* 3. Mezcla de Productos en Orden de Nebulizador */}
+              {/* 3. Productos */}
               <div className="space-y-3 p-3.5 bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-800 rounded-xl">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <label className="font-bold text-stone-900 dark:text-stone-100 text-xs uppercase tracking-wider block">
-                      3. Mezcla en Orden de Incorporación al Nebulizador:
+                      {esSinMojamientoNuevo
+                        ? '3. Productos y Cantidades Totales Usadas:'
+                        : '3. Mezcla en Orden de Incorporación al Nebulizador:'}
                     </label>
                     <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                      El orden numérico (1°, 2°, 3°...) define exactamente cómo se agregan al estanque. Puedes subir/bajar o auto-ordenar según formulación.
+                      {esSinMojamientoNuevo
+                        ? 'Indica solo la cantidad total de cada producto a retirar de Bodega Fitosanitaria.'
+                        : 'El orden numérico (1°, 2°, 3°...) define exactamente cómo se agregan al estanque. Puedes subir/bajar o auto-ordenar según formulación.'}
                     </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {productosMezcla.length > 1 && (
+                    {!esSinMojamientoNuevo && productosMezcla.length > 1 && (
                       <button
                         type="button"
                         onClick={handleAutoOrdenarMezcla}
@@ -2721,12 +2947,14 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                   {productosMezcla.map((item, index) => {
                     const insumoSeleccionado =
                       productosFitoDisponibles.find((i) => i.id === item.insumoId) || productosFitoDisponibles[0];
-                    const totalReq = roundAgroDecimal(superficieTotalCalculada * item.dosisPorHa, 4);
-                    const totalAguaDraftL = Number(
-                      (superficieTotalCalculada * (Number(volumenCaldoLHa) || 0)).toFixed(0)
-                    );
+                    const totalReq = esSinMojamientoNuevo
+                      ? roundAgroDecimal(item.cantidadUsada, 4)
+                      : roundAgroDecimal(superficieTotalCalculada * item.dosisPorHa, 4);
+                    const totalAguaDraftL = esSinMojamientoNuevo
+                      ? 0
+                      : Number((superficieTotalCalculada * (Number(volumenCaldoLHa) || 0)).toFixed(0));
                     const capEstDraft = capacidadEstanqueL > 0 ? capacidadEstanqueL : 2000;
-                    const cargasDraft = calcularCargasNebulizador(totalAguaDraftL, capEstDraft);
+                    const cargasDraft = calcularCargasNebulizador(totalAguaDraftL, capEstDraft, tipoEquipoAplicacion);
                     const dosisEstDraft = calcularDosisPorCargaEstanque(
                       totalReq,
                       totalAguaDraftL,
@@ -2748,7 +2976,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                             <span className="w-7 h-7 rounded-full bg-purple-100 dark:bg-purple-950/60 text-purple-900 dark:text-purple-200 font-black font-mono text-xs flex items-center justify-center border border-purple-200 dark:border-purple-800">
                               {index + 1}°
                             </span>
-                            {productosMezcla.length > 1 && (
+                            {!esSinMojamientoNuevo && productosMezcla.length > 1 && (
                               <div className="flex flex-col gap-0.5">
                                 <button
                                   type="button"
@@ -2801,7 +3029,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                                         : '[⚠ Revisar Kiwi]';
                                     return (
                                       <option key={f.id} value={f.id}>
-                                        {kTag} {f.nombreComercial} ({f.categoriaFito || f.tipo}) · Stock: {f.stockActual} {f.unidad}
+                                        {incluyeKiwiNuevo ? `${kTag} ` : ''}{f.nombreComercial} ({f.categoriaFito || f.tipo}) · Stock: {f.stockActual} {f.unidad}
                                       </option>
                                     );
                                   })}
@@ -2810,49 +3038,64 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
 
                               <div>
                                 <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase mb-0.5">
-                                  Dosis / Ha ({insumoSeleccionado?.unidad || 'kg'}/ha):
+                                  {esSinMojamientoNuevo
+                                    ? `Cantidad Usada (${insumoSeleccionado?.unidad || 'kg'}):`
+                                    : `Dosis / Ha (${insumoSeleccionado?.unidad || 'kg'}/ha):`}
                                 </label>
-                                <NumericInput
-                                  step="any"
-                                  min="0.0001"
-                                  value={item.dosisPorHa}
-                                  onChangeNumber={(val) => handleUpdateProductoMezcla(index, 'dosisPorHa', val)}
-                                  className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-xs dark:text-stone-100"
-                                  required
-                                />
+                                {esSinMojamientoNuevo ? (
+                                  <NumericInput
+                                    step="any"
+                                    min="0.0001"
+                                    value={item.cantidadUsada}
+                                    onChangeNumber={(val) => handleUpdateProductoMezcla(index, 'cantidadUsada', val)}
+                                    className="w-full p-2 bg-white dark:bg-stone-800 border border-purple-400 dark:border-purple-600 rounded-lg font-bold text-xs text-purple-950 dark:text-purple-100"
+                                    required
+                                  />
+                                ) : (
+                                  <NumericInput
+                                    step="any"
+                                    min="0.0001"
+                                    value={item.dosisPorHa}
+                                    onChangeNumber={(val) => handleUpdateProductoMezcla(index, 'dosisPorHa', val)}
+                                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-xs dark:text-stone-100"
+                                    required
+                                  />
+                                )}
                               </div>
                             </div>
 
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                              <div>
-                                <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase mb-0.5">
-                                  Formulación (Orden en Estanque):
-                                </label>
-                                <select
-                                  value={item.tipoFormulacion || 'SC / SE (Suspensión Concentrada)'}
-                                  onChange={(e) => handleUpdateProductoMezcla(index, 'tipoFormulacion', e.target.value)}
-                                  className="w-full p-1.5 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg text-[11px] font-semibold dark:text-stone-100"
-                                >
-                                  {FORMULACIONES_TANQUE.map((opt) => (
-                                    <option key={opt.id} value={opt.id}>
-                                      {opt.label}
-                                    </option>
-                                  ))}
-                                </select>
+                            {!esSinMojamientoNuevo && (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <div>
+                                  <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase mb-0.5">
+                                    Formulación (Orden en Estanque):
+                                  </label>
+                                  <select
+                                    value={item.tipoFormulacion || 'SC / SE (Suspensión Concentrada)'}
+                                    onChange={(e) => handleUpdateProductoMezcla(index, 'tipoFormulacion', e.target.value)}
+                                    className="w-full p-1.5 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg text-[11px] font-semibold dark:text-stone-100"
+                                  >
+                                    {FORMULACIONES_TANQUE.map((opt) => (
+                                      <option key={opt.id} value={opt.id}>
+                                        {opt.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase mb-0.5">
+                                    Nota en Nebulizador (Opcional):
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={item.instruccionTanque || ''}
+                                    onChange={(e) => handleUpdateProductoMezcla(index, 'instruccionTanque', e.target.value)}
+                                    placeholder="Ej. Pre-diluir en balde antes de agregar"
+                                    className="w-full p-1.5 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg text-[11px] dark:text-stone-100"
+                                  />
+                                </div>
                               </div>
-                              <div>
-                                <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase mb-0.5">
-                                  Nota en Nebulizador (Opcional):
-                                </label>
-                                <input
-                                  type="text"
-                                  value={item.instruccionTanque || ''}
-                                  onChange={(e) => handleUpdateProductoMezcla(index, 'instruccionTanque', e.target.value)}
-                                  placeholder="Ej. Pre-diluir en balde antes de agregar"
-                                  className="w-full p-1.5 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg text-[11px] dark:text-stone-100"
-                                />
-                              </div>
-                            </div>
+                            )}
                           </div>
 
                           {productosMezcla.length > 1 && (
@@ -2860,7 +3103,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                               type="button"
                               onClick={() => handleRemoveProductoMezcla(index)}
                               className="p-1.5 text-stone-400 hover:text-rose-700 dark:hover:text-rose-400 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/60 cursor-pointer"
-                              title="Quitar producto de la mezcla"
+                              title="Quitar producto de la orden"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -2868,7 +3111,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                         </div>
 
                         {insumoSeleccionado && (
-                          <div className="p-2 bg-stone-50 dark:bg-stone-800/70 rounded-lg text-[11px] grid grid-cols-2 sm:grid-cols-5 gap-2 text-stone-600 dark:text-stone-400 border border-stone-100 dark:border-stone-800">
+                          <div className={`p-2 bg-stone-50 dark:bg-stone-800/70 rounded-lg text-[11px] grid grid-cols-2 ${esSinMojamientoNuevo ? 'sm:grid-cols-4' : 'sm:grid-cols-5'} gap-2 text-stone-600 dark:text-stone-400 border border-stone-100 dark:border-stone-800`}>
                             <div>
                               <span className="text-stone-400 text-[10px] uppercase block font-bold">Activo / Comp:</span>
                               <strong className="text-stone-800 dark:text-stone-200 truncate block">
@@ -2896,17 +3139,21 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                               </span>
                             </div>
 
-                            <div className="text-right">
-                              <span className="text-cyan-700 dark:text-cyan-400 text-[10px] uppercase block font-bold">
-                                Por Estanque ({capEstDraft}L):
-                              </span>
-                              <strong className="text-cyan-950 dark:text-cyan-100 font-black font-mono text-xs">
-                                {dosisEstDraft.porEstanqueCompleto} {insumoSeleccionado.unidad}
-                              </strong>
-                            </div>
+                            {!esSinMojamientoNuevo && (
+                              <div className="text-right">
+                                <span className="text-cyan-700 dark:text-cyan-400 text-[10px] uppercase block font-bold">
+                                  Por {tipoEquipoAplicacion === 'bomba_espalda' ? 'Bomba' : 'Estanque'} ({capEstDraft}L):
+                                </span>
+                                <strong className="text-cyan-950 dark:text-cyan-100 font-black font-mono text-xs">
+                                  {dosisEstDraft.porEstanqueCompleto} {insumoSeleccionado.unidad}
+                                </strong>
+                              </div>
+                            )}
 
                             <div className="text-right">
-                              <span className="text-stone-400 text-[10px] uppercase block font-bold">Total Bodega:</span>
+                              <span className="text-stone-400 text-[10px] uppercase block font-bold">
+                                {esSinMojamientoNuevo ? 'Cantidad a Descontar:' : 'Total Bodega:'}
+                              </span>
                               <strong className="text-emerald-900 dark:text-emerald-200 font-black font-mono text-xs">
                                 {totalReq} {insumoSeleccionado.unidad}
                               </strong>
@@ -2970,7 +3217,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                           </div>
                         )}
 
-                        {destinoSeleccionado === 'kiwi' && insumoSeleccionado && (() => {
+                        {incluyeKiwiNuevo && insumoSeleccionado && (() => {
                           const kEval =
                             typeof insumoSeleccionado.autorizadoKiwi === 'boolean' &&
                             insumoSeleccionado.estadoAutorizacionKiwi
@@ -3042,7 +3289,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 </div>
               </div>
 
-              {/* 4. Objetivo, Mojamiento, Estanque Nebulizador y Aplicador */}
+              {/* 4. Objetivo y Aplicador */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Objetivo Fitosanitario:</label>
@@ -3102,7 +3349,8 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                 </div>
               </div>
 
-              {/* Selector de Equipo de Aplicación (Nebulizador vs Bomba de Espalda + Litros Variables) */}
+              {/* Selector de Equipo de Aplicación y Mojamiento (solo cuando incluye Kiwi) */}
+              {!esSinMojamientoNuevo && (
               <div className="p-3.5 bg-purple-50/60 dark:bg-purple-950/35 border border-purple-200 dark:border-purple-800/80 rounded-xl space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
@@ -3286,6 +3534,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                   </div>
                 </div>
               </div>
+              )}
 
               <div>
                 <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Observaciones Técnicas / Maquinaria:</label>
@@ -3302,7 +3551,9 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                   productosFitoDisponibles,
                   productosMezcla.map((m) => ({
                     insumoId: m.insumoId,
-                    cantidad: roundAgroDecimal(superficieTotalCalculada * m.dosisPorHa, 4),
+                    cantidad: esSinMojamientoNuevo
+                      ? roundAgroDecimal(m.cantidadUsada, 4)
+                      : roundAgroDecimal(superficieTotalCalculada * m.dosisPorHa, 4),
                   }))
                 );
                 if (planPreview.bloqueos.length === 0) return null;
@@ -3538,7 +3789,44 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                   />
                 </div>
 
-                {editingOrden.destinoAplicacion !== 'kiwi' && (
+                <div>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                    Destinos (puedes marcar más de 1):
+                  </label>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    {DESTINOS_MATERIALES.map((d) => {
+                      const curDests = getOrdenDestinos(editingOrden);
+                      const isSel = curDests.includes(d.id);
+                      return (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => {
+                            if (isSel && curDests.length === 1) return;
+                            const nextDests = isSel
+                              ? curDests.filter((x) => x !== d.id)
+                              : [...curDests, d.id];
+                            setEditingOrden({
+                              ...editingOrden,
+                              destinoAplicacion: nextDests[0],
+                              destinosAplicacion: nextDests,
+                            });
+                          }}
+                          className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                            isSel
+                              ? 'bg-blue-100 dark:bg-blue-950/60 border-blue-500 text-blue-950 dark:text-blue-100'
+                              : 'bg-stone-50 dark:bg-stone-800 border-stone-300 dark:border-stone-700 text-stone-600 dark:text-stone-400'
+                          }`}
+                        >
+                          <span>{d.icon}</span>
+                          <span className="truncate">{d.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {getOrdenDestinos(editingOrden).some((d) => d !== 'kiwi') && (
                   <div>
                     <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
                       Sector / Área de Entrega:
@@ -3550,7 +3838,11 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                         setEditingOrden({
                           ...editingOrden,
                           nombreSectorNoKiwi: e.target.value,
-                          parcelasNombres: e.target.value ? [e.target.value] : editingOrden.parcelasNombres,
+                          parcelasNombres: ordenIncluyeKiwi(editingOrden)
+                            ? editingOrden.parcelasNombres
+                            : e.target.value
+                            ? [e.target.value]
+                            : editingOrden.parcelasNombres,
                         })
                       }
                       className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
@@ -3634,8 +3926,86 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                   </button>
                 </div>
               </form>
-            ) : (
+            ) : (() => {
+              const editDests = getOrdenDestinos(editingOrden);
+              const editIncluyeKiwi = editDests.includes('kiwi');
+              const editIncluyeNoKiwi = editDests.some((d) => d !== 'kiwi');
+              const editSinMojamiento = esOrdenSinMojamiento(editingOrden);
+
+              return (
               <form onSubmit={handleGuardarEdicion} className="p-5 space-y-3 text-xs max-h-[85vh] overflow-y-auto">
+                <div>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                    Destinos de la Orden (puedes marcar más de 1):
+                  </label>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    {DESTINOS_APLICACION.map((d) => {
+                      const isSel = editDests.includes(d.id);
+                      return (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => {
+                            if (isSel && editDests.length === 1) return;
+                            const nextDests = isSel
+                              ? editDests.filter((x) => x !== d.id)
+                              : [...editDests, d.id];
+                            const nextKiwi = nextDests.includes('kiwi');
+                            const nextSinMoj = !nextKiwi;
+                            setEditingOrden({
+                              ...editingOrden,
+                              destinoAplicacion: nextDests[0],
+                              destinosAplicacion: nextDests,
+                              sinMojamiento: nextSinMoj || undefined,
+                              volumenCaldoLHa: nextSinMoj
+                                ? 0
+                                : editingOrden.volumenCaldoLHa > 0
+                                ? editingOrden.volumenCaldoLHa
+                                : 1000,
+                              totalAguaAplicadaL: nextSinMoj
+                                ? 0
+                                : Number(
+                                    (
+                                      (editingOrden.superficieTotalHa || 0) *
+                                      (editingOrden.volumenCaldoLHa > 0 ? editingOrden.volumenCaldoLHa : 1000)
+                                    ).toFixed(0)
+                                  ),
+                            });
+                          }}
+                          className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                            isSel
+                              ? 'bg-purple-100 dark:bg-purple-950/60 border-purple-500 text-purple-950 dark:text-purple-100'
+                              : 'bg-stone-50 dark:bg-stone-800 border-stone-300 dark:border-stone-700 text-stone-600 dark:text-stone-400'
+                          }`}
+                        >
+                          <span>{d.icon}</span>
+                          <span className="truncate">{d.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {editIncluyeNoKiwi && (
+                  <div>
+                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                      Sector / Zona (Fuera de Kiwi):
+                    </label>
+                    <input
+                      type="text"
+                      value={editingOrden.nombreSectorNoKiwi || ''}
+                      onChange={(e) =>
+                        setEditingOrden({
+                          ...editingOrden,
+                          nombreSectorNoKiwi: e.target.value,
+                        })
+                      }
+                      placeholder="ej. Fundo Los Castaños · Quinta Frutal"
+                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-medium dark:text-stone-100"
+                    />
+                  </div>
+                )}
+
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Objetivo Fitosanitario:</label>
                   <input
@@ -3658,165 +4028,186 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                   />
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Superficie Total (ha):</label>
-                    <NumericInput
-                      step="0.1"
-                      min="0"
-                      value={editingOrden.superficieTotalHa}
-                      onChangeNumber={(sup) => {
-                        setEditingOrden({
-                          ...editingOrden,
-                          superficieTotalHa: sup,
-                          totalAguaAplicadaL: Number((sup * (editingOrden.volumenCaldoLHa || 0)).toFixed(0)),
-                        });
-                      }}
-                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold font-mono tabular-nums dark:text-stone-100"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Mojamiento (L/ha):</label>
-                    <NumericInput
-                      integer
-                      min="0"
-                      value={editingOrden.volumenCaldoLHa}
-                      onChangeNumber={(caldo) => {
-                        setEditingOrden({
-                          ...editingOrden,
-                          volumenCaldoLHa: caldo,
-                          totalAguaAplicadaL: Number(((editingOrden.superficieTotalHa || 0) * caldo).toFixed(0)),
-                        });
-                      }}
-                      className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono tabular-nums dark:text-stone-100"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Total Agua (L):</label>
-                    <NumericInput
-                      min="0"
-                      value={
-                        editingOrden.totalAguaAplicadaL ??
-                        Number(((editingOrden.superficieTotalHa || 0) * (editingOrden.volumenCaldoLHa || 0)).toFixed(0))
-                      }
-                      onChangeNumber={(val) =>
-                        setEditingOrden({
-                          ...editingOrden,
-                          totalAguaAplicadaL: val,
-                        })
-                      }
-                      className="w-full p-2 bg-white dark:bg-stone-800 border border-cyan-300 dark:border-cyan-700 rounded-lg font-bold font-mono tabular-nums text-cyan-950 dark:text-cyan-100"
-                    />
-                  </div>
-                </div>
-
-                <div className="p-3 bg-purple-50/50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800/80 rounded-xl space-y-2.5">
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(
-                      [
-                        { id: 'nebulizador', label: 'Nebulizador', defaultL: 2000, name: 'Nebulizador / Turbo Pulverizador' },
-                        { id: 'bomba_espalda', label: 'Bomba de Espalda', defaultL: 16, name: 'Bomba de Espalda' },
-                        { id: 'otro', label: 'Otro Equipo', defaultL: 400, name: 'Otro Pulverizador' },
-                      ] as const
-                    ).map((opt) => {
-                      const editTipo = inferTipoEquipoAplicacion(
-                        editingOrden.equipoAplicacion,
-                        editingOrden.capacidadEstanqueL,
-                        editingOrden.tipoEquipoAplicacion
-                      );
-                      const isSel = editTipo === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            const curCap = editingOrden.capacidadEstanqueL || 2000;
-                            const nextCap =
-                              opt.id === 'bomba_espalda' && curCap > 50
-                                ? opt.defaultL
-                                : opt.id === 'nebulizador' && curCap <= 50
-                                ? opt.defaultL
-                                : curCap;
+                {!editSinMojamiento && (
+                  <>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Superficie Total (ha):</label>
+                        <NumericInput
+                          step="0.1"
+                          min="0"
+                          value={editingOrden.superficieTotalHa}
+                          onChangeNumber={(sup) => {
                             setEditingOrden({
                               ...editingOrden,
-                              tipoEquipoAplicacion: opt.id,
-                              capacidadEstanqueL: nextCap,
-                              equipoAplicacion: opt.name,
+                              superficieTotalHa: sup,
+                              totalAguaAplicadaL: Number((sup * (editingOrden.volumenCaldoLHa || 0)).toFixed(0)),
                             });
                           }}
-                          className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
-                            isSel
-                              ? 'bg-purple-800 text-white border-purple-800'
-                              : 'bg-white dark:bg-stone-800 text-stone-700 dark:text-stone-300 border-stone-300 dark:border-stone-700'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div>
-                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
-                        {editingOrden.tipoEquipoAplicacion === 'bomba_espalda'
-                          ? 'Capacidad Bomba (L):'
-                          : 'Capacidad Estanque (L):'}
-                      </label>
-                      <NumericInput
-                        step="any"
-                        min="1"
-                        value={editingOrden.capacidadEstanqueL || 2000}
-                        onChangeNumber={(val) =>
-                          setEditingOrden({ ...editingOrden, capacidadEstanqueL: val })
-                        }
-                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold dark:text-stone-100"
-                      />
-                      <div className="flex flex-wrap gap-1 mt-1">
-                        {(editingOrden.tipoEquipoAplicacion === 'bomba_espalda'
-                          ? [12, 15, 16, 18, 20]
-                          : [400, 1000, 1500, 2000]
-                        ).map((lit) => (
-                          <button
-                            key={lit}
-                            type="button"
-                            onClick={() =>
-                              setEditingOrden({ ...editingOrden, capacidadEstanqueL: lit })
-                            }
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold font-mono cursor-pointer border ${
-                              editingOrden.capacidadEstanqueL === lit
-                                ? 'bg-purple-800 text-white border-purple-800'
-                                : 'bg-white dark:bg-stone-800 text-stone-600 dark:text-stone-300 border-stone-300 dark:border-stone-700'
-                            }`}
-                          >
-                            {lit} L
-                          </button>
-                        ))}
+                          className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold font-mono tabular-nums dark:text-stone-100"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Mojamiento (L/ha):</label>
+                        <NumericInput
+                          integer
+                          min="0"
+                          value={editingOrden.volumenCaldoLHa}
+                          onChangeNumber={(caldo) => {
+                            setEditingOrden({
+                              ...editingOrden,
+                              volumenCaldoLHa: caldo,
+                              totalAguaAplicadaL: Number(((editingOrden.superficieTotalHa || 0) * caldo).toFixed(0)),
+                            });
+                          }}
+                          className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono tabular-nums dark:text-stone-100"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Total Agua (L):</label>
+                        <NumericInput
+                          min="0"
+                          value={
+                            editingOrden.totalAguaAplicadaL ??
+                            Number(((editingOrden.superficieTotalHa || 0) * (editingOrden.volumenCaldoLHa || 0)).toFixed(0))
+                          }
+                          onChangeNumber={(val) =>
+                            setEditingOrden({
+                              ...editingOrden,
+                              totalAguaAplicadaL: val,
+                            })
+                          }
+                          className="w-full p-2 bg-white dark:bg-stone-800 border border-cyan-300 dark:border-cyan-700 rounded-lg font-bold font-mono tabular-nums text-cyan-950 dark:text-cyan-100"
+                        />
                       </div>
                     </div>
-                    <div>
-                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Equipo Aplicación:</label>
-                      <input
-                        type="text"
-                        value={editingOrden.equipoAplicacion || 'Nebulizador / Turbo Pulverizador'}
-                        onChange={(e) =>
-                          setEditingOrden({ ...editingOrden, equipoAplicacion: e.target.value })
-                        }
-                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
-                      />
+
+                    <div className="p-3 bg-purple-50/50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800/80 rounded-xl space-y-2.5">
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { id: 'nebulizador', label: 'Nebulizador', defaultL: 2000, name: 'Nebulizador / Turbo Pulverizador' },
+                            { id: 'bomba_espalda', label: 'Bomba de Espalda', defaultL: 16, name: 'Bomba de Espalda' },
+                            { id: 'otro', label: 'Otro Equipo', defaultL: 400, name: 'Otro Pulverizador' },
+                          ] as const
+                        ).map((opt) => {
+                          const editTipo = inferTipoEquipoAplicacion(
+                            editingOrden.equipoAplicacion,
+                            editingOrden.capacidadEstanqueL,
+                            editingOrden.tipoEquipoAplicacion
+                          );
+                          const isSel = editTipo === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => {
+                                const curCap = editingOrden.capacidadEstanqueL || 2000;
+                                const nextCap =
+                                  opt.id === 'bomba_espalda' && curCap > 50
+                                    ? opt.defaultL
+                                    : opt.id === 'nebulizador' && curCap <= 50
+                                    ? opt.defaultL
+                                    : curCap;
+                                setEditingOrden({
+                                  ...editingOrden,
+                                  tipoEquipoAplicacion: opt.id,
+                                  capacidadEstanqueL: nextCap,
+                                  equipoAplicacion: opt.name,
+                                });
+                              }}
+                              className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                                isSel
+                                  ? 'bg-purple-800 text-white border-purple-800'
+                                  : 'bg-white dark:bg-stone-800 text-stone-700 dark:text-stone-300 border-stone-300 dark:border-stone-700'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                            {editingOrden.tipoEquipoAplicacion === 'bomba_espalda'
+                              ? 'Capacidad Bomba (L):'
+                              : 'Capacidad Estanque (L):'}
+                          </label>
+                          <NumericInput
+                            step="any"
+                            min="1"
+                            value={editingOrden.capacidadEstanqueL || 2000}
+                            onChangeNumber={(val) =>
+                              setEditingOrden({ ...editingOrden, capacidadEstanqueL: val })
+                            }
+                            className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono font-bold dark:text-stone-100"
+                          />
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {(editingOrden.tipoEquipoAplicacion === 'bomba_espalda'
+                              ? [12, 15, 16, 18, 20]
+                              : [400, 1000, 1500, 2000]
+                            ).map((lit) => (
+                              <button
+                                key={lit}
+                                type="button"
+                                onClick={() =>
+                                  setEditingOrden({ ...editingOrden, capacidadEstanqueL: lit })
+                                }
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold font-mono cursor-pointer border ${
+                                  editingOrden.capacidadEstanqueL === lit
+                                    ? 'bg-purple-800 text-white border-purple-800'
+                                    : 'bg-white dark:bg-stone-800 text-stone-600 dark:text-stone-300 border-stone-300 dark:border-stone-700'
+                                }`}
+                              >
+                                {lit} L
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Equipo Aplicación:</label>
+                          <input
+                            type="text"
+                            value={editingOrden.equipoAplicacion || 'Nebulizador / Turbo Pulverizador'}
+                            onChange={(e) =>
+                              setEditingOrden({ ...editingOrden, equipoAplicacion: e.target.value })
+                            }
+                            className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg dark:text-stone-100"
+                          />
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                </div>
+                  </>
+                )}
+
+                {!editIncluyeKiwi && !editSinMojamiento && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingOrden({
+                        ...editingOrden,
+                        sinMojamiento: true,
+                        volumenCaldoLHa: 0,
+                        totalAguaAplicadaL: 0,
+                      })
+                    }
+                    className="w-full py-1.5 px-3 rounded-lg bg-purple-50 dark:bg-purple-950/50 border border-purple-300 dark:border-purple-700 text-purple-900 dark:text-purple-200 font-bold text-[11px] cursor-pointer"
+                  >
+                    Cambiar a modo Sin Mojamiento (solo cantidades usadas)
+                  </button>
+                )}
 
                 {editingOrden.productos && editingOrden.productos.length > 0 && (
                   <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-800 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-stone-800 dark:text-stone-200 text-[11px] uppercase">
-                        Orden de Mezcla en Nebulizador:
+                        {editSinMojamiento ? 'Cantidades Usadas por Producto:' : 'Orden de Mezcla en Nebulizador:'}
                       </span>
-                      {editingOrden.productos.length > 1 && (
+                      {!editSinMojamiento && editingOrden.productos.length > 1 && (
                         <button
                           type="button"
                           onClick={() =>
@@ -3845,52 +4236,73 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                               </span>
                               {prod.nombreInsumo}
                             </span>
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                disabled={idx === 0}
-                                onClick={() => {
-                                  const copy = [...(editingOrden.productos || [])];
-                                  const [m] = copy.splice(idx, 1);
-                                  copy.splice(idx - 1, 0, m);
-                                  setEditingOrden({
-                                    ...editingOrden,
-                                    productos: copy.map((p, i) => ({ ...p, ordenMezcla: i + 1 })),
-                                  });
-                                }}
-                                className="p-1 rounded bg-stone-100 dark:bg-stone-800 disabled:opacity-30 cursor-pointer"
-                              >
-                                <ArrowUp className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={idx === (editingOrden.productos?.length || 1) - 1}
-                                onClick={() => {
-                                  const copy = [...(editingOrden.productos || [])];
-                                  const [m] = copy.splice(idx, 1);
-                                  copy.splice(idx + 1, 0, m);
-                                  setEditingOrden({
-                                    ...editingOrden,
-                                    productos: copy.map((p, i) => ({ ...p, ordenMezcla: i + 1 })),
-                                  });
-                                }}
-                                className="p-1 rounded bg-stone-100 dark:bg-stone-800 disabled:opacity-30 cursor-pointer"
-                              >
-                                <ArrowDown className="w-3 h-3" />
-                              </button>
-                            </div>
+                            {editSinMojamiento ? (
+                              <div className="flex items-center gap-1.5">
+                                <NumericInput
+                                  step="any"
+                                  min="0.0001"
+                                  value={prod.totalProductoRequerido}
+                                  onChangeNumber={(val) => {
+                                    const copy = [...(editingOrden.productos || [])];
+                                    copy[idx] = { ...copy[idx], totalProductoRequerido: val, dosisPorHa: 0 };
+                                    setEditingOrden({ ...editingOrden, productos: copy });
+                                  }}
+                                  className="w-24 p-1 bg-stone-50 dark:bg-stone-800 border border-purple-400 dark:border-purple-600 rounded text-right font-mono font-bold text-xs dark:text-stone-100"
+                                />
+                                <span className="text-[11px] font-bold text-stone-500 dark:text-stone-400">
+                                  {prod.unidad}
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => {
+                                    const copy = [...(editingOrden.productos || [])];
+                                    const [m] = copy.splice(idx, 1);
+                                    copy.splice(idx - 1, 0, m);
+                                    setEditingOrden({
+                                      ...editingOrden,
+                                      productos: copy.map((p, i) => ({ ...p, ordenMezcla: i + 1 })),
+                                    });
+                                  }}
+                                  className="p-1 rounded bg-stone-100 dark:bg-stone-800 disabled:opacity-30 cursor-pointer"
+                                >
+                                  <ArrowUp className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === (editingOrden.productos?.length || 1) - 1}
+                                  onClick={() => {
+                                    const copy = [...(editingOrden.productos || [])];
+                                    const [m] = copy.splice(idx, 1);
+                                    copy.splice(idx + 1, 0, m);
+                                    setEditingOrden({
+                                      ...editingOrden,
+                                      productos: copy.map((p, i) => ({ ...p, ordenMezcla: i + 1 })),
+                                    });
+                                  }}
+                                  className="p-1 rounded bg-stone-100 dark:bg-stone-800 disabled:opacity-30 cursor-pointer"
+                                >
+                                  <ArrowDown className="w-3 h-3" />
+                                </button>
+                              </div>
+                            )}
                           </div>
-                          <input
-                            type="text"
-                            value={prod.instruccionTanque || ''}
-                            onChange={(e) => {
-                              const copy = [...(editingOrden.productos || [])];
-                              copy[idx] = { ...copy[idx], instruccionTanque: e.target.value };
-                              setEditingOrden({ ...editingOrden, productos: copy });
-                            }}
-                            placeholder="Instrucción de mezclado en estanque..."
-                            className="w-full p-1.5 bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded text-[11px] dark:text-stone-100"
-                          />
+                          {!editSinMojamiento && (
+                            <input
+                              type="text"
+                              value={prod.instruccionTanque || ''}
+                              onChange={(e) => {
+                                const copy = [...(editingOrden.productos || [])];
+                                copy[idx] = { ...copy[idx], instruccionTanque: e.target.value };
+                                setEditingOrden({ ...editingOrden, productos: copy });
+                              }}
+                              placeholder="Instrucción de mezclado en estanque..."
+                              className="w-full p-1.5 bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded text-[11px] dark:text-stone-100"
+                            />
+                          )}
                         </div>
                       ))}
                     </div>
@@ -3990,7 +4402,8 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                   </button>
                 </div>
               </form>
-            )}
+              );
+            })()}
           </div>
         </div>
       )}
@@ -4052,12 +4465,16 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       )}
     </div>
 
-    {/* ==================== HOJA IMPRIMIBLE: ORDEN INDIVIDUAL DE NEBULIZADOR ==================== */}
+    {/* ==================== HOJA IMPRIMIBLE: ORDEN INDIVIDUAL ==================== */}
     {printingOrden && (() => {
       const lista = getOrdenProductosMezcla(printingOrden);
-      const totalAguaL =
-        printingOrden.totalAguaAplicadaL ??
-        Number((printingOrden.superficieTotalHa * (printingOrden.volumenCaldoLHa || 1000)).toFixed(0));
+      const sinMojPrint = esOrdenSinMojamiento(printingOrden);
+      const destinosPrintTxt = formatOrdenDestinosLabel(printingOrden);
+      const sectoresTxt = getOrdenSectoresTexto(printingOrden);
+      const totalAguaL = sinMojPrint
+        ? 0
+        : printingOrden.totalAguaAplicadaL ??
+          Number((printingOrden.superficieTotalHa * (printingOrden.volumenCaldoLHa || 1000)).toFixed(0));
       const capEstanque =
         printingOrden.capacidadEstanqueL && printingOrden.capacidadEstanqueL > 0
           ? printingOrden.capacidadEstanqueL
@@ -4069,10 +4486,6 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       );
       const isBombaPrint = tipoEqPrint === 'bomba_espalda';
       const cargas = calcularCargasNebulizador(totalAguaL, capEstanque, tipoEqPrint);
-      const sectoresTxt =
-        (printingOrden.destinoAplicacion || 'kiwi') === 'kiwi'
-          ? printingOrden.parcelasNombres?.join(', ') || 'Cuarteles de Kiwi'
-          : printingOrden.nombreSectorNoKiwi || 'Sector Agrícola';
 
       return (
         <div className="print-overlay-wrapper fixed inset-0 z-[70] bg-stone-900/75 backdrop-blur-xs p-3 sm:p-6 overflow-y-auto flex justify-center items-start">
@@ -4113,7 +4526,12 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b-2 border-stone-900 pb-4">
                 <div>
                   <div className="text-[10px] font-black uppercase tracking-widest text-purple-900">
-                    Orden de Trabajo Fitosanitaria · {isBombaPrint ? 'Receta Bomba de Espalda' : 'Receta de Nebulizador'}
+                    Orden de Trabajo Fitosanitaria ·{' '}
+                    {sinMojPrint
+                      ? 'Salida de Bodega (Sin Mojamiento)'
+                      : isBombaPrint
+                      ? 'Receta Bomba de Espalda'
+                      : 'Receta de Nebulizador'}
                   </div>
                   <h2 className="text-2xl font-black tracking-tight text-stone-950 mt-0.5">
                     {printingOrden.codigoReceta}
@@ -4138,49 +4556,76 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
               {/* Resumen Predio y Equipo */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="p-3 border border-stone-300 rounded-xl space-y-1">
-                  <div className="text-[10px] font-black uppercase text-stone-500">Cuarteles y Objetivo</div>
+                  <div className="text-[10px] font-black uppercase text-stone-500">Destinos, Sectores y Objetivo</div>
+                  <div><strong>Destino(s):</strong> {destinosPrintTxt}</div>
                   <div><strong>Sector / Cuarteles:</strong> {sectoresTxt}</div>
-                  <div><strong>Superficie Total:</strong> {printingOrden.superficieTotalHa} ha</div>
+                  {(!sinMojPrint || printingOrden.superficieTotalHa > 0) && (
+                    <div><strong>Superficie Total:</strong> {printingOrden.superficieTotalHa} ha</div>
+                  )}
                   <div><strong>Objetivo:</strong> {printingOrden.objetivoFitosanitario}</div>
                   <div><strong>Agrónomo:</strong> {printingOrden.ingenieroAgronomoNombre}</div>
                 </div>
 
-                <div className="p-3 border border-stone-300 rounded-xl space-y-1">
-                  <div className="text-[10px] font-black uppercase text-stone-500">
-                    {isBombaPrint ? 'Calibración Bomba de Espalda & Cargas' : 'Calibración Nebulizador y Cargas'}
+                {sinMojPrint ? (
+                  <div className="p-3 border border-stone-300 rounded-xl space-y-1">
+                    <div className="text-[10px] font-black uppercase text-stone-500">
+                      Modalidad de Entrega &amp; Aplicador
+                    </div>
+                    <div><strong>Modalidad:</strong> Solo cantidades usadas (sin mojamiento)</div>
+                    <div><strong>Aplicador:</strong> {printingOrden.aplicadorNombre || 'Por confirmar en terreno'}</div>
+                    <div>
+                      <strong>Carencia / Reingreso:</strong> {printingOrden.carenciaDias} días /{' '}
+                      {printingOrden.tiempoReingresoHoras} horas
+                    </div>
                   </div>
-                  <div>
-                    <strong>Equipo:</strong>{' '}
-                    {printingOrden.equipoAplicacion ||
-                      (isBombaPrint ? 'Bomba de Espalda' : 'Nebulizador / Turbo Pulverizador')}
+                ) : (
+                  <div className="p-3 border border-stone-300 rounded-xl space-y-1">
+                    <div className="text-[10px] font-black uppercase text-stone-500">
+                      {isBombaPrint ? 'Calibración Bomba de Espalda & Cargas' : 'Calibración Nebulizador y Cargas'}
+                    </div>
+                    <div>
+                      <strong>Equipo:</strong>{' '}
+                      {printingOrden.equipoAplicacion ||
+                        (isBombaPrint ? 'Bomba de Espalda' : 'Nebulizador / Turbo Pulverizador')}
+                    </div>
+                    <div>
+                      <strong>Mojamiento:</strong> {printingOrden.volumenCaldoLHa || 1000} L/ha · <strong>Total Agua:</strong>{' '}
+                      {totalAguaL.toLocaleString('es-CL')} L
+                    </div>
+                    <div>
+                      <strong>{isBombaPrint ? 'Capacidad Bomba' : 'Estanque'}:</strong> {capEstanque.toLocaleString('es-CL')} L
+                    </div>
+                    <div><strong>{isBombaPrint ? 'Bombadas' : 'Cargas'}:</strong> {cargas.resumenTexto}</div>
                   </div>
-                  <div>
-                    <strong>Mojamiento:</strong> {printingOrden.volumenCaldoLHa || 1000} L/ha · <strong>Total Agua:</strong>{' '}
-                    {totalAguaL.toLocaleString('es-CL')} L
-                  </div>
-                  <div>
-                    <strong>{isBombaPrint ? 'Capacidad Bomba' : 'Estanque'}:</strong> {capEstanque.toLocaleString('es-CL')} L
-                  </div>
-                  <div><strong>{isBombaPrint ? 'Bombadas' : 'Cargas'}:</strong> {cargas.resumenTexto}</div>
-                </div>
+                )}
               </div>
 
-              {/* Tabla Orden de Mezcla */}
+              {/* Tabla Productos */}
               <div>
                 <div className="text-[11px] font-black uppercase tracking-wider text-stone-800 mb-1.5">
-                  Secuencia de Incorporación en {isBombaPrint ? 'Bomba de Espalda' : 'Estanque del Nebulizador'} (Paso 1° → {lista.length}°)
+                  {sinMojPrint
+                    ? `Detalle de Productos y Cantidades Usadas (${lista.length} insumos)`
+                    : `Secuencia de Incorporación en ${isBombaPrint ? 'Bomba de Espalda' : 'Estanque del Nebulizador'} (Paso 1° → ${lista.length}°)`}
                 </div>
                 <table className="w-full border-collapse border border-stone-300 text-xs">
                   <thead>
                     <tr className="bg-stone-100 text-[10px] uppercase font-black text-stone-700">
-                      <th className="border border-stone-300 p-2 text-center w-12">Paso</th>
-                      <th className="border border-stone-300 p-2 text-left">Producto & Formulación / Nota</th>
-                      <th className="border border-stone-300 p-2 text-left">Ing. Activo / Reg. SAG</th>
-                      <th className="border border-stone-300 p-2 text-right">Dosis / Ha</th>
-                      <th className="border border-stone-300 p-2 text-right">
-                        {isBombaPrint ? 'Por 1 Bomba' : 'Por 1 Estanque'} ({capEstanque.toLocaleString('es-CL')} L)
+                      <th className="border border-stone-300 p-2 text-center w-12">
+                        {sinMojPrint ? 'N°' : 'Paso'}
                       </th>
-                      <th className="border border-stone-300 p-2 text-right">Total Bodega</th>
+                      <th className="border border-stone-300 p-2 text-left">
+                        {sinMojPrint ? 'Producto & Lote FEFO' : 'Producto & Formulación / Nota'}
+                      </th>
+                      <th className="border border-stone-300 p-2 text-left">Ing. Activo / Reg. SAG</th>
+                      {!sinMojPrint && <th className="border border-stone-300 p-2 text-right">Dosis / Ha</th>}
+                      {!sinMojPrint && (
+                        <th className="border border-stone-300 p-2 text-right">
+                          {isBombaPrint ? 'Por 1 Bomba' : 'Por 1 Estanque'} ({capEstanque.toLocaleString('es-CL')} L)
+                        </th>
+                      )}
+                      <th className="border border-stone-300 p-2 text-right">
+                        {sinMojPrint ? 'Cantidad Usada' : 'Total Bodega'}
+                      </th>
                       <th className="border border-stone-300 p-2 text-center">Car. / REI</th>
                     </tr>
                   </thead>
@@ -4203,14 +4648,14 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                       return (
                         <tr key={idx}>
                           <td className="border border-stone-300 p-2 text-center font-black font-mono text-sm">
-                            {p.ordenMezcla || idx + 1}°
+                            {sinMojPrint ? `${idx + 1}` : `${p.ordenMezcla || idx + 1}°`}
                           </td>
                           <td className="border border-stone-300 p-2">
                             <div className="font-bold text-stone-950">{p.nombreInsumo}</div>
-                            {p.tipoFormulacion && (
+                            {!sinMojPrint && p.tipoFormulacion && (
                               <div className="text-[10px] text-stone-600">{p.tipoFormulacion}</div>
                             )}
-                            {p.instruccionTanque && (
+                            {!sinMojPrint && p.instruccionTanque && (
                               <div className="text-[10px] italic text-stone-700 mt-0.5">
                                 Nota: {p.instruccionTanque}
                               </div>
@@ -4228,21 +4673,25 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                             <div>{p.ingredienteActivoOComposicion || 'N/A'}</div>
                             <div className="text-[10px] text-stone-500">{p.numeroRegistroSAG || 'SAG'}</div>
                           </td>
-                          <td className="border border-stone-300 p-2 text-right font-mono">
-                            {p.dosisPorHa} {p.unidad}/ha
-                          </td>
-                          <td className="border border-stone-300 p-2 text-right font-black font-mono">
-                            <div>
-                              {dosisEst.porEstanqueCompleto} {p.unidad}
-                              {eqFullPrint ? ` (${eqFullPrint})` : ''}
-                            </div>
-                            {dosisEst.porUltimoEstanque !== null && (
-                              <div className="text-[10px] font-normal text-stone-600">
-                                Últ. ({cargas.ultimoEstanqueL} L): {dosisEst.porUltimoEstanque} {p.unidad}
-                                {eqLastPrint ? ` (${eqLastPrint})` : ''}
+                          {!sinMojPrint && (
+                            <td className="border border-stone-300 p-2 text-right font-mono">
+                              {p.dosisPorHa} {p.unidad}/ha
+                            </td>
+                          )}
+                          {!sinMojPrint && (
+                            <td className="border border-stone-300 p-2 text-right font-black font-mono">
+                              <div>
+                                {dosisEst.porEstanqueCompleto} {p.unidad}
+                                {eqFullPrint ? ` (${eqFullPrint})` : ''}
                               </div>
-                            )}
-                          </td>
+                              {dosisEst.porUltimoEstanque !== null && (
+                                <div className="text-[10px] font-normal text-stone-600">
+                                  Últ. ({cargas.ultimoEstanqueL} L): {dosisEst.porUltimoEstanque} {p.unidad}
+                                  {eqLastPrint ? ` (${eqLastPrint})` : ''}
+                                </div>
+                              )}
+                            </td>
+                          )}
                           <td className="border border-stone-300 p-2 text-right font-black font-mono">
                             {p.totalProductoRequerido} {p.unidad}
                           </td>
@@ -4258,12 +4707,14 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
 
               {/* Seguridad, EPP y Firmas */}
               <div className="p-3 border border-stone-300 rounded-xl space-y-1.5 text-[11px]">
-                <div>
-                  <strong>Protocolo de Carga:</strong>{' '}
-                  {isBombaPrint
-                    ? `1) Llenar bomba de espalda al 50% con agua limpia. 2) Medir dosis exacta y pre-diluir según Paso 1° → ${lista.length}° agitando bien. 3) Completar agua al 100%.`
-                    : `1) Llenar estanque al 50% con agua limpia y encender agitador. 2) Agregar los productos en el orden exacto Paso 1° → ${lista.length}°. 3) Completar agua al 100%.`}
-                </div>
+                {!sinMojPrint && (
+                  <div>
+                    <strong>Protocolo de Carga:</strong>{' '}
+                    {isBombaPrint
+                      ? `1) Llenar bomba de espalda al 50% con agua limpia. 2) Medir dosis exacta y pre-diluir según Paso 1° → ${lista.length}° agitando bien. 3) Completar agua al 100%.`
+                      : `1) Llenar estanque al 50% con agua limpia y encender agitador. 2) Agregar los productos en el orden exacto Paso 1° → ${lista.length}°. 3) Completar agua al 100%.`}
+                  </div>
+                )}
                 <div>
                   <strong>EPP Obligatorio:</strong> {printingOrden.eppRequerido.join(' · ')}
                 </div>

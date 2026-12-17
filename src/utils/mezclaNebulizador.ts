@@ -1,5 +1,89 @@
-import { OrdenTrabajoFitosanitaria, ProductoItemOrden } from '../types/campo';
+import { DestinoProducto, OrdenTrabajoFitosanitaria, ProductoItemOrden } from '../types/campo';
 import { roundAgroDecimal } from './numberPrecision';
+
+export const DESTINO_ORDEN_LABELS: Record<string, string> = {
+  kiwi: 'Kiwi Hayward',
+  quinta_frutal: 'Quinta Frutal',
+  vivero: 'Vivero',
+  casa_patronal: 'Casa Patronal',
+  fundo_los_castanos: 'Fundo Los Castaños',
+  general: 'Infraestructura / General',
+};
+
+export function getOrdenDestinos(
+  orden: Pick<OrdenTrabajoFitosanitaria, 'destinosAplicacion' | 'destinoAplicacion' | 'tipoOrden'>
+): (DestinoProducto | 'general')[] {
+  const fromArray = Array.isArray(orden.destinosAplicacion)
+    ? orden.destinosAplicacion.filter(Boolean)
+    : [];
+  if (fromArray.length > 0) {
+    return Array.from(new Set(fromArray));
+  }
+  const fallback =
+    orden.destinoAplicacion ||
+    (orden.tipoOrden === 'entrega_material_riego' ? 'general' : 'kiwi');
+  return [fallback];
+}
+
+export function ordenIncluyeKiwi(
+  orden: Pick<OrdenTrabajoFitosanitaria, 'destinosAplicacion' | 'destinoAplicacion' | 'tipoOrden'>
+): boolean {
+  return getOrdenDestinos(orden).includes('kiwi');
+}
+
+export function esOrdenSinMojamiento(
+  orden: Pick<
+    OrdenTrabajoFitosanitaria,
+    'destinosAplicacion' | 'destinoAplicacion' | 'tipoOrden' | 'sinMojamiento' | 'volumenCaldoLHa' | 'totalAguaAplicadaL'
+  >
+): boolean {
+  if (orden.tipoOrden === 'entrega_material_riego') return false;
+  if (orden.sinMojamiento === true) return true;
+  if (ordenIncluyeKiwi(orden)) return false;
+  return (Number(orden.volumenCaldoLHa) || 0) <= 0 && (Number(orden.totalAguaAplicadaL) || 0) <= 0;
+}
+
+export function formatOrdenDestinosLabel(
+  orden: Pick<OrdenTrabajoFitosanitaria, 'destinosAplicacion' | 'destinoAplicacion' | 'tipoOrden'>,
+  separator = ' + '
+): string {
+  return getOrdenDestinos(orden)
+    .map((d) => DESTINO_ORDEN_LABELS[d] || d)
+    .join(separator);
+}
+
+export function getOrdenSectoresTexto(
+  orden: Pick<
+    OrdenTrabajoFitosanitaria,
+    'destinosAplicacion' | 'destinoAplicacion' | 'tipoOrden' | 'parcelaIds' | 'parcelasNombres' | 'nombreSectorNoKiwi'
+  >
+): string {
+  const incluyeKiwi = ordenIncluyeKiwi(orden);
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (val?: string) => {
+    const clean = (val || '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    parts.push(clean);
+  };
+
+  if (incluyeKiwi) {
+    (orden.parcelasNombres || []).forEach((n) => pushUnique(n));
+  }
+  if (orden.nombreSectorNoKiwi) {
+    pushUnique(orden.nombreSectorNoKiwi);
+  }
+  if (!incluyeKiwi && parts.length === 0) {
+    (orden.parcelasNombres || []).forEach((n) => pushUnique(n));
+  }
+  if (parts.length === 0) {
+    return incluyeKiwi ? 'Cuarteles de Kiwi' : formatOrdenDestinosLabel(orden);
+  }
+  return parts.join(' · ');
+}
 
 export interface FormulacionTanqueOption {
   id: string;

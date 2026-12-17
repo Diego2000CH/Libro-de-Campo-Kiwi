@@ -35,9 +35,13 @@ import { calcularETc, resolveClimaKc } from './evapotranspiracion';
 import {
   calcularCargasNebulizador,
   calcularDosisPorCargaEstanque,
+  esOrdenSinMojamiento,
   formatDosisCargaConEquivalente,
+  formatOrdenDestinosLabel,
   getOrdenProductosMezcla,
+  getOrdenSectoresTexto,
   inferTipoEquipoAplicacion,
+  ordenIncluyeKiwi,
 } from './mezclaNebulizador';
 import {
   formatResumenLotesConsumidos,
@@ -1355,11 +1359,8 @@ function buildOrdenesMaterialesRiegoSection(
   b.addTable({
     head: ['Orden / Fechas', 'Destino / Sector', 'Motivo / Faena', 'Materiales Entregados', 'Autoriza / Recibe / Estado'],
     body: ordenesMat.map((o) => {
-      const dest = DESTINO_LABEL[o.destinoAplicacion || 'kiwi'] || 'Infraestructura / General';
-      const lugares =
-        (o.destinoAplicacion || 'kiwi') === 'kiwi'
-          ? o.parcelasNombres?.join(', ') || 'Cuarteles de Kiwi'
-          : str(o.nombreSectorNoKiwi, 'General Predio');
+      const dest = formatOrdenDestinosLabel(o);
+      const lugares = getOrdenSectoresTexto(o);
 
       const mats =
         o.productos && o.productos.length > 0
@@ -1415,11 +1416,9 @@ function buildOrdenesSection(b: ReportBuilder, ordenes: OrdenTrabajoFitosanitari
       'Responsables & Estado',
     ],
     body: ordenesFito.map((o) => {
-      const dest = DESTINO_LABEL[o.destinoAplicacion || 'kiwi'] || 'Kiwi Hayward';
-      const lugares =
-        (o.destinoAplicacion || 'kiwi') === 'kiwi'
-          ? o.parcelasNombres?.join(', ') || '—'
-          : str(o.nombreSectorNoKiwi);
+      const dest = formatOrdenDestinosLabel(o);
+      const lugares = getOrdenSectoresTexto(o);
+      const sinMoj = esOrdenSinMojamiento(o);
 
       const productosOrdenados = getOrdenProductosMezcla(o);
       const prods = productosOrdenados
@@ -1430,6 +1429,14 @@ function buildOrdenesSection(b: ReportBuilder, ordenes: OrdenTrabajoFitosanitari
               : p.loteAsignado
               ? ` · Lote FEFO: ${p.loteAsignado}`
               : '';
+          if (sinMoj || p.soloCantidadTotal) {
+            return `${idx + 1}° ${p.nombreInsumo}${
+              p.ingredienteActivoOComposicion ? ` [${p.ingredienteActivoOComposicion}]` : ''
+            } (${p.numeroRegistroSAG || 'S/R'}): Cantidad usada: ${num(
+              p.totalProductoRequerido,
+              3
+            )} ${p.unidad}${loteFefo}`;
+          }
           return `${p.ordenMezcla || idx + 1}° ${p.nombreInsumo}${
             p.ingredienteActivoOComposicion ? ` [${p.ingredienteActivoOComposicion}]` : ''
           } (${p.numeroRegistroSAG || 'S/R'}): ${num(p.dosisPorHa, 2)} ${p.unidad}/ha -> Total ${num(
@@ -1439,17 +1446,22 @@ function buildOrdenesSection(b: ReportBuilder, ordenes: OrdenTrabajoFitosanitari
         })
         .join('\n');
 
-      const totalAguaL =
-        o.totalAguaAplicadaL ?? Number((o.superficieTotalHa * (o.volumenCaldoLHa || 0)).toFixed(0));
+      const totalAguaL = sinMoj
+        ? 0
+        : o.totalAguaAplicadaL ?? Number((o.superficieTotalHa * (o.volumenCaldoLHa || 0)).toFixed(0));
 
       return [
         `${o.codigoReceta}\nEmisión: ${o.fechaEmision}\nProg: ${o.fechaProgramada}`,
-        `${dest} (${num(o.superficieTotalHa, 2)} ha)\n${lugares}`,
+        sinMoj || o.superficieTotalHa <= 0
+          ? `${dest}\n${lugares}`
+          : `${dest} (${num(o.superficieTotalHa, 2)} ha)\n${lugares}`,
         o.objetivoFitosanitario,
         prods,
-        `Agua: ${num(totalAguaL, 0)} L (${num(o.volumenCaldoLHa, 0)} L/ha)\nCar: ${
-          o.carenciaDias
-        }d · REI: ${o.tiempoReingresoHoras}h\nEPP: ${
+        `${
+          sinMoj
+            ? 'Sin mojamiento (cantidad directa)'
+            : `Agua: ${num(totalAguaL, 0)} L (${num(o.volumenCaldoLHa, 0)} L/ha)`
+        }\nCar: ${o.carenciaDias}d · REI: ${o.tiempoReingresoHoras}h\nEPP: ${
           o.eppRequerido?.length ? o.eppRequerido.join(', ') : 'Estándar'
         }`,
         `Agr: ${str(o.ingenieroAgronomoNombre)}\nAp: ${str(o.aplicadorNombre)}${
@@ -1504,6 +1516,10 @@ function buildLaboresSection(b: ReportBuilder, labores: RegistroLabor[]) {
           `${num(l.dosisPorHa, 2)} ${l.unidadMedida || ''}/ha${
             l.totalInsumoUtilizado ? ` (Tot: ${num(l.totalInsumoUtilizado, 2)} ${l.unidadMedida || ''})` : ''
           }`
+        );
+      } else if (l.totalInsumoUtilizado) {
+        dosisParts.push(
+          `Cantidad usada: ${num(l.totalInsumoUtilizado, 3)} ${l.unidadMedida || ''}`
         );
       }
       if (l.dosisPorPlanta !== undefined) {
@@ -2714,11 +2730,10 @@ export function exportOrdenIndividualPDF(
 ): void {
   const predio = explotacion?.nombreFundo || 'Predio Agrícola';
   const rut = explotacion?.rut || 'Sin RUT';
-  const destLabel = DESTINO_LABEL[orden.destinoAplicacion || 'kiwi'] || 'Kiwi Hayward';
-  const sectores =
-    (orden.destinoAplicacion || 'kiwi') === 'kiwi'
-      ? orden.parcelasNombres?.join(', ') || 'Cuarteles de Kiwi'
-      : str(orden.nombreSectorNoKiwi);
+  const destLabel = formatOrdenDestinosLabel(orden);
+  const sectores = getOrdenSectoresTexto(orden);
+  const sinMoj = esOrdenSinMojamiento(orden);
+  const incluyeKiwi = ordenIncluyeKiwi(orden);
 
   const estadoTxt =
     orden.estado === 'completada'
@@ -2727,9 +2742,10 @@ export function exportOrdenIndividualPDF(
       ? 'CANCELADA'
       : 'PENDIENTE / EMITIDA PARA APLICACIÓN';
 
-  const totalAguaL =
-    orden.totalAguaAplicadaL ??
-    Number((orden.superficieTotalHa * (orden.volumenCaldoLHa || 1000)).toFixed(0));
+  const totalAguaL = sinMoj
+    ? 0
+    : orden.totalAguaAplicadaL ??
+      Number((orden.superficieTotalHa * (orden.volumenCaldoLHa || 1000)).toFixed(0));
   const capEstanque =
     orden.capacidadEstanqueL && orden.capacidadEstanqueL > 0 ? orden.capacidadEstanqueL : 2000;
   const tipoEq = inferTipoEquipoAplicacion(
@@ -2744,113 +2760,186 @@ export function exportOrdenIndividualPDF(
 
   const b = new ReportBuilder();
 
-  b.addKpiStrip(
-    [
-      { label: 'Superficie Total', value: `${num(orden.superficieTotalHa, 2)} ha`, sublabel: destLabel },
-      { label: 'Mojamiento / Agua Total', value: `${num(totalAguaL, 0)} L`, sublabel: `${num(orden.volumenCaldoLHa || 1000, 0)} L/ha` },
-      { label: isBomba ? 'Bomba de Espalda' : 'Estanque Nebulizador', value: `${capFmt} L`, sublabel: cargas.resumenTexto },
-      { label: 'Carencia / Reingreso', value: `${orden.carenciaDias}d / ${orden.tiempoReingresoHoras}h`, sublabel: 'LMR / REI SAG' },
-    ],
-    [88, 28, 135]
-  );
+  if (sinMoj) {
+    b.addKpiStrip(
+      [
+        { label: 'Destino(s)', value: destLabel, sublabel: sectores },
+        { label: 'Modalidad', value: 'Cantidad Directa', sublabel: 'Sin mojamiento' },
+        {
+          label: 'Insumos Bodega',
+          value: `${productosOrdenados.length} prod.`,
+          sublabel: 'Retiro total directo',
+        },
+        {
+          label: 'Carencia / Reingreso',
+          value: `${orden.carenciaDias}d / ${orden.tiempoReingresoHoras}h`,
+          sublabel: 'LMR / REI SAG',
+        },
+      ],
+      [88, 28, 135]
+    );
 
-  b.addBanner(
-    isBomba
-      ? 'RECETA PASO A PASO · SECUENCIA DE INCORPORACIÓN EN BOMBA DE ESPALDA'
-      : 'RECETA PASO A PASO · SECUENCIA DE INCORPORACIÓN EN ESTANQUE',
-    `${productosOrdenados.length} producto(s)`,
-    [88, 28, 135]
-  );
+    b.addBanner(
+      'DETALLE DE PRODUCTOS Y CANTIDADES USADAS',
+      `${productosOrdenados.length} producto(s)`,
+      [88, 28, 135]
+    );
 
-  b.addTable({
-    head: [
-      'Paso',
-      'Producto, Formulación & Lote FEFO',
-      'Ing. Activo / Reg. SAG',
-      'Dosis / Ha',
-      `${isBomba ? 'Por 1 Bomba' : 'Por 1 Estanque'}\n(${capFmt} L)`,
-      'Total Bodega',
-      'Car. / REI',
-    ],
-    body: productosOrdenados.map((p, idx) => {
-      const paso = `${p.ordenMezcla || idx + 1}°`;
-      const dosisEst = calcularDosisPorCargaEstanque(
-        p.totalProductoRequerido,
-        totalAguaL,
-        capEstanque,
-        cargas.ultimoEstanqueL
-      );
-      const eqFull = formatDosisCargaConEquivalente(dosisEst.porEstanqueCompleto, p.unidad);
-      const fullStr = `${num(dosisEst.porEstanqueCompleto, dosisEst.porEstanqueCompleto < 0.2 ? 4 : 3)} ${p.unidad}${
-        eqFull ? ` (${eqFull})` : ''
-      }`;
-      const eqLast =
-        dosisEst.porUltimoEstanque !== null
-          ? formatDosisCargaConEquivalente(dosisEst.porUltimoEstanque, p.unidad)
-          : null;
-      const lastCapFmt = Number.isInteger(cargas.ultimoEstanqueL)
-        ? num(cargas.ultimoEstanqueL, 0)
-        : num(cargas.ultimoEstanqueL, 1);
+    b.addTable({
+      head: [
+        'N°',
+        'Producto, Formulación & Lote FEFO',
+        'Ing. Activo / Reg. SAG',
+        'Cantidad Usada',
+        'Car. / REI',
+      ],
+      body: productosOrdenados.map((p, idx) => {
+        const loteFefoTxt =
+          p.lotesConsumidos && p.lotesConsumidos.length > 0
+            ? `Lote FEFO: ${formatResumenLotesConsumidos(p.lotesConsumidos)}`
+            : p.loteAsignado
+            ? `Lote FEFO: ${p.loteAsignado}`
+            : '';
 
-      const estTxt =
-        totalAguaL <= capEstanque
-          ? `${fullStr}\n(${isBomba ? 'bombada única' : 'carga única'})`
-          : dosisEst.porUltimoEstanque !== null
-          ? `${fullStr}\n(últ. ${lastCapFmt}L: ${num(
-              dosisEst.porUltimoEstanque,
-              dosisEst.porUltimoEstanque < 0.2 ? 4 : 3
-            )} ${p.unidad}${eqLast ? ` / ${eqLast}` : ''})`
-          : fullStr;
+        return [
+          `${idx + 1}°`,
+          [
+            p.nombreInsumo,
+            p.tipoFormulacion ? `[${p.tipoFormulacion}]` : '',
+            p.instruccionTanque ? `Nota: ${p.instruccionTanque}` : '',
+            loteFefoTxt,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          `${str(p.ingredienteActivoOComposicion, 'N/A')}\n${str(p.numeroRegistroSAG, 'SAG')}`,
+          `${num(p.totalProductoRequerido, 3)} ${p.unidad}`,
+          `${p.carenciaDias}d / ${p.tiempoReingresoHoras}h`,
+        ];
+      }),
+      emptyText: 'Sin productos en la orden.',
+      accentRgb: [88, 28, 135],
+      colWidthsMm: [12, 68, 46, 36, 26],
+      colAligns: ['center', 'left', 'left', 'right', 'center'],
+    });
+  } else {
+    b.addKpiStrip(
+      [
+        { label: 'Superficie Total', value: `${num(orden.superficieTotalHa, 2)} ha`, sublabel: destLabel },
+        { label: 'Mojamiento / Agua Total', value: `${num(totalAguaL, 0)} L`, sublabel: `${num(orden.volumenCaldoLHa || 1000, 0)} L/ha` },
+        { label: isBomba ? 'Bomba de Espalda' : 'Estanque Nebulizador', value: `${capFmt} L`, sublabel: cargas.resumenTexto },
+        { label: 'Carencia / Reingreso', value: `${orden.carenciaDias}d / ${orden.tiempoReingresoHoras}h`, sublabel: 'LMR / REI SAG' },
+      ],
+      [88, 28, 135]
+    );
 
-      const loteFefoTxt =
-        p.lotesConsumidos && p.lotesConsumidos.length > 0
-          ? `Lote FEFO: ${formatResumenLotesConsumidos(p.lotesConsumidos)}`
-          : p.loteAsignado
-          ? `Lote FEFO: ${p.loteAsignado}`
-          : '';
+    b.addBanner(
+      isBomba
+        ? 'RECETA PASO A PASO · SECUENCIA DE INCORPORACIÓN EN BOMBA DE ESPALDA'
+        : 'RECETA PASO A PASO · SECUENCIA DE INCORPORACIÓN EN ESTANQUE',
+      `${productosOrdenados.length} producto(s)`,
+      [88, 28, 135]
+    );
 
-      return [
-        paso,
-        [
-          p.nombreInsumo,
-          p.tipoFormulacion ? `[${p.tipoFormulacion}]` : '',
-          p.instruccionTanque ? `Nota: ${p.instruccionTanque}` : '',
-          loteFefoTxt,
-        ]
-          .filter(Boolean)
-          .join('\n'),
-        `${str(p.ingredienteActivoOComposicion, 'N/A')}\n${str(p.numeroRegistroSAG, 'SAG')}`,
-        `${num(p.dosisPorHa, 3)} ${p.unidad}/ha`,
-        estTxt,
-        `${num(p.totalProductoRequerido, 3)} ${p.unidad}`,
-        `${p.carenciaDias}d / ${p.tiempoReingresoHoras}h`,
-      ];
-    }),
-    emptyText: 'Sin productos en la receta.',
-    accentRgb: [88, 28, 135],
-    colWidthsMm: [12, 54, 38, 21, 28, 21, 14],
-    colAligns: ['center', 'left', 'left', 'right', 'right', 'right', 'center'],
-  });
+    b.addTable({
+      head: [
+        'Paso',
+        'Producto, Formulación & Lote FEFO',
+        'Ing. Activo / Reg. SAG',
+        'Dosis / Ha',
+        `${isBomba ? 'Por 1 Bomba' : 'Por 1 Estanque'}\n(${capFmt} L)`,
+        'Total Bodega',
+        'Car. / REI',
+      ],
+      body: productosOrdenados.map((p, idx) => {
+        const paso = `${p.ordenMezcla || idx + 1}°`;
+        const dosisEst = calcularDosisPorCargaEstanque(
+          p.totalProductoRequerido,
+          totalAguaL,
+          capEstanque,
+          cargas.ultimoEstanqueL
+        );
+        const eqFull = formatDosisCargaConEquivalente(dosisEst.porEstanqueCompleto, p.unidad);
+        const fullStr = `${num(dosisEst.porEstanqueCompleto, dosisEst.porEstanqueCompleto < 0.2 ? 4 : 3)} ${p.unidad}${
+          eqFull ? ` (${eqFull})` : ''
+        }`;
+        const eqLast =
+          dosisEst.porUltimoEstanque !== null
+            ? formatDosisCargaConEquivalente(dosisEst.porUltimoEstanque, p.unidad)
+            : null;
+        const lastCapFmt = Number.isInteger(cargas.ultimoEstanqueL)
+          ? num(cargas.ultimoEstanqueL, 0)
+          : num(cargas.ultimoEstanqueL, 1);
+
+        const estTxt =
+          totalAguaL <= capEstanque
+            ? `${fullStr}\n(${isBomba ? 'bombada única' : 'carga única'})`
+            : dosisEst.porUltimoEstanque !== null
+            ? `${fullStr}\n(últ. ${lastCapFmt}L: ${num(
+                dosisEst.porUltimoEstanque,
+                dosisEst.porUltimoEstanque < 0.2 ? 4 : 3
+              )} ${p.unidad}${eqLast ? ` / ${eqLast}` : ''})`
+            : fullStr;
+
+        const loteFefoTxt =
+          p.lotesConsumidos && p.lotesConsumidos.length > 0
+            ? `Lote FEFO: ${formatResumenLotesConsumidos(p.lotesConsumidos)}`
+            : p.loteAsignado
+            ? `Lote FEFO: ${p.loteAsignado}`
+            : '';
+
+        return [
+          paso,
+          [
+            p.nombreInsumo,
+            p.tipoFormulacion ? `[${p.tipoFormulacion}]` : '',
+            p.instruccionTanque ? `Nota: ${p.instruccionTanque}` : '',
+            loteFefoTxt,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          `${str(p.ingredienteActivoOComposicion, 'N/A')}\n${str(p.numeroRegistroSAG, 'SAG')}`,
+          `${num(p.dosisPorHa, 3)} ${p.unidad}/ha`,
+          estTxt,
+          `${num(p.totalProductoRequerido, 3)} ${p.unidad}`,
+          `${p.carenciaDias}d / ${p.tiempoReingresoHoras}h`,
+        ];
+      }),
+      emptyText: 'Sin productos en la receta.',
+      accentRgb: [88, 28, 135],
+      colWidthsMm: [12, 54, 38, 21, 28, 21, 14],
+      colAligns: ['center', 'left', 'left', 'right', 'right', 'right', 'center'],
+    });
+  }
 
   const eppTxt = orden.eppRequerido?.length
     ? orden.eppRequerido.join(' · ')
     : 'Traje impermeable, máscara doble filtro, guantes nitrilo, botas y antiparras';
 
-  const instruccionLines: Array<{ label?: string; text: string }> = [
-    {
-      text: isBomba
-        ? '1) Llenar bomba de espalda al 50% con agua limpia. 2) Pre-diluir y medir con probeta/vaso graduado según Paso 1°, 2°, 3°... agitando entre cada producto. 3) Completar al 100% de capacidad y verificar boquilla.'
-        : '1) Llenar estanque hasta 50% con agua limpia y encender agitador hidráulico. 2) Incorporar productos estrictamente según Paso 1°, 2°, 3°... 3) Completar al 100% de volumen y verificar boquillas.',
-    },
-    {
-      label: 'Equipo de Aplicación',
-      text: str(
-        orden.equipoAplicacion,
-        isBomba ? `Bomba de Espalda (${capFmt} L)` : 'Nebulizador / Turbo Pulverizador'
-      ),
-    },
-    { label: 'EPP Obligatorio', text: eppTxt },
-  ];
+  const instruccionLines: Array<{ label?: string; text: string }> = sinMoj
+    ? [
+        {
+          text: 'Orden emitida fuera de cuarteles de Kiwi sin mojamiento especificado. Entregar y registrar exactamente las cantidades totales indicadas por producto.',
+        },
+        ...(orden.equipoAplicacion
+          ? [{ label: 'Equipo / Método', text: orden.equipoAplicacion }]
+          : []),
+        { label: 'EPP Obligatorio', text: eppTxt },
+      ]
+    : [
+        {
+          text: isBomba
+            ? '1) Llenar bomba de espalda al 50% con agua limpia. 2) Pre-diluir y medir con probeta/vaso graduado según Paso 1°, 2°, 3°... agitando entre cada producto. 3) Completar al 100% de capacidad y verificar boquilla.'
+            : '1) Llenar estanque hasta 50% con agua limpia y encender agitador hidráulico. 2) Incorporar productos estrictamente según Paso 1°, 2°, 3°... 3) Completar al 100% de volumen y verificar boquillas.',
+        },
+        {
+          label: 'Equipo de Aplicación',
+          text: str(
+            orden.equipoAplicacion,
+            isBomba ? `Bomba de Espalda (${capFmt} L)` : 'Nebulizador / Turbo Pulverizador'
+          ),
+        },
+        { label: 'EPP Obligatorio', text: eppTxt },
+      ];
 
   if (orden.condicionesPulverizacion) {
     const c = orden.condicionesPulverizacion;
@@ -2863,7 +2952,9 @@ export function exportOrdenIndividualPDF(
   }
 
   b.addCallout(
-    isBomba
+    sinMoj
+      ? 'INSTRUCCIONES DE RETIRO EN BODEGA & SEGURIDAD'
+      : isBomba
       ? 'INSTRUCCIONES DE CARGA EN BOMBA DE ESPALDA & SEGURIDAD SAG / LMR'
       : 'INSTRUCCIONES DE CARGA EN NEBULIZADOR & SEGURIDAD SAG / LMR',
     instruccionLines,
@@ -2882,18 +2973,23 @@ export function exportOrdenIndividualPDF(
 
   exportReportDocument(
     {
-      kicker: isBomba
+      kicker: sinMoj
+        ? 'ORDEN DE TRABAJO FITOSANITARIA · SALIDA DE BODEGA (SIN MOJAMIENTO)'
+        : isBomba
         ? 'ORDEN DE APLICACIÓN FITOSANITARIA · RECETA PARA BOMBA DE ESPALDA'
         : 'ORDEN DE APLICACIÓN FITOSANITARIA · RECETA PARA NEBULIZADOR',
       title: `RECETA ${orden.codigoReceta}`,
       subtitle: `Estado: ${estadoTxt} · Emisión: ${orden.fechaEmision} · Programada: ${orden.fechaProgramada}`,
       footerLabel: `${predio} · Orden ${orden.codigoReceta}`,
-      extraMeta: `${productosOrdenados.length} producto(s) · ${num(orden.superficieTotalHa, 2)} ha`,
+      extraMeta: sinMoj
+        ? `${productosOrdenados.length} producto(s) · ${destLabel}`
+        : `${productosOrdenados.length} producto(s) · ${num(orden.superficieTotalHa, 2)} ha`,
       accentRgb: [88, 28, 135],
       explotacion,
       customHeaderRows: [
         { label: 'Predio / RUT', value: `${predio} (RUT ${rut})` },
-        { label: 'Cuarteles / Sector Destino', value: sectores },
+        { label: 'Destino(s)', value: destLabel },
+        { label: incluyeKiwi ? 'Cuarteles / Sector Destino' : 'Sector / Lugar Destino', value: sectores },
         { label: 'Objetivo Fitosanitario', value: str(orden.objetivoFitosanitario) },
         {
           label: 'Responsables',

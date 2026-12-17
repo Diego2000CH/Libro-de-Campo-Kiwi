@@ -461,6 +461,7 @@ export interface ProductoItemOrden {
   instruccionTanque?: string;
   dosisPorHa: number;
   totalProductoRequerido: number;
+  soloCantidadTotal?: boolean;
   unidad: InsumoInventario['unidad'];
   carenciaDias: number;
   tiempoReingresoHoras: number;
@@ -476,14 +477,18 @@ export interface OrdenTrabajoFitosanitaria {
   fechaEmision: string;
   fechaProgramada: string;
   
-  // Destino de la Aplicación o Entrega: 'kiwi' | 'quinta_frutal' | 'vivero' | 'casa_patronal' | 'fundo_los_castanos' | 'general'
+  // Destino(s) de la Aplicación o Entrega: 'kiwi' | 'quinta_frutal' | 'vivero' | 'casa_patronal' | 'fundo_los_castanos' | 'general'
   destinoAplicacion?: DestinoProducto | 'general';
+  destinosAplicacion?: (DestinoProducto | 'general')[];
   
-  // Si destino === 'kiwi', se seleccionan 1 o más cuarteles
+  // True cuando la orden corresponde a destinos distintos de Kiwi y solo registra cantidades totales de producto (sin mojamiento L/ha)
+  sinMojamiento?: boolean;
+  
+  // Si incluye destino 'kiwi', se seleccionan 1 o más cuarteles
   parcelaIds: string[];
   parcelasNombres: string[];
   
-  // Si destino !== 'kiwi' (Quinta Frutal, Vivero, Casa Patronal, General)
+  // Si incluye destino !== 'kiwi' (Quinta Frutal, Vivero, Casa Patronal, Fundo Los Castaños, General)
   nombreSectorNoKiwi?: string;
   
   superficieTotalHa: number;
