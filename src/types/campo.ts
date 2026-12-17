@@ -502,6 +502,8 @@ export interface OrdenTrabajoFitosanitaria {
   totalAguaAplicadaL?: number;
   capacidadEstanqueL?: number;
   equipoAplicacion?: string;
+  tipoEquipoAplicacion?: 'nebulizador' | 'bomba_espalda' | 'otro';
+  maquinariaId?: string;
   planAsesorId?: string;
   totalProductoRequerido: number;
   unidad: InsumoInventario['unidad'];
@@ -570,6 +572,10 @@ export interface CondicionHorasFrio {
   autoActualizarDiario?: boolean; // Actualización automática día a día desde Open-Meteo / estación predial
   ultimaCoordAuto?: string; // Lat,Lng usada en la última sincronización térmica automática
   ultimaModeloAuto?: CondicionHorasFrio['modeloCalculo']; // Modelo de horas frío usado en la última sincronización
+  calibracionEstacionActiva?: boolean; // Si true, los acumulados anclan al corte de la estación predial
+  calibracionFechaCorte?: string; // Fecha YYYY-MM-DD de la lectura base de estación (ej. ayer 2026-12-16)
+  calibracionBaseHF?: number; // Horas Frío acumuladas medidas por estación hasta calibracionFechaCorte
+  calibracionBaseGD?: number; // Grados Día acumulados medidos por estación hasta calibracionFechaCorte
 }
 
 export interface SeguimientoFenologico {

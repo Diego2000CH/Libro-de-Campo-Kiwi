@@ -418,7 +418,6 @@ export async function loadDataFromCloud(): Promise<{ data: AppStateData | null; 
         lastSyncStatus: 'success',
         lastErrorMsg: undefined
       });
-      saveDataToLocalStorage(record);
       return { data: record, source: 'cloud' };
     } else {
       const local = await loadDataFromDeviceStorage();

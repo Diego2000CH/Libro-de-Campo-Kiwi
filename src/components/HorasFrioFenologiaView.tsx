@@ -117,6 +117,12 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
 }) => {
   const [subTab, setSubTab] = useState<'horas_frio' | 'fenologia' | 'polinizacion'>('horas_frio');
   const [isEditHFOpen, setIsEditHFOpen] = useState(false);
+  const [isCalibracionOpen, setIsCalibracionOpen] = useState(false);
+  const [calForm, setCalForm] = useState(() => ({
+    fechaCorte: addDaysISO(getChileTodayISO(), -1),
+    baseHF: 0,
+    baseGD: 0,
+  }));
   const [isRegTermicoOpen, setIsRegTermicoOpen] = useState(false);
   const [editingRegId, setEditingRegId] = useState<string | null>(null);
   const [filtroTablaTermica, setFiltroTablaTermica] = useState<'todos' | PeriodicidadRegistroTermico>('todos');
@@ -305,16 +311,67 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
   // Helpers sincronización totales desde registros
   const sincronizarTotalesConLista = (listaActualizada: RegistroTermicoHuerto[], baseCond: CondicionHorasFrio) => {
     const sumas = sumarRegistrosTermicos(listaActualizada, baseCond);
+    const calActiva = Boolean(baseCond.calibracionEstacionActiva && baseCond.calibracionFechaCorte);
+    const totalHF = calActiva ? sumas.totalHFConCalibracion : sumas.totalHFVentana;
+    const totalGD = calActiva ? sumas.totalGDConCalibracion : sumas.totalGDVentana;
     const metaHF = baseCond.metaVariedadHF || 850;
-    const pct = Number(((sumas.totalHFVentana / metaHF) * 100).toFixed(1));
+    const pct = Number(((totalHF / metaHF) * 100).toFixed(1));
     onUpdateHorasFrio({
       ...baseCond,
-      totalAcumuladoHF: sumas.totalHFVentana,
-      totalAcumuladoGD: sumas.totalGDVentana,
+      totalAcumuladoHF: totalHF,
+      totalAcumuladoGD: totalGD,
       porcentajeCumplimiento: pct,
       fechaCorte: todayISO(),
       sincronizarDesdeRegistros: true,
     });
+  };
+
+  const handleOpenCalibracion = () => {
+    setCalForm({
+      fechaCorte: safeHF.calibracionFechaCorte || addDaysISO(todayISO(), -1),
+      baseHF: safeHF.calibracionBaseHF ?? safeHF.totalAcumuladoHF ?? 0,
+      baseGD: safeHF.calibracionBaseGD ?? safeHF.totalAcumuladoGD ?? 0,
+    });
+    setIsCalibracionOpen(true);
+  };
+
+  const handleSaveCalibracion = (e: React.FormEvent) => {
+    e.preventDefault();
+    const corte = calForm.fechaCorte || addDaysISO(todayISO(), -1);
+    const baseHF = Math.max(0, Number(calForm.baseHF) || 0);
+    const baseGD = Math.max(0, Number(calForm.baseGD) || 0);
+    const nextCond: CondicionHorasFrio = {
+      ...safeHF,
+      calibracionEstacionActiva: true,
+      calibracionFechaCorte: corte,
+      calibracionBaseHF: baseHF,
+      calibracionBaseGD: baseGD,
+      sincronizarDesdeRegistros: true,
+      autoActualizarDiario: true,
+    };
+    const recalc = recalcularRegistrosAutoParaVentanas(registrosTermicos, nextCond);
+    if (onReplaceRegistrosTermicos) {
+      onReplaceRegistrosTermicos(recalc.registrosTermicos);
+    }
+    onUpdateHorasFrio(recalc.horasFrio);
+    setIsCalibracionOpen(false);
+  };
+
+  const handleClearCalibracion = () => {
+    const nextCond: CondicionHorasFrio = {
+      ...safeHF,
+      calibracionEstacionActiva: false,
+      calibracionFechaCorte: undefined,
+      calibracionBaseHF: undefined,
+      calibracionBaseGD: undefined,
+      sincronizarDesdeRegistros: true,
+    };
+    const recalc = recalcularRegistrosAutoParaVentanas(registrosTermicos, nextCond);
+    if (onReplaceRegistrosTermicos) {
+      onReplaceRegistrosTermicos(recalc.registrosTermicos);
+    }
+    onUpdateHorasFrio(recalc.horasFrio);
+    setIsCalibracionOpen(false);
   };
 
   // Abrir modal editar resumen & ventanas
@@ -886,17 +943,36 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
                     <p className="text-xs text-blue-200 mt-0.5">
                       Meta Hayward: <strong>{safeHF.metaVariedadHF} HF</strong> · Estado: <strong>{safeHF.estadoDormancia}</strong>
                     </p>
+                    {safeHF.calibracionEstacionActiva && safeHF.calibracionFechaCorte && (
+                      <div className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-emerald-500/20 border border-emerald-400/30 text-[11px] text-emerald-100 font-semibold">
+                        <Thermometer className="w-3 h-3 text-emerald-300 shrink-0" />
+                        <span>
+                          Estación al {safeHF.calibracionFechaCorte}: {safeHF.calibracionBaseHF ?? 0} HF
+                          {sumasRegistros.totalHFPostCorte > 0 ? ` (+${sumasRegistros.totalHFPostCorte} post.)` : ''}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {canEdit && (
-                    <button
-                      type="button"
-                      onClick={handleOpenEditHF}
-                      className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition-colors border border-white/15 self-start cursor-pointer inline-flex items-center gap-1.5 shrink-0"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                      <span>Editar Frío / Ventanas</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5 self-start shrink-0">
+                      <button
+                        type="button"
+                        onClick={handleOpenCalibracion}
+                        className="px-2.5 py-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100 rounded-xl text-xs font-bold transition-colors border border-emerald-400/35 cursor-pointer inline-flex items-center gap-1.5"
+                      >
+                        <Thermometer className="w-3.5 h-3.5 text-emerald-300" />
+                        <span>Calibrar Estación</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleOpenEditHF}
+                        className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition-colors border border-white/15 cursor-pointer inline-flex items-center gap-1.5"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Editar Frío / Ventanas</span>
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -940,17 +1016,36 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
                     <p className="text-xs text-amber-100/90 mt-0.5">
                       Meta cosecha Hayward: <strong>{safeHF.metaVariedadGD ?? 1850} °D</strong> · Corte: {safeHF.fechaCorte}
                     </p>
+                    {safeHF.calibracionEstacionActiva && safeHF.calibracionFechaCorte && (
+                      <div className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-emerald-500/20 border border-emerald-400/30 text-[11px] text-emerald-100 font-semibold">
+                        <Thermometer className="w-3 h-3 text-emerald-300 shrink-0" />
+                        <span>
+                          Estación al {safeHF.calibracionFechaCorte}: {safeHF.calibracionBaseGD ?? 0} °D
+                          {sumasRegistros.totalGDPostCorte > 0 ? ` (+${sumasRegistros.totalGDPostCorte} °D post.)` : ''}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {canEdit && (
-                    <button
-                      type="button"
-                      onClick={handleOpenEditHF}
-                      className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition-colors border border-white/15 self-start cursor-pointer inline-flex items-center gap-1.5 shrink-0"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                      <span>Editar °D / Base</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5 self-start shrink-0">
+                      <button
+                        type="button"
+                        onClick={handleOpenCalibracion}
+                        className="px-2.5 py-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100 rounded-xl text-xs font-bold transition-colors border border-emerald-400/35 cursor-pointer inline-flex items-center gap-1.5"
+                      >
+                        <Thermometer className="w-3.5 h-3.5 text-emerald-300" />
+                        <span>Calibrar Estación</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleOpenEditHF}
+                        className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition-colors border border-white/15 cursor-pointer inline-flex items-center gap-1.5"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Editar °D / Base</span>
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -1030,6 +1125,18 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={handleOpenCalibracion}
+                  className="px-3 py-1.5 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-900 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer"
+                  title="Fijar lectura exacta de Horas Frío y Grados Día de tu estación meteorológica predial"
+                >
+                  <Thermometer className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                  <span>Calibrar Estación</span>
+                </button>
+              )}
+
               {onAutoSyncTermica && (
                 <button
                   type="button"
@@ -2251,6 +2358,24 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
               <button type="button" onClick={() => setIsEditHFOpen(false)} className="text-stone-300 hover:text-white cursor-pointer">✕</button>
             </div>
             <form onSubmit={handleSaveHF} className="p-5 space-y-4 text-xs overflow-y-auto flex-1">
+              {safeHF.calibracionEstacionActiva && safeHF.calibracionFechaCorte && (
+                <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="text-[11px] text-emerald-950 dark:text-emerald-100">
+                    <strong>Calibración con Estación Predial activa</strong> al <strong>{safeHF.calibracionFechaCorte}</strong>: {safeHF.calibracionBaseHF ?? 0} HF y {safeHF.calibracionBaseGD ?? 0} °D (los días posteriores se suman automáticamente).
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsEditHFOpen(false);
+                      handleOpenCalibracion();
+                    }}
+                    className="px-2.5 py-1 bg-emerald-800 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold shrink-0 cursor-pointer"
+                  >
+                    Ajustar Calibración
+                  </button>
+                </div>
+              )}
+
               <label className="flex items-start gap-2.5 p-3 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/80 cursor-pointer">
                 <input
                   type="checkbox"
@@ -3040,6 +3165,123 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* MODAL CALIBRACIÓN CON ESTACIÓN PREDIAL (HF + GRADOS DÍA REALES A FECHA DE CORTE) */}
+      {isCalibracionOpen && (() => {
+        const previewSumas = sumarRegistrosTermicos(registrosTermicos, {
+          ...safeHF,
+          calibracionEstacionActiva: true,
+          calibracionFechaCorte: calForm.fechaCorte,
+          calibracionBaseHF: Number(calForm.baseHF) || 0,
+          calibracionBaseGD: Number(calForm.baseGD) || 0,
+        });
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-stone-900/60 dark:bg-black/75 backdrop-blur-xs">
+            <div className="bg-white dark:bg-stone-900 rounded-2xl shadow-xl w-full max-w-lg border border-stone-200 dark:border-stone-800 overflow-hidden max-h-[92vh] flex flex-col">
+              <div className="bg-emerald-950 text-white p-4 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Thermometer className="w-4 h-4 text-emerald-300" />
+                  <h3 className="font-bold text-sm">Calibrar Horas Frío y Grados Día con Estación Predial</h3>
+                </div>
+                <button type="button" onClick={() => setIsCalibracionOpen(false)} className="text-emerald-200 hover:text-white cursor-pointer">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveCalibracion} className="p-5 space-y-4 text-xs overflow-y-auto flex-1">
+                <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[11px] text-emerald-950 dark:text-emerald-100 leading-relaxed">
+                  Ingresa el acumulado exacto que marca tu estación meteorológica hasta la fecha de lectura (por ejemplo, ayer). El sistema fija esa base y continúa sumando automáticamente los días siguientes sin borrar ni sobrescribir tu lectura real.
+                </div>
+
+                <div>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
+                    Fecha de lectura de la estación (corte):
+                  </label>
+                  <input
+                    type="date"
+                    value={calForm.fechaCorte}
+                    onChange={(e) => setCalForm((prev) => ({ ...prev, fechaCorte: e.target.value }))}
+                    className="w-full p-2.5 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
+                    required
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/80 space-y-1.5">
+                    <label className="block font-extrabold text-amber-950 dark:text-amber-200">
+                      Grados Día estación (°D):
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      value={calForm.baseGD}
+                      onChange={(e) => setCalForm((prev) => ({ ...prev, baseGD: parseFloat(e.target.value) || 0 }))}
+                      placeholder="Ej. 368"
+                      className="w-full p-2.5 bg-white dark:bg-stone-800 border border-amber-300 dark:border-amber-700 rounded-lg font-extrabold text-base text-amber-950 dark:text-amber-100"
+                      required
+                    />
+                    <div className="text-[10px] text-amber-800 dark:text-amber-300">
+                      + {previewSumas.totalGDPostCorte} °D posteriores = <strong>{previewSumas.totalGDConCalibracion} °D totales</strong>
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/35 border border-blue-200 dark:border-blue-800/80 space-y-1.5">
+                    <label className="block font-extrabold text-blue-950 dark:text-blue-200">
+                      Horas Frío estación (HF):
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      value={calForm.baseHF}
+                      onChange={(e) => setCalForm((prev) => ({ ...prev, baseHF: parseFloat(e.target.value) || 0 }))}
+                      placeholder="Ej. 1400"
+                      className="w-full p-2.5 bg-white dark:bg-stone-800 border border-blue-300 dark:border-blue-700 rounded-lg font-extrabold text-base text-blue-950 dark:text-blue-100"
+                      required
+                    />
+                    <div className="text-[10px] text-blue-800 dark:text-blue-300">
+                      + {previewSumas.totalHFPostCorte} HF posteriores = <strong>{previewSumas.totalHFConCalibracion} HF totales</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-stone-200 dark:border-stone-800">
+                  {safeHF.calibracionEstacionActiva ? (
+                    <button
+                      type="button"
+                      onClick={handleClearCalibracion}
+                      className="px-3 py-1.5 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Usar solo cálculo satelital</span>
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsCalibracionOpen(false)}
+                      className="px-3 py-1.5 border border-stone-300 dark:border-stone-700 rounded-lg text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800/70 cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-1.5 bg-emerald-800 hover:bg-emerald-700 text-white font-bold rounded-lg shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>Aplicar Calibración</span>
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

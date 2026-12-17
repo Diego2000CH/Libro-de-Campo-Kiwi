@@ -89,6 +89,7 @@ import {
 import { 
   loadDataFromCloud, 
   loadDataFromDeviceStorage,
+  loadDataFromLocalStorage,
   measureStorageStats,
   saveDataToCloud,
   saveDataToLocalStorage
@@ -323,9 +324,29 @@ export default function App() {
   const firebaseSessionActiveRef = useRef<boolean>(false);
   const remoteHydratedRef = useRef<boolean>(false);
 
+  const PARTIAL_CLOUD_DIRTY_KEY = 'fundo_partial_cloud_dirty_v1';
+  const lastDomainComparableRef = useRef<string>('');
+  const domainUpdatedAtRef = useRef<string>(
+    loadDataFromLocalStorage()?.ultimaActualizacion || ''
+  );
+
   const toComparableStateJson = (data: Partial<AppStateData>): string => {
     try {
       const { ultimaActualizacion: _ignored, ...rest } = data as Record<string, unknown>;
+      return JSON.stringify(rest);
+    } catch {
+      return '';
+    }
+  };
+
+  const toDomainComparableJson = (data: Partial<AppStateData>): string => {
+    try {
+      const {
+        ultimaActualizacion: _u,
+        clima: _c,
+        activeUserId: _a,
+        ...rest
+      } = data as Record<string, unknown>;
       return JSON.stringify(rest);
     } catch {
       return '';
@@ -380,47 +401,62 @@ export default function App() {
   const [switchError, setSwitchError] = useState<string | null>(null);
   const [permissionErrorToast, setPermissionErrorToast] = useState<string | null>(null);
 
-  const buildFullStateData = (): AppStateData => ({
-    explotacion,
-    parcelas,
-    labores,
-    inventario,
-    registrosPozo,
-    maquinarias,
-    registrosMantencion,
-    lugares,
-    usuarios,
-    activeUserId,
-    muestreosMadurez,
-    cosechasLote,
-    ordenesTrabajo,
-    horasFrio: normalizarCondicionHorasFrio(horasFrio, registrosTermicos),
-    registrosTermicos,
-    fenologia,
-    estadosFenologicosPersonalizados: estadosFenologicosCustom,
-    polinizacion,
-    muestreosBrotacion,
-    conteosBotones,
-    sincroniasFlorales,
-    aplicacionesPolen,
-    planesCargaRaleo,
-    evaluacionesCuajaSemillas,
-    turnosRiego,
-    clima,
-    eventualidades,
-    controlesHelada,
-    configControlHeladas,
-    alertaUvConfig,
-    liquidacionesPacking,
-    analisisLaboratorio,
-    registrosEnvases,
-    calibracionesEquipo,
-    auditoriaManual,
-    planillaBpa,
-    tareasHuerto,
-    resumenesTemporada,
-    ultimaActualizacion: new Date().toISOString(),
-  });
+  const buildFullStateData = (): AppStateData => {
+    const coreState: Omit<AppStateData, 'ultimaActualizacion'> = {
+      explotacion,
+      parcelas,
+      labores,
+      inventario,
+      registrosPozo,
+      maquinarias,
+      registrosMantencion,
+      lugares,
+      usuarios,
+      activeUserId,
+      muestreosMadurez,
+      cosechasLote,
+      ordenesTrabajo,
+      horasFrio: normalizarCondicionHorasFrio(horasFrio, registrosTermicos),
+      registrosTermicos,
+      fenologia,
+      estadosFenologicosPersonalizados: estadosFenologicosCustom,
+      polinizacion,
+      muestreosBrotacion,
+      conteosBotones,
+      sincroniasFlorales,
+      aplicacionesPolen,
+      planesCargaRaleo,
+      evaluacionesCuajaSemillas,
+      turnosRiego,
+      clima,
+      eventualidades,
+      controlesHelada,
+      configControlHeladas,
+      alertaUvConfig,
+      liquidacionesPacking,
+      analisisLaboratorio,
+      registrosEnvases,
+      calibracionesEquipo,
+      auditoriaManual,
+      planillaBpa,
+      tareasHuerto,
+      resumenesTemporada,
+    };
+    const domainJson = toDomainComparableJson(coreState);
+    if (!lastDomainComparableRef.current) {
+      lastDomainComparableRef.current = domainJson;
+      if (!domainUpdatedAtRef.current) {
+        domainUpdatedAtRef.current = new Date().toISOString();
+      }
+    } else if (domainJson && domainJson !== lastDomainComparableRef.current) {
+      lastDomainComparableRef.current = domainJson;
+      domainUpdatedAtRef.current = new Date().toISOString();
+    }
+    return {
+      ...coreState,
+      ultimaActualizacion: domainUpdatedAtRef.current || new Date().toISOString(),
+    };
+  };
 
   const applyHydratedState = (d: Partial<AppStateData>) => {
     if (d.explotacion) setExplotacion(d.explotacion);
@@ -438,7 +474,8 @@ export default function App() {
     if (Array.isArray(d.ordenesTrabajo)) setOrdenesTrabajo(d.ordenesTrabajo);
     const hydratedRegs = Array.isArray(d.registrosTermicos) ? d.registrosTermicos : registrosTermicos;
     if (Array.isArray(d.registrosTermicos)) setRegistrosTermicos(d.registrosTermicos);
-    if (d.horasFrio) setHorasFrio(normalizarCondicionHorasFrio(d.horasFrio, hydratedRegs));
+    const normalizedHf = d.horasFrio ? normalizarCondicionHorasFrio(d.horasFrio, hydratedRegs) : undefined;
+    if (normalizedHf) setHorasFrio(normalizedHf);
     if (Array.isArray(d.fenologia)) setFenologia(d.fenologia);
     if (Array.isArray(d.estadosFenologicosPersonalizados)) setEstadosFenologicosCustom(d.estadosFenologicosPersonalizados);
     if (Array.isArray(d.polinizacion)) setPolinizacion(d.polinizacion);
@@ -466,6 +503,18 @@ export default function App() {
     if (d.planillaBpa && typeof d.planillaBpa === 'object') setPlanillaBpa(normalizePlanillaBpa(d.planillaBpa));
     if (Array.isArray(d.tareasHuerto)) setTareasHuerto(d.tareasHuerto);
     if (Array.isArray(d.resumenesTemporada)) setResumenesTemporada(d.resumenesTemporada);
+
+    if (d.ultimaActualizacion) {
+      domainUpdatedAtRef.current = d.ultimaActualizacion;
+    }
+    const hydratedDomainJson = toDomainComparableJson({
+      ...buildFullStateFnRef.current(),
+      ...d,
+      ...(normalizedHf ? { horasFrio: normalizedHf } : {}),
+    });
+    if (hydratedDomainJson) {
+      lastDomainComparableRef.current = hydratedDomainJson;
+    }
   };
 
   const buildFullStateFnRef = useRef(buildFullStateData);
@@ -686,6 +735,35 @@ export default function App() {
     return tsB > tsA ? b : a;
   };
 
+  // Reconciliación temprana con IndexedDB por si localStorage alcanzó su límite de cuota o quedó atrás
+  useEffect(() => {
+    let active = true;
+    void loadDataFromDeviceStorage()
+      .then((deviceData) => {
+        if (!active || !deviceData || !deviceData.explotacion || remoteHydratedRef.current) {
+          return;
+        }
+        const lsData = loadDataFromLocalStorage();
+        const tsDevice = parseTimestampMs(deviceData.ultimaActualizacion);
+        const tsLs = parseTimestampMs(lsData?.ultimaActualizacion);
+        const currentLocal = buildFullStateFnRef.current();
+        const deviceDiffers =
+          toDomainComparableJson(deviceData) !== toDomainComparableJson(currentLocal);
+
+        if ((!lsData && deviceDiffers) || tsDevice > tsLs) {
+          if (isLoadedInitiallyRef.current) {
+            skipNextRemoteSaveRef.current = true;
+          }
+          applyHydratedState(deviceData);
+          refreshPendingQueue(deviceData);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Autenticación Firebase + Sincronización Compartida con Firestore y Cloud SQL
   useEffect(() => {
     let isMounted = true;
@@ -874,9 +952,35 @@ export default function App() {
 
           let stateToApply = cleanRemoteState;
           let hadPendingOfflineChanges = false;
-          if (pendingOfflineQueueRef.current.length > 0 && userCanWriteShared) {
+          const backendsDiverged =
+            Boolean(sharedFirestoreState && sqlState) &&
+            toDomainComparableJson(sharedFirestoreState!) !== toDomainComparableJson(sqlState!);
+
+          if (userCanWriteShared) {
             const localPendingSnapshot = await loadDataFromDeviceStorage().catch(() => null);
-            if (localPendingSnapshot && localPendingSnapshot.explotacion) {
+            const hasQueuedLocal = pendingOfflineQueueRef.current.length > 0;
+            const hasDiffFromBase = Boolean(
+              localPendingSnapshot?.explotacion &&
+                offlineBaseStateRef.current &&
+                detectStateDiffChanges(offlineBaseStateRef.current, localPendingSnapshot).length > 0
+            );
+            const hasNewerLocalTs = Boolean(
+              localPendingSnapshot?.explotacion &&
+                parseTimestampMs(localPendingSnapshot.ultimaActualizacion) >
+                  parseTimestampMs(cleanRemoteState.ultimaActualizacion)
+            );
+            const hasPartialDirty = (() => {
+              try {
+                return localStorage.getItem(PARTIAL_CLOUD_DIRTY_KEY) === 'true';
+              } catch {
+                return false;
+              }
+            })();
+
+            if (
+              localPendingSnapshot?.explotacion &&
+              (hasQueuedLocal || hasDiffFromBase || hasNewerLocalTs || hasPartialDirty)
+            ) {
               stateToApply = mergeStatesThreeWay(
                 offlineBaseStateRef.current || cleanRemoteState,
                 localPendingSnapshot,
@@ -884,12 +988,12 @@ export default function App() {
                 { canManageUsers: isAdminUser(accessResolution.user) }
               );
               hadPendingOfflineChanges =
-                toComparableStateJson(stateToApply) !== toComparableStateJson(cleanRemoteState);
+                toDomainComparableJson(stateToApply) !== toDomainComparableJson(cleanRemoteState);
             }
           }
 
-          if (hadPendingOfflineChanges) {
-            await Promise.allSettled([
+          if (hadPendingOfflineChanges || (backendsDiverged && userCanWriteShared)) {
+            const syncResults = await Promise.allSettled([
               saveSharedOrchardToFirestore(user, stateToApply),
               fetch('/api/orchard/state', {
                 method: 'PUT',
@@ -898,8 +1002,18 @@ export default function App() {
                   Authorization: `Bearer ${token}`,
                 },
                 body: JSON.stringify({ stateData: stateToApply }),
+              }).then((r) => {
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);
               }),
             ]);
+            const allTargetsHealed = syncResults.every((r) => r.status === 'fulfilled');
+            try {
+              if (allTargetsHealed) {
+                localStorage.removeItem(PARTIAL_CLOUD_DIRTY_KEY);
+              } else {
+                localStorage.setItem(PARTIAL_CLOUD_DIRTY_KEY, 'true');
+              }
+            } catch {}
           }
 
           remoteHydratedRef.current = true;
@@ -1086,6 +1200,11 @@ export default function App() {
   useEffect(() => {
     let isMounted = true;
     async function inicializarNube() {
+      await auth.authStateReady().catch(() => {});
+      if (!isMounted || firebaseSessionActiveRef.current || remoteHydratedRef.current || auth.currentUser) {
+        return;
+      }
+
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         const offlineDeviceData = await loadDataFromDeviceStorage();
         if (isMounted && offlineDeviceData && offlineDeviceData.explotacion && !remoteHydratedRef.current) {
@@ -1124,16 +1243,29 @@ export default function App() {
 
           const d = cloudCleanNeeded ? stripDemoRecords(result.data) : result.data;
           let finalJsonBinState = d;
-          if (pendingOfflineQueueRef.current.length > 0 && result.source === 'cloud') {
+          let shouldPushMergedToJsonBin = false;
+          if (result.source === 'cloud') {
             const localSnap = await loadDataFromDeviceStorage().catch(() => null);
-            if (localSnap && localSnap.explotacion) {
+            const hasQueuedLocal = pendingOfflineQueueRef.current.length > 0;
+            const hasDiffFromBase = Boolean(
+              localSnap?.explotacion &&
+                offlineBaseStateRef.current &&
+                detectStateDiffChanges(offlineBaseStateRef.current, localSnap).length > 0
+            );
+            const hasNewerLocalTs = Boolean(
+              localSnap?.explotacion &&
+                parseTimestampMs(localSnap.ultimaActualizacion) >
+                  parseTimestampMs(d.ultimaActualizacion)
+            );
+            if (localSnap?.explotacion && (hasQueuedLocal || hasDiffFromBase || hasNewerLocalTs)) {
               finalJsonBinState = mergeStatesThreeWay(
                 offlineBaseStateRef.current || d,
                 localSnap,
                 d,
                 { canManageUsers: isAdminUser(currentUserRef.current) }
               );
-              void saveDataToCloud(finalJsonBinState);
+              shouldPushMergedToJsonBin =
+                toDomainComparableJson(finalJsonBinState) !== toDomainComparableJson(d);
             }
           }
 
@@ -1143,8 +1275,12 @@ export default function App() {
             skipNextRemoteSaveRef.current = true;
           }
           applyHydratedState(finalJsonBinState);
+          saveDataToLocalStorage(finalJsonBinState);
           if (result.source === 'cloud') {
             markCloudSyncedBase(finalJsonBinState);
+            if (shouldPushMergedToJsonBin) {
+              void saveDataToCloud(finalJsonBinState);
+            }
           }
 
           if (cloudCleanNeeded) {
@@ -1224,11 +1360,19 @@ export default function App() {
       void saveDataToCloud(fullData).catch(() => false);
 
       const results = await Promise.all(sharedTasks);
-      const ok = results.some(Boolean);
-      if (!ok) {
+      const anyOk = results.some(Boolean);
+      const allOk = results.every(Boolean);
+      try {
+        if (allOk) {
+          localStorage.removeItem(PARTIAL_CLOUD_DIRTY_KEY);
+        } else {
+          localStorage.setItem(PARTIAL_CLOUD_DIRTY_KEY, 'true');
+        }
+      } catch {}
+      if (!anyOk) {
         refreshPendingQueue(fullData);
       }
-      return ok ? 'synced' : 'error';
+      return anyOk ? 'synced' : 'error';
     }
 
     const jsonBinOk = await saveDataToCloud(fullData)
@@ -1240,7 +1384,24 @@ export default function App() {
     return jsonBinOk ? 'synced' : 'error';
   };
 
-  // 2. GUARDADO AUTOMÁTICO EN LA NUBE (Debounce de 800ms)
+  // Respaldo inmediato al cerrar pestaña o recargar antes del debounce
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const flushLocalImmediately = () => {
+      if (!isLoadedInitiallyRef.current || skipNextRemoteSaveRef.current) return;
+      const snap = buildFullStateFnRef.current();
+      saveDataToLocalStorage(snap);
+      refreshPendingQueue(snap);
+    };
+    window.addEventListener('beforeunload', flushLocalImmediately);
+    window.addEventListener('pagehide', flushLocalImmediately);
+    return () => {
+      window.removeEventListener('beforeunload', flushLocalImmediately);
+      window.removeEventListener('pagehide', flushLocalImmediately);
+    };
+  }, []);
+
+  // 2. GUARDADO AUTOMÁTICO (Inmediato en dispositivo + Nube con debounce de 800ms)
   const isFirstSyncRef = useRef(true);
   useEffect(() => {
     if (!isLoadedInitially) return;
@@ -1258,6 +1419,11 @@ export default function App() {
       skipNextRemoteSaveRef.current = false;
       return;
     }
+
+    // Guardar en localStorage + IndexedDB y actualizar cola pendiente de forma INMEDIATA
+    const immediateSnapshot = buildFullStateData();
+    saveDataToLocalStorage(immediateSnapshot);
+    refreshPendingQueue(immediateSnapshot);
 
     setSyncState(typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'saving');
     const timer = setTimeout(async () => {
@@ -1494,6 +1660,10 @@ export default function App() {
       hf.modeloCalculo || 'Weinberger (< 7.2°C)',
       hf.autoActualizarDiario ?? true,
       hf.sincronizarDesdeRegistros ?? true,
+      hf.calibracionEstacionActiva ? 'cal1' : 'cal0',
+      hf.calibracionFechaCorte || '',
+      hf.calibracionBaseHF ?? '',
+      hf.calibracionBaseGD ?? '',
       hasTodayAuto ? 'today1' : 'today0',
       stationSig,
       nonAutoSig,
@@ -1573,6 +1743,10 @@ export default function App() {
     horasFrio.modeloCalculo,
     horasFrio.autoActualizarDiario,
     horasFrio.sincronizarDesdeRegistros,
+    horasFrio.calibracionEstacionActiva,
+    horasFrio.calibracionFechaCorte,
+    horasFrio.calibracionBaseHF,
+    horasFrio.calibracionBaseGD,
     explotacion.latitud,
     explotacion.longitud,
     parcelas,
@@ -3182,6 +3356,7 @@ export default function App() {
             ordenes={ordenesTrabajo}
             parcelas={parcelas}
             inventario={inventario}
+            maquinarias={maquinarias}
             usuarios={usuarios}
             activeUser={activeUser}
             explotacion={explotacion}
@@ -3419,7 +3594,7 @@ export default function App() {
             )}
             canEdit={canEditTab(activeUser, 'clima')}
             onNavigateControlHeladas={() => setActiveTab('heladas')}
-            horasFrio={horasFrio}
+            horasFrio={normalizarCondicionHorasFrio(horasFrio, registrosTermicos)}
             registrosTermicos={registrosTermicos}
           />
         )}

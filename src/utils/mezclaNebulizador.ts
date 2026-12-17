@@ -174,9 +174,34 @@ export function getOrdenProductosMezcla(orden: OrdenTrabajoFitosanitaria): Produ
     .sort((a, b) => (a.ordenMezcla ?? 999) - (b.ordenMezcla ?? 999));
 }
 
+export type TipoEquipoAplicacion = 'nebulizador' | 'bomba_espalda' | 'otro';
+
+export function inferTipoEquipoAplicacion(
+  equipoAplicacion?: string,
+  capacidadEstanqueL?: number,
+  explicitTipo?: TipoEquipoAplicacion
+): TipoEquipoAplicacion {
+  if (explicitTipo) return explicitTipo;
+  const txt = (equipoAplicacion || '').toLowerCase();
+  if (txt.includes('bomba') || txt.includes('espalda') || txt.includes('mochila')) {
+    return 'bomba_espalda';
+  }
+  if (typeof capacidadEstanqueL === 'number' && capacidadEstanqueL > 0 && capacidadEstanqueL <= 50) {
+    return 'bomba_espalda';
+  }
+  if (txt.includes('nebulizador') || txt.includes('turbo') || txt.includes('pulverizador')) {
+    return 'nebulizador';
+  }
+  if (typeof capacidadEstanqueL === 'number' && capacidadEstanqueL > 50) {
+    return 'nebulizador';
+  }
+  return 'nebulizador';
+}
+
 export interface ResumenCargasNebulizador {
   totalAguaL: number;
   capacidadEstanqueL: number;
+  tipoEquipo: TipoEquipoAplicacion;
   numeroEstanquesExacto: number;
   estanquesCompletos: number;
   ultimoEstanqueL: number;
@@ -185,40 +210,57 @@ export interface ResumenCargasNebulizador {
 
 export function calcularCargasNebulizador(
   totalAguaL: number,
-  capacidadEstanqueL = 2000
+  capacidadEstanqueL = 2000,
+  tipoEquipo?: TipoEquipoAplicacion
 ): ResumenCargasNebulizador {
   const agua = Math.max(0, Number(totalAguaL) || 0);
   const cap = Math.max(1, Number(capacidadEstanqueL) || 2000);
+  const resolvedTipo = inferTipoEquipoAplicacion(undefined, cap, tipoEquipo);
+  const isBomba = resolvedTipo === 'bomba_espalda';
+  const fmtL = (n: number) =>
+    Number.isInteger(n)
+      ? n.toLocaleString('es-CL')
+      : n.toLocaleString('es-CL', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
   if (agua <= 0) {
     return {
       totalAguaL: 0,
       capacidadEstanqueL: cap,
+      tipoEquipo: resolvedTipo,
       numeroEstanquesExacto: 0,
       estanquesCompletos: 0,
       ultimoEstanqueL: 0,
-      resumenTexto: `Estanque ${cap.toLocaleString('es-CL')} L`,
+      resumenTexto: isBomba ? `Bomba de espalda ${fmtL(cap)} L` : `Estanque ${fmtL(cap)} L`,
     };
   }
 
   const exacto = roundAgroDecimal(agua / cap, 2);
   const completos = Math.floor(agua / cap);
-  const resto = Math.round(agua - completos * cap);
-  const ultimo = resto > 5 ? resto : 0; // tolerancia mínima de redondeo 5 L
-  const completosAjustados = resto > cap - 5 ? completos + 1 : completos;
-  const ultimoAjustado = resto > cap - 5 ? 0 : ultimo;
+  const rawResto = agua - completos * cap;
+  const resto = cap < 50 ? roundAgroDecimal(rawResto, 1) : Math.round(rawResto);
+  const tolerancia = Math.min(5, Math.max(0.25, cap * 0.02));
+  const ultimo = resto > tolerancia ? resto : 0;
+  const completosAjustados = resto > cap - tolerancia ? completos + 1 : completos;
+  const ultimoAjustado = resto > cap - tolerancia ? 0 : ultimo;
+
+  const unitSing = isBomba ? 'bombada' : 'carga';
+  const unitPlur = isBomba ? 'bombada(s)' : 'carga(s)';
+  const contSing = isBomba ? 'bomba' : 'estanque';
 
   let resumenTexto = '';
   if (completosAjustados > 0 && ultimoAjustado > 0) {
-    resumenTexto = `${completosAjustados} carga(s) de ${cap.toLocaleString('es-CL')} L + 1 carga final de ${ultimoAjustado.toLocaleString('es-CL')} L`;
+    resumenTexto = `${completosAjustados} ${unitPlur} de ${fmtL(cap)} L + 1 ${unitSing} final de ${fmtL(ultimoAjustado)} L`;
   } else if (completosAjustados > 0) {
-    resumenTexto = `${completosAjustados} carga(s) completas de ${cap.toLocaleString('es-CL')} L`;
+    resumenTexto = `${completosAjustados} ${unitPlur} completas de ${fmtL(cap)} L`;
   } else {
-    resumenTexto = `1 carga parcial de ${Math.round(agua).toLocaleString('es-CL')} L (estanque ${cap.toLocaleString('es-CL')} L)`;
+    const aguaShow = cap < 50 ? roundAgroDecimal(agua, 1) : Math.round(agua);
+    resumenTexto = `1 ${unitSing} parcial de ${fmtL(aguaShow)} L (${contSing} ${fmtL(cap)} L)`;
   }
 
   return {
     totalAguaL: agua,
     capacidadEstanqueL: cap,
+    tipoEquipo: resolvedTipo,
     numeroEstanquesExacto: exacto,
     estanquesCompletos: completosAjustados,
     ultimoEstanqueL: ultimoAjustado,
@@ -239,11 +281,26 @@ export function calcularDosisPorCargaEstanque(
     return { porEstanqueCompleto: totalProductoRequerido, porUltimoEstanque: null };
   }
   const factor = Math.min(1, capacidadEstanqueL / totalAguaL);
-  const porEstanqueCompleto = roundAgroDecimal(totalProductoRequerido * factor, 3);
+  const rawFull = totalProductoRequerido * factor;
+  const porEstanqueCompleto = roundAgroDecimal(rawFull, rawFull < 0.2 ? 4 : 3);
+  const rawLast = ultimoEstanqueL > 0 ? totalProductoRequerido * (ultimoEstanqueL / totalAguaL) : 0;
   const porUltimoEstanque =
     ultimoEstanqueL > 0
-      ? roundAgroDecimal(totalProductoRequerido * (ultimoEstanqueL / totalAguaL), 3)
+      ? roundAgroDecimal(rawLast, rawLast < 0.2 ? 4 : 3)
       : null;
 
   return { porEstanqueCompleto, porUltimoEstanque };
+}
+
+export function formatDosisCargaConEquivalente(valor: number, unidad: string): string | null {
+  if (!Number.isFinite(valor) || valor <= 0 || valor >= 1) return null;
+  if (unidad === 'L') {
+    const cc = roundAgroDecimal(valor * 1000, 1);
+    return `${cc.toLocaleString('es-CL')} cc`;
+  }
+  if (unidad === 'kg') {
+    const gr = roundAgroDecimal(valor * 1000, 1);
+    return `${gr.toLocaleString('es-CL')} g`;
+  }
+  return null;
 }

@@ -1166,6 +1166,22 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Maquinaria / Pulverizador:</label>
+                  <div className="flex gap-1 mb-1">
+                    {['Nebulizador / Turbo Pulverizador', 'Bomba de Espalda'].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setMetodoAplicacion(preset)}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold border cursor-pointer transition-colors ${
+                          metodoAplicacion.toLowerCase().includes(preset.toLowerCase().split(' ')[0])
+                            ? 'bg-emerald-800 text-white border-emerald-800'
+                            : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 border-stone-200 dark:border-stone-700'
+                        }`}
+                      >
+                        {preset === 'Bomba de Espalda' ? 'Bomba de Espalda' : 'Nebulizador'}
+                      </button>
+                    ))}
+                  </div>
                   <input
                     type="text"
                     value={metodoAplicacion}

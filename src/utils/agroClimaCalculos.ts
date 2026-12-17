@@ -172,6 +172,10 @@ export function sumarRegistrosTermicos(
   totalGDVentana: number;
   totalHFTodos: number;
   totalGDTodos: number;
+  totalHFPostCorte: number;
+  totalGDPostCorte: number;
+  totalHFConCalibracion: number;
+  totalGDConCalibracion: number;
   registrosEnVentanaHF: number;
   registrosEnVentanaGD: number;
 } {
@@ -180,35 +184,77 @@ export function sumarRegistrosTermicos(
   const finHF = condicion.fechaFinHF || defaults.fechaFinHF;
   const iniGD = condicion.fechaInicioGD || defaults.fechaInicioGD;
   const finGD = condicion.fechaFinGD || defaults.fechaFinGD;
+  const calActiva = Boolean(condicion.calibracionEstacionActiva && condicion.calibracionFechaCorte);
+  const corteCal = condicion.calibracionFechaCorte || '';
 
   let totalHFVentana = 0;
   let totalGDVentana = 0;
   let totalHFTodos = 0;
   let totalGDTodos = 0;
+  let totalHFPostCorte = 0;
+  let totalGDPostCorte = 0;
   let registrosEnVentanaHF = 0;
   let registrosEnVentanaGD = 0;
+
+  const fraccionPosteriorACorte = (regIni: string, regFin: string, corte: string): number => {
+    if (!corte) return 0;
+    const i = regIni || regFin;
+    const f = regFin || regIni;
+    if (!i || !f || f <= corte) return 0;
+    if (i > corte) return 1;
+    const totalDias = calcularDiasEntreFechas(i, f);
+    const diasPost = Math.max(0, calcularDiasEntreFechas(corte, f) - 1);
+    return totalDias > 0 ? Math.min(1, Math.max(0, diasPost / totalDias)) : 0;
+  };
 
   for (const r of registros) {
     const hf = Number(r.horasFrioPeriodo) || 0;
     const gd = Number(r.gradosDiaPeriodo) || 0;
+    const regIni = r.fechaInicio || r.fechaFin;
+    const regFin = r.fechaFin || r.fechaInicio;
+    const postFrac = calActiva ? fraccionPosteriorACorte(regIni, regFin, corteCal) : 0;
+
     totalHFTodos += hf;
     totalGDTodos += gd;
 
     if (estaEnVentana(r.fechaInicio, r.fechaFin, iniHF, finHF)) {
       totalHFVentana += hf;
+      if (calActiva && postFrac > 0) {
+        totalHFPostCorte += hf * postFrac;
+      }
       registrosEnVentanaHF += 1;
     }
     if (estaEnVentana(r.fechaInicio, r.fechaFin, iniGD, finGD)) {
       totalGDVentana += gd;
+      if (calActiva && postFrac > 0) {
+        totalGDPostCorte += gd * postFrac;
+      }
       registrosEnVentanaGD += 1;
     }
   }
 
+  const round1 = (n: number) => Number(n.toFixed(1));
+  const hfVentanaR = round1(totalHFVentana);
+  const gdVentanaR = round1(totalGDVentana);
+  const hfPostR = round1(totalHFPostCorte);
+  const gdPostR = round1(totalGDPostCorte);
+
+  const totalHFConCalibracion = calActiva
+    ? round1(Math.max(0, Number(condicion.calibracionBaseHF) || 0) + hfPostR)
+    : hfVentanaR;
+  const totalGDConCalibracion = calActiva
+    ? round1(Math.max(0, Number(condicion.calibracionBaseGD) || 0) + gdPostR)
+    : gdVentanaR;
+
   return {
-    totalHFVentana: Number(totalHFVentana.toFixed(1)),
-    totalGDVentana: Number(totalGDVentana.toFixed(1)),
-    totalHFTodos: Number(totalHFTodos.toFixed(1)),
-    totalGDTodos: Number(totalGDTodos.toFixed(1)),
+    totalHFVentana: hfVentanaR,
+    totalGDVentana: gdVentanaR,
+    totalHFTodos: round1(totalHFTodos),
+    totalGDTodos: round1(totalGDTodos),
+    totalHFPostCorte: hfPostR,
+    totalGDPostCorte: gdPostR,
+    totalHFConCalibracion,
+    totalGDConCalibracion,
     registrosEnVentanaHF,
     registrosEnVentanaGD,
   };
@@ -227,11 +273,16 @@ export function normalizarCondicionHorasFrio(
     fechaFinGD: hf?.fechaFinGD || defaults.fechaFinGD,
   });
 
-  const usarRegistros = hf?.sincronizarDesdeRegistros === true && registrosTermicos.length > 0;
-  const totalHF = usarRegistros
+  const calActiva = Boolean(hf?.calibracionEstacionActiva && hf?.calibracionFechaCorte);
+  const usarRegistros = hf?.sincronizarDesdeRegistros === true && (registrosTermicos.length > 0 || calActiva);
+  const totalHF = calActiva
+    ? sumas.totalHFConCalibracion
+    : usarRegistros
     ? sumas.totalHFVentana
     : hf?.totalAcumuladoHF ?? (registrosTermicos.length > 0 ? sumas.totalHFVentana : 0);
-  const totalGD = usarRegistros
+  const totalGD = calActiva
+    ? sumas.totalGDConCalibracion
+    : usarRegistros
     ? sumas.totalGDVentana
     : hf?.totalAcumuladoGD ?? (registrosTermicos.length > 0 ? sumas.totalGDVentana : 0);
 
@@ -246,14 +297,22 @@ export function normalizarCondicionHorasFrio(
     modeloCalculo: hf?.modeloCalculo || 'Weinberger (< 7.2°C)',
     porcentajeCumplimiento: pctHF,
     estadoDormancia:
-      hf?.estadoDormancia ||
-      (totalGD >= 150
-        ? 'Yema hinchada'
-        : pctHF >= 85
-        ? 'Salida de receso'
-        : pctHF >= 50
-        ? 'Transición'
-        : 'Dormancia profunda'),
+      calActiva || usarRegistros
+        ? totalGD >= 150
+          ? 'Yema hinchada'
+          : pctHF >= 85
+          ? 'Salida de receso'
+          : pctHF >= 50
+          ? 'Transición'
+          : 'Dormancia profunda'
+        : hf?.estadoDormancia ||
+          (totalGD >= 150
+            ? 'Yema hinchada'
+            : pctHF >= 85
+            ? 'Salida de receso'
+            : pctHF >= 50
+            ? 'Transición'
+            : 'Dormancia profunda'),
     recomendacionRompedor:
       hf?.recomendacionRompedor ||
       'Evaluar acumulación de Horas Frío (<7.2°C) entre 22 de mayo y 31 de agosto para decidir aplicación de rompedores de dormancia.',
@@ -269,6 +328,10 @@ export function normalizarCondicionHorasFrio(
     autoActualizarDiario: hf?.autoActualizarDiario ?? true,
     ...(hf?.ultimaCoordAuto ? { ultimaCoordAuto: hf.ultimaCoordAuto } : {}),
     ...(hf?.ultimaModeloAuto ? { ultimaModeloAuto: hf.ultimaModeloAuto } : {}),
+    ...(hf?.calibracionEstacionActiva !== undefined ? { calibracionEstacionActiva: hf.calibracionEstacionActiva } : {}),
+    ...(hf?.calibracionFechaCorte ? { calibracionFechaCorte: hf.calibracionFechaCorte } : {}),
+    ...(typeof hf?.calibracionBaseHF === 'number' ? { calibracionBaseHF: hf.calibracionBaseHF } : {}),
+    ...(typeof hf?.calibracionBaseGD === 'number' ? { calibracionBaseGD: hf.calibracionBaseGD } : {}),
   };
 }
 

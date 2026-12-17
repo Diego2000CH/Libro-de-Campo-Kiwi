@@ -35,7 +35,9 @@ import { calcularETc, resolveClimaKc } from './evapotranspiracion';
 import {
   calcularCargasNebulizador,
   calcularDosisPorCargaEstanque,
+  formatDosisCargaConEquivalente,
   getOrdenProductosMezcla,
+  inferTipoEquipoAplicacion,
 } from './mezclaNebulizador';
 import {
   formatResumenLotesConsumidos,
@@ -2730,8 +2732,15 @@ export function exportOrdenIndividualPDF(
     Number((orden.superficieTotalHa * (orden.volumenCaldoLHa || 1000)).toFixed(0));
   const capEstanque =
     orden.capacidadEstanqueL && orden.capacidadEstanqueL > 0 ? orden.capacidadEstanqueL : 2000;
-  const cargas = calcularCargasNebulizador(totalAguaL, capEstanque);
+  const tipoEq = inferTipoEquipoAplicacion(
+    orden.equipoAplicacion,
+    capEstanque,
+    orden.tipoEquipoAplicacion
+  );
+  const isBomba = tipoEq === 'bomba_espalda';
+  const cargas = calcularCargasNebulizador(totalAguaL, capEstanque, tipoEq);
   const productosOrdenados = getOrdenProductosMezcla(orden);
+  const capFmt = Number.isInteger(capEstanque) ? num(capEstanque, 0) : num(capEstanque, 1);
 
   const b = new ReportBuilder();
 
@@ -2739,14 +2748,16 @@ export function exportOrdenIndividualPDF(
     [
       { label: 'Superficie Total', value: `${num(orden.superficieTotalHa, 2)} ha`, sublabel: destLabel },
       { label: 'Mojamiento / Agua Total', value: `${num(totalAguaL, 0)} L`, sublabel: `${num(orden.volumenCaldoLHa || 1000, 0)} L/ha` },
-      { label: 'Estanque Nebulizador', value: `${num(capEstanque, 0)} L`, sublabel: cargas.resumenTexto },
+      { label: isBomba ? 'Bomba de Espalda' : 'Estanque Nebulizador', value: `${capFmt} L`, sublabel: cargas.resumenTexto },
       { label: 'Carencia / Reingreso', value: `${orden.carenciaDias}d / ${orden.tiempoReingresoHoras}h`, sublabel: 'LMR / REI SAG' },
     ],
     [88, 28, 135]
   );
 
   b.addBanner(
-    'RECETA PASO A PASO · SECUENCIA DE INCORPORACIÓN EN ESTANQUE',
+    isBomba
+      ? 'RECETA PASO A PASO · SECUENCIA DE INCORPORACIÓN EN BOMBA DE ESPALDA'
+      : 'RECETA PASO A PASO · SECUENCIA DE INCORPORACIÓN EN ESTANQUE',
     `${productosOrdenados.length} producto(s)`,
     [88, 28, 135]
   );
@@ -2757,7 +2768,7 @@ export function exportOrdenIndividualPDF(
       'Producto, Formulación & Lote FEFO',
       'Ing. Activo / Reg. SAG',
       'Dosis / Ha',
-      `Por 1 Estanque\n(${num(capEstanque, 0)} L)`,
+      `${isBomba ? 'Por 1 Bomba' : 'Por 1 Estanque'}\n(${capFmt} L)`,
       'Total Bodega',
       'Car. / REI',
     ],
@@ -2769,15 +2780,27 @@ export function exportOrdenIndividualPDF(
         capEstanque,
         cargas.ultimoEstanqueL
       );
+      const eqFull = formatDosisCargaConEquivalente(dosisEst.porEstanqueCompleto, p.unidad);
+      const fullStr = `${num(dosisEst.porEstanqueCompleto, dosisEst.porEstanqueCompleto < 0.2 ? 4 : 3)} ${p.unidad}${
+        eqFull ? ` (${eqFull})` : ''
+      }`;
+      const eqLast =
+        dosisEst.porUltimoEstanque !== null
+          ? formatDosisCargaConEquivalente(dosisEst.porUltimoEstanque, p.unidad)
+          : null;
+      const lastCapFmt = Number.isInteger(cargas.ultimoEstanqueL)
+        ? num(cargas.ultimoEstanqueL, 0)
+        : num(cargas.ultimoEstanqueL, 1);
+
       const estTxt =
         totalAguaL <= capEstanque
-          ? `${num(dosisEst.porEstanqueCompleto, 3)} ${p.unidad}\n(carga única)`
+          ? `${fullStr}\n(${isBomba ? 'bombada única' : 'carga única'})`
           : dosisEst.porUltimoEstanque !== null
-          ? `${num(dosisEst.porEstanqueCompleto, 3)} ${p.unidad}\n(últ. ${num(
-              cargas.ultimoEstanqueL,
-              0
-            )}L: ${num(dosisEst.porUltimoEstanque, 3)} ${p.unidad})`
-          : `${num(dosisEst.porEstanqueCompleto, 3)} ${p.unidad}`;
+          ? `${fullStr}\n(últ. ${lastCapFmt}L: ${num(
+              dosisEst.porUltimoEstanque,
+              dosisEst.porUltimoEstanque < 0.2 ? 4 : 3
+            )} ${p.unidad}${eqLast ? ` / ${eqLast}` : ''})`
+          : fullStr;
 
       const loteFefoTxt =
         p.lotesConsumidos && p.lotesConsumidos.length > 0
@@ -2815,9 +2838,17 @@ export function exportOrdenIndividualPDF(
 
   const instruccionLines: Array<{ label?: string; text: string }> = [
     {
-      text: '1) Llenar estanque hasta 50% con agua limpia y encender agitador hidráulico. 2) Incorporar productos estrictamente según Paso 1°, 2°, 3°... 3) Completar al 100% de volumen y verificar boquillas.',
+      text: isBomba
+        ? '1) Llenar bomba de espalda al 50% con agua limpia. 2) Pre-diluir y medir con probeta/vaso graduado según Paso 1°, 2°, 3°... agitando entre cada producto. 3) Completar al 100% de capacidad y verificar boquilla.'
+        : '1) Llenar estanque hasta 50% con agua limpia y encender agitador hidráulico. 2) Incorporar productos estrictamente según Paso 1°, 2°, 3°... 3) Completar al 100% de volumen y verificar boquillas.',
     },
-    { label: 'Equipo de Aplicación', text: str(orden.equipoAplicacion, 'Nebulizador / Turbo Pulverizador') },
+    {
+      label: 'Equipo de Aplicación',
+      text: str(
+        orden.equipoAplicacion,
+        isBomba ? `Bomba de Espalda (${capFmt} L)` : 'Nebulizador / Turbo Pulverizador'
+      ),
+    },
     { label: 'EPP Obligatorio', text: eppTxt },
   ];
 
@@ -2831,7 +2862,13 @@ export function exportOrdenIndividualPDF(
     });
   }
 
-  b.addCallout('INSTRUCCIONES DE CARGA EN NEBULIZADOR & SEGURIDAD SAG / LMR', instruccionLines, 'info');
+  b.addCallout(
+    isBomba
+      ? 'INSTRUCCIONES DE CARGA EN BOMBA DE ESPALDA & SEGURIDAD SAG / LMR'
+      : 'INSTRUCCIONES DE CARGA EN NEBULIZADOR & SEGURIDAD SAG / LMR',
+    instruccionLines,
+    'info'
+  );
 
   if (orden.observacionesTecnicas) {
     b.addCallout('OBSERVACIONES TÉCNICAS', [{ text: orden.observacionesTecnicas }], 'warning');
@@ -2845,7 +2882,9 @@ export function exportOrdenIndividualPDF(
 
   exportReportDocument(
     {
-      kicker: 'ORDEN DE APLICACIÓN FITOSANITARIA · RECETA PARA NEBULIZADOR',
+      kicker: isBomba
+        ? 'ORDEN DE APLICACIÓN FITOSANITARIA · RECETA PARA BOMBA DE ESPALDA'
+        : 'ORDEN DE APLICACIÓN FITOSANITARIA · RECETA PARA NEBULIZADOR',
       title: `RECETA ${orden.codigoReceta}`,
       subtitle: `Estado: ${estadoTxt} · Emisión: ${orden.fechaEmision} · Programada: ${orden.fechaProgramada}`,
       footerLabel: `${predio} · Orden ${orden.codigoReceta}`,

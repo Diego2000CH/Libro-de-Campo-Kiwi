@@ -215,8 +215,17 @@ export function recalcularRegistrosAutoParaVentanas(
   const metaHF = cond.metaVariedadHF && cond.metaVariedadHF > 0 ? cond.metaVariedadHF : defaults.metaVariedadHF;
   const metaGD = cond.metaVariedadGD && cond.metaVariedadGD > 0 ? cond.metaVariedadGD : defaults.metaVariedadGD;
 
-  const totalHF = cond.sincronizarDesdeRegistros ? sumas.totalHFVentana : cond.totalAcumuladoHF;
-  const totalGD = cond.sincronizarDesdeRegistros ? sumas.totalGDVentana : (cond.totalAcumuladoGD ?? 0);
+  const calActiva = Boolean(cond.calibracionEstacionActiva && cond.calibracionFechaCorte);
+  const totalHF = calActiva
+    ? sumas.totalHFConCalibracion
+    : cond.sincronizarDesdeRegistros
+    ? sumas.totalHFVentana
+    : cond.totalAcumuladoHF;
+  const totalGD = calActiva
+    ? sumas.totalGDConCalibracion
+    : cond.sincronizarDesdeRegistros
+    ? sumas.totalGDVentana
+    : (cond.totalAcumuladoGD ?? 0);
   const pctHF = Number(((totalHF / metaHF) * 100).toFixed(1));
 
   return {
@@ -393,7 +402,11 @@ function isCondicionEqual(a: CondicionHorasFrio, b: CondicionHorasFrio): boolean
     a.autoActualizarDiario === b.autoActualizarDiario &&
     a.ultimaCoordAuto === b.ultimaCoordAuto &&
     a.ultimaModeloAuto === b.ultimaModeloAuto &&
-    a.modeloCalculo === b.modeloCalculo
+    a.modeloCalculo === b.modeloCalculo &&
+    a.calibracionEstacionActiva === b.calibracionEstacionActiva &&
+    a.calibracionFechaCorte === b.calibracionFechaCorte &&
+    a.calibracionBaseHF === b.calibracionBaseHF &&
+    a.calibracionBaseGD === b.calibracionBaseGD
   );
 }
 
@@ -707,8 +720,17 @@ export async function syncTermicaDiariaAutomatica(params: {
       ? latestHF.metaVariedadGD
       : defaults.metaVariedadGD;
 
-  const totalHF = shouldAutoSyncTotals ? sumas.totalHFVentana : latestHF.totalAcumuladoHF;
-  const totalGD = shouldAutoSyncTotals ? sumas.totalGDVentana : (latestHF.totalAcumuladoGD ?? 0);
+  const calActiva = Boolean(latestHF.calibracionEstacionActiva && latestHF.calibracionFechaCorte);
+  const totalHF = calActiva
+    ? sumas.totalHFConCalibracion
+    : shouldAutoSyncTotals
+    ? sumas.totalHFVentana
+    : latestHF.totalAcumuladoHF;
+  const totalGD = calActiva
+    ? sumas.totalGDConCalibracion
+    : shouldAutoSyncTotals
+    ? sumas.totalGDVentana
+    : (latestHF.totalAcumuladoGD ?? 0);
   const pctHF = Number(((totalHF / metaHF) * 100).toFixed(1));
 
   const nextHorasFrio: CondicionHorasFrio = {

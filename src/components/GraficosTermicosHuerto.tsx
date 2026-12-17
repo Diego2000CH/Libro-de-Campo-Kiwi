@@ -50,6 +50,9 @@ export const GraficosTermicosHuerto: React.FC<GraficosTermicosHuertoProps> = ({
     return d.toLocaleDateString('es-CL', { day: '2-digit', month: 'short' });
   };
 
+  const calActiva = Boolean(horasFrio.calibracionEstacionActiva && horasFrio.calibracionFechaCorte);
+  const corteCal = horasFrio.calibracionFechaCorte || '';
+
   const chartData = useMemo<ChartPoint[]>(() => {
     const filtered = registros
       .filter((r) => filtroPeriodo === 'todos' || r.periodicidad === filtroPeriodo)
@@ -60,14 +63,38 @@ export const GraficosTermicosHuerto: React.FC<GraficosTermicosHuertoProps> = ({
           (a.fechaFin || a.fechaInicio || '').localeCompare(b.fechaFin || b.fechaInicio || '')
       );
 
-    let acumHF = 0;
-    let acumGD = 0;
+    let rawPreHF = 0;
+    let rawPreGD = 0;
+    if (calActiva && corteCal) {
+      for (const r of filtered) {
+        const regFin = r.fechaFin || r.fechaInicio;
+        if (!regFin || regFin > corteCal) continue;
+        if (estaEnVentana(r.fechaInicio, r.fechaFin, iniHF, finHF)) {
+          rawPreHF += Number(r.horasFrioPeriodo) || 0;
+        }
+        if (estaEnVentana(r.fechaInicio, r.fechaFin, iniGD, finGD)) {
+          rawPreGD += Number(r.gradosDiaPeriodo) || 0;
+        }
+      }
+    }
+
+    const baseCalHF = Math.max(0, Number(horasFrio.calibracionBaseHF) || 0);
+    const baseCalGD = Math.max(0, Number(horasFrio.calibracionBaseGD) || 0);
+    const factorPreHF = calActiva && rawPreHF > 0 ? baseCalHF / rawPreHF : 1;
+    const factorPreGD = calActiva && rawPreGD > 0 ? baseCalGD / rawPreGD : 1;
+
+    let acumHF = calActiva && rawPreHF === 0 ? baseCalHF : 0;
+    let acumGD = calActiva && rawPreGD === 0 ? baseCalGD : 0;
 
     return filtered.map((r) => {
       const enVentanaHF = estaEnVentana(r.fechaInicio, r.fechaFin, iniHF, finHF);
       const enVentanaGD = estaEnVentana(r.fechaInicio, r.fechaFin, iniGD, finGD);
-      const hfPeriodo = Number(r.horasFrioPeriodo) || 0;
-      const gdPeriodo = Number(r.gradosDiaPeriodo) || 0;
+      const regFin = r.fechaFin || r.fechaInicio;
+      const esPreCorte = calActiva && Boolean(regFin && regFin <= corteCal);
+      const hfRaw = Number(r.horasFrioPeriodo) || 0;
+      const gdRaw = Number(r.gradosDiaPeriodo) || 0;
+      const hfPeriodo = esPreCorte ? hfRaw * factorPreHF : hfRaw;
+      const gdPeriodo = esPreCorte ? gdRaw * factorPreGD : gdRaw;
 
       if (enVentanaHF) acumHF += hfPeriodo;
       if (enVentanaGD) acumGD += gdPeriodo;
@@ -96,7 +123,18 @@ export const GraficosTermicosHuerto: React.FC<GraficosTermicosHuertoProps> = ({
         tempMaxC: r.tempMaxC,
       };
     });
-  }, [registros, filtroPeriodo, iniHF, finHF, iniGD, finGD]);
+  }, [
+    registros,
+    filtroPeriodo,
+    iniHF,
+    finHF,
+    iniGD,
+    finGD,
+    calActiva,
+    corteCal,
+    horasFrio.calibracionBaseHF,
+    horasFrio.calibracionBaseGD,
+  ]);
 
   const hfPoints = useMemo(
     () => chartData.filter((p) => p.enVentanaHF || p.hfPeriodo > 0),
@@ -184,6 +222,11 @@ export const GraficosTermicosHuerto: React.FC<GraficosTermicosHuertoProps> = ({
               {isHF
                 ? `Ventana estacional: ${formatShortDate(iniHF)} – ${formatShortDate(finHF)} · Meta varietal: ${metaHF} HF`
                 : `Ventana estacional: ${formatShortDate(iniGD)} – ${formatShortDate(finGD)} · Meta madurez: ${metaGD} °D`}
+              {calActiva && corteCal && (
+                <span className="ml-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
+                  · Calibrado estación al {corteCal} ({isHF ? `${horasFrio.calibracionBaseHF ?? 0} HF` : `${horasFrio.calibracionBaseGD ?? 0} °D`})
+                </span>
+              )}
             </p>
           </div>
 
