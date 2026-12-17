@@ -144,3 +144,105 @@ export function resolveGoogleUserPredio(params: {
     email: emailNorm,
   };
 }
+
+export const SESSION_USER_KEY = 'fundo_session_user';
+export const SESSION_AUTH_METHOD_KEY = 'fundo_auth_method';
+export type AuthSessionMethod = 'google' | 'local';
+
+const AUTH_IN_PROGRESS_WINDOW_KEY = '__FUNDO_AUTH_IN_PROGRESS_AT__';
+const AUTH_IN_PROGRESS_MAX_MS = 90_000;
+
+export function sanitizeSessionUser(user: UsuarioPredio): UsuarioPredio {
+  return {
+    ...user,
+    password: '',
+  };
+}
+
+export function writeStoredSession(
+  user: UsuarioPredio,
+  method: AuthSessionMethod
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(sanitizeSessionUser(user)));
+    sessionStorage.setItem(SESSION_AUTH_METHOD_KEY, method);
+  } catch {
+    // Ignorar errores de sessionStorage en modo privado
+  }
+}
+
+export function clearStoredSession(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.removeItem(SESSION_USER_KEY);
+    sessionStorage.removeItem(SESSION_AUTH_METHOD_KEY);
+  } catch {
+    // Ignorar errores de sessionStorage en modo privado
+  }
+}
+
+export function readStoredSession(): {
+  user: UsuarioPredio;
+  method: AuthSessionMethod;
+} | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const rawUser = sessionStorage.getItem(SESSION_USER_KEY);
+    const rawMethod = sessionStorage.getItem(SESSION_AUTH_METHOD_KEY);
+    if (!rawUser) {
+      return null;
+    }
+    if (rawMethod !== 'google' && rawMethod !== 'local') {
+      // Sesiones heredadas sin método explícito verificado se descartan para exigir credenciales
+      clearStoredSession();
+      return null;
+    }
+    const parsed = JSON.parse(rawUser) as Partial<UsuarioPredio> | null;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      typeof parsed.id !== 'string' ||
+      !parsed.id.trim() ||
+      typeof parsed.nombre !== 'string' ||
+      !parsed.nombre.trim()
+    ) {
+      clearStoredSession();
+      return null;
+    }
+    return {
+      user: sanitizeSessionUser(parsed as UsuarioPredio),
+      method: rawMethod,
+    };
+  } catch {
+    clearStoredSession();
+    return null;
+  }
+}
+
+export function hasActiveStoredSession(): boolean {
+  return readStoredSession() !== null;
+}
+
+export function setGlobalAuthInProgress(active: boolean): void {
+  if (typeof window === 'undefined') return;
+  const win = window as unknown as Record<string, unknown>;
+  if (active) {
+    win[AUTH_IN_PROGRESS_WINDOW_KEY] = Date.now();
+  } else {
+    delete win[AUTH_IN_PROGRESS_WINDOW_KEY];
+  }
+}
+
+export function isGlobalAuthInProgress(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as unknown as Record<string, unknown>;
+  const startedAt = win[AUTH_IN_PROGRESS_WINDOW_KEY];
+  if (typeof startedAt !== 'number' || !Number.isFinite(startedAt)) return false;
+  if (Date.now() - startedAt > AUTH_IN_PROGRESS_MAX_MS) {
+    delete win[AUTH_IN_PROGRESS_WINDOW_KEY];
+    return false;
+  }
+  return true;
+}
+

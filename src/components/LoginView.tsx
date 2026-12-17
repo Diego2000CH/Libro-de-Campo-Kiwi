@@ -49,6 +49,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const cleanRut = (str: string) => str.replace(/[^0-9kK]/g, '').toLowerCase();
 
   const handleGoogleClick = async () => {
+    if (googleLoading) return;
     setErrorMsg(null);
     const res = await onGoogleLogin();
     if (!res.ok && res.error) {
@@ -80,7 +81,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
       return;
     }
 
-    if (usuarioEncontrado.password !== passInput) {
+    const storedPassword = (usuarioEncontrado.password || '').trim();
+    if (!storedPassword) {
+      setErrorMsg('Esta cuenta solo utiliza acceso con Google o aún no tiene clave personal asignada.');
+      return;
+    }
+
+    if (storedPassword !== passInput) {
       setErrorMsg('La clave ingresada es incorrecta. Por favor verifica tus credenciales.');
       return;
     }
@@ -168,7 +175,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 {onGoogleLogout && (
                   <button
                     type="button"
-                    onClick={() => void onGoogleLogout()}
+                    onClick={() => {
+                      setErrorMsg(null);
+                      void onGoogleLogout();
+                    }}
                     className="px-3 py-1.5 rounded-xl bg-white dark:bg-stone-800 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 font-bold text-[11px] flex items-center gap-1 cursor-pointer"
                   >
                     <LogOut className="w-3 h-3" />

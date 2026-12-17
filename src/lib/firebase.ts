@@ -1,5 +1,10 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  browserSessionPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  setPersistence,
+} from 'firebase/auth';
 import {
   doc,
   getDocFromServer,
@@ -83,6 +88,13 @@ export const googleAuthProvider = new GoogleAuthProvider();
 googleAuthProvider.setCustomParameters({
   prompt: 'select_account',
 });
+
+export const authPersistenceReady: Promise<void> =
+  typeof window !== 'undefined'
+    ? setPersistence(auth, browserSessionPersistence).catch((err) => {
+        console.warn('No se pudo activar persistencia por sesión de Firebase Auth:', err);
+      })
+    : Promise.resolve();
 
 async function testConnection() {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {

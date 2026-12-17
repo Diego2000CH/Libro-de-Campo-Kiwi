@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, RefreshCw, Sparkles, WifiOff, X } from 'lucide-react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
+import { hasActiveStoredSession, isGlobalAuthInProgress } from '../lib/sharedAccess';
 
 const MIN_AUTO_CHECK_INTERVAL_MS = 8_000;
 const PERIODIC_CHECK_INTERVAL_MS = 3 * 60_000;
@@ -18,6 +19,13 @@ function isUserEditingForm(): boolean {
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
   if (el.isContentEditable) return true;
   return false;
+}
+
+function canAutoReloadNow(): boolean {
+  if (isUserEditingForm()) return false;
+  if (isGlobalAuthInProgress()) return false;
+  if (!hasActiveStoredSession()) return false;
+  return true;
 }
 
 function buildCacheBustedUrl(): string {
@@ -54,7 +62,7 @@ export const PWAUpdatePrompt: React.FC = () => {
   }, []);
 
   const forceCleanUpdateReload = useCallback(async (targetBuildId?: string) => {
-    if (reloadingRef.current) return;
+    if (reloadingRef.current || isGlobalAuthInProgress()) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       setManualStatus({
         kind: 'offline',
@@ -126,7 +134,7 @@ export const PWAUpdatePrompt: React.FC = () => {
         if (!installing) return;
         installing.addEventListener('statechange', () => {
           if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-            if (!isUserEditingForm()) {
+            if (canAutoReloadNow()) {
               void forceCleanUpdateReload();
             } else {
               setDismissed(false);
@@ -149,14 +157,14 @@ export const PWAUpdatePrompt: React.FC = () => {
     }
   }, [needRefresh]);
 
-  // En iOS/Safari con autoUpdate, cuando cambia el Service Worker controlador, recargar limpio si no está escribiendo
+  // En iOS/Safari con autoUpdate, cuando cambia el Service Worker controlador, recargar limpio solo si la sesión está activa y no en login/auth
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;
     const hadController = Boolean(navigator.serviceWorker.controller);
 
     const handleControllerChange = () => {
       if (!hadController || reloadingRef.current) return;
-      if (!isUserEditingForm()) {
+      if (canAutoReloadNow()) {
         void forceCleanUpdateReload();
       } else {
         setDismissed(false);
@@ -188,8 +196,9 @@ export const PWAUpdatePrompt: React.FC = () => {
   }, []);
 
   const checkForUpdate = useCallback(
-    async (manual = false, bypassThrottle = false) => {
+    async (manual = false, bypassThrottle = false, allowAutoReload = true) => {
       if (reloadingRef.current) return;
+      if (!manual && isGlobalAuthInProgress()) return;
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         if (manual) {
@@ -227,7 +236,7 @@ export const PWAUpdatePrompt: React.FC = () => {
           alreadyAutoReloadedForThisBuild = false;
         }
 
-        if (manual || (!alreadyAutoReloadedForThisBuild && !isUserEditingForm())) {
+        if (manual || (allowAutoReload && !alreadyAutoReloadedForThisBuild && canAutoReloadNow())) {
           await forceCleanUpdateReload(remoteBuildId);
           return;
         }
@@ -260,7 +269,7 @@ export const PWAUpdatePrompt: React.FC = () => {
       }
 
       if (reg.waiting) {
-        if (manual || !isUserEditingForm()) {
+        if (manual || (allowAutoReload && canAutoReloadNow())) {
           await forceCleanUpdateReload(remoteBuildId || undefined);
           return;
         }
@@ -300,7 +309,7 @@ export const PWAUpdatePrompt: React.FC = () => {
         }
 
         if (reg.waiting) {
-          if (manual || !isUserEditingForm()) {
+          if (manual || (allowAutoReload && canAutoReloadNow())) {
             await forceCleanUpdateReload(remoteBuildId || undefined);
             return;
           }
@@ -341,14 +350,14 @@ export const PWAUpdatePrompt: React.FC = () => {
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        void checkForUpdate(false, true);
+        void checkForUpdate(false, true, false);
       }
     };
     const handleFocus = () => {
-      void checkForUpdate(false, false);
+      void checkForUpdate(false, false, false);
     };
     const handlePageShow = (event: PageTransitionEvent) => {
-      void checkForUpdate(false, Boolean(event.persisted));
+      void checkForUpdate(false, Boolean(event.persisted), false);
     };
     const handleOnline = () => {
       void checkForUpdate(false, true);
