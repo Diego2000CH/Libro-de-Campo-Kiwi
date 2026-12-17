@@ -63,6 +63,7 @@ import {
 } from '../utils/evapotranspiracion';
 import { TablaTelemetriaClimaticaPanel } from './TablaTelemetriaClimaticaPanel';
 import { VentanaPulverizacionPanel } from './VentanaPulverizacionPanel';
+import { ComparadorLluviaAnualPanel } from './ComparadorLluviaAnualPanel';
 
 interface ClimaViewProps {
   clima: ClimaCondiciones;
@@ -199,6 +200,13 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
   const [pronostico7Dias, setPronostico7Dias] = useState<DiaPronostico[]>([]);
   const [hourlyPulv, setHourlyPulv] = useState<HoraVentanaPulverizacion[]>([]);
   const [errorMensaje, setErrorMensaje] = useState<string | null>(null);
+  const [lluviaAnualSummary, setLluviaAnualSummary] = useState<{
+    currentYear: number;
+    totalAnioMm: number;
+    prevYear: number | null;
+    prevYearMismaFechaMm: number | null;
+    promedioMismaFechaMm: number;
+  } | null>(null);
 
   // Modal para edición manual de respaldo
   const [isEditOpen, setIsEditOpen] = useState(false);
@@ -488,7 +496,12 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
 
   const handleSaveManual = (e: React.FormEvent) => {
     e.preventDefault();
-    onUpdateClima(formData);
+    onUpdateClima({
+      ...formData,
+      ...(clima.lluviaAnualManualPorAnio
+        ? { lluviaAnualManualPorAnio: clima.lluviaAnualManualPorAnio }
+        : {}),
+    });
     setUltimaSincronizacion(`Manual (${new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })})`);
     setIsEditOpen(false);
   };
@@ -936,6 +949,18 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
           <div className="text-[10px] text-stone-400">
             {clima.probabilidadLluvia > 0 ? `Prob. lluvia: ${clima.probabilidadLluvia}%` : 'Sin lluvia prevista'}
           </div>
+          {lluviaAnualSummary && (
+            <div className="text-[10px] text-sky-800 dark:text-sky-300 flex items-center justify-between font-mono pt-1 border-t border-stone-100 dark:border-stone-800">
+              <a href="#comparador-lluvia-anual" className="hover:underline font-bold">
+                Lluvia {lluviaAnualSummary.currentYear}: {lluviaAnualSummary.totalAnioMm.toFixed(0)} mm
+              </a>
+              {lluviaAnualSummary.prevYear !== null && lluviaAnualSummary.prevYearMismaFechaMm !== null && (
+                <span className="text-stone-500 dark:text-stone-400">
+                  vs {lluviaAnualSummary.prevYearMismaFechaMm.toFixed(0)}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Viento y Deriva SAG */}
@@ -1549,6 +1574,22 @@ export const ClimaView: React.FC<ClimaViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* COMPARATIVO INTERANUAL DE LLUVIAS TOTALES (MM) */}
+      <ComparadorLluviaAnualPanel
+        lat={coords.lat}
+        lng={coords.lng}
+        ubicacionNombre={ubicacionNombre}
+        clima={clima}
+        canEdit={canEdit}
+        onUpdateClima={(next) => {
+          setLocalClima(next);
+          if (canEdit) {
+            onUpdateClima(next);
+          }
+        }}
+        onSummaryLoaded={setLluviaAnualSummary}
+      />
 
       {/* TABLA HISTÓRICA DE DÍAS ANTERIORES, TELEMETRÍA HORARIA/DIARIA Y EXPORTACIÓN EXCEL */}
       <TablaTelemetriaClimaticaPanel

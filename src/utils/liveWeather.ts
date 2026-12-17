@@ -176,6 +176,9 @@ export function parseLiveOrchardWeatherResponse(
       Math.max(0, Number(daily.precipitation_sum?.[todayIdx] ?? precipitacionActual ?? 0)).toFixed(1)
     ),
     ...(radiacionSolarWm2 !== undefined ? { radiacionSolarWm2 } : {}),
+    ...(existingClima?.lluviaAnualManualPorAnio
+      ? { lluviaAnualManualPorAnio: existingClima.lluviaAnualManualPorAnio }
+      : {}),
   };
 
   const pronostico7Dias: DiaPronosticoLive[] = [];

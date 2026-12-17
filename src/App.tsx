@@ -343,11 +343,20 @@ export default function App() {
     try {
       const {
         ultimaActualizacion: _u,
-        clima: _c,
+        clima: cRaw,
         activeUserId: _a,
         ...rest
       } = data as Record<string, unknown>;
-      return JSON.stringify(rest);
+      const climaObj = cRaw as ClimaCondiciones | undefined;
+      return JSON.stringify({
+        ...rest,
+        climaConfigDomain: climaObj
+          ? {
+              kcCultivo: climaObj.kcCultivo,
+              lluviaAnualManualPorAnio: climaObj.lluviaAnualManualPorAnio,
+            }
+          : undefined,
+      });
     } catch {
       return '';
     }

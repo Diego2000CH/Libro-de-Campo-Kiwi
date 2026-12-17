@@ -776,6 +776,14 @@ export interface ClimaCondiciones {
   humedadFoliarPct?: number;
   precipitacionDiaMm?: number;
   radiacionSolarWm2?: number;
+  lluviaAnualManualPorAnio?: Record<
+    string,
+    {
+      totalMm: number;
+      fechaCorte?: string;
+      nota?: string;
+    }
+  >;
 }
 
 export interface MuestreoBrotacion {
