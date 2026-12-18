@@ -18,6 +18,8 @@ import {
   getStockMinimoEnUnidadPrincipal,
   getUnidadStockMinimo,
 } from '../utils/alertasHuerto';
+import { sincronizarStockTotalConLotes } from '../utils/fefoInventario';
+import { roundAgroDecimal } from '../utils/numberPrecision';
 
 interface AlertasStockModalProps {
   isOpen: boolean;
@@ -68,12 +70,12 @@ export const AlertasStockModal: React.FC<AlertasStockModalProps> = ({
 
   const handleQuickAdd = (item: InsumoInventario, amount: number) => {
     if (!canModifyItem(item)) return;
-    const nuevoStock = Number(((item.stockActual || 0) + amount).toFixed(2));
+    const nuevoStock = roundAgroDecimal((item.stockActual || 0) + amount, 4);
     const minPrincipal = getStockMinimoEnUnidadPrincipal(item);
+    const synced = sincronizarStockTotalConLotes(item, nuevoStock);
     onUpdateInsumo({
-      ...item,
-      stockActual: nuevoStock,
-      alertaStockOculta: minPrincipal > 0 && nuevoStock > minPrincipal ? false : item.alertaStockOculta,
+      ...synced,
+      alertaStockOculta: minPrincipal > 0 && nuevoStock > minPrincipal ? false : synced.alertaStockOculta,
     });
   };
 

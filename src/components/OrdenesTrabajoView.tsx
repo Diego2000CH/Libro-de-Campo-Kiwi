@@ -106,6 +106,7 @@ interface ProductoMezclaDraft {
   insumoId: string;
   dosisPorHa: number;
   cantidadUsada: number;
+  soloCantidadTotal?: boolean;
   tipoFormulacion?: string;
   instruccionTanque?: string;
 }
@@ -487,16 +488,21 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       primerDisponible.categoriaFito || primerDisponible.tipo
     );
 
-    setProductosMezcla((prev) => [
-      ...prev,
-      {
-        insumoId: primerDisponible.id,
-        dosisPorHa: primerDisponible.categoriaFito === 'coadyuvante' ? 0.5 : 1.0,
-        cantidadUsada: 1,
-        tipoFormulacion: tipoForm,
-        instruccionTanque: getInstruccionDefaultPorFormulacion(tipoForm),
-      },
-    ]);
+    setProductosMezcla((prev) => {
+      const usarExactaPorDefecto =
+        prev.length > 0 && prev.every((m) => Boolean(m.soloCantidadTotal));
+      return [
+        ...prev,
+        {
+          insumoId: primerDisponible.id,
+          dosisPorHa: primerDisponible.categoriaFito === 'coadyuvante' ? 0.5 : 1.0,
+          cantidadUsada: 1,
+          soloCantidadTotal: usarExactaPorDefecto,
+          tipoFormulacion: tipoForm,
+          instruccionTanque: getInstruccionDefaultPorFormulacion(tipoForm),
+        },
+      ];
+    });
   };
 
   const handleRemoveProductoMezcla = (index: number) => {
@@ -507,7 +513,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
   const handleUpdateProductoMezcla = (
     index: number,
     field: keyof ProductoMezclaDraft,
-    value: string | number
+    value: string | number | boolean
   ) => {
     setProductosMezcla((prev) => {
       const copy = [...prev];
@@ -525,6 +531,19 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
         }
       } else if (field === 'tipoFormulacion' && typeof value === 'string') {
         next.instruccionTanque = getInstruccionDefaultPorFormulacion(value);
+      } else if (field === 'cantidadUsada' && !esSinMojamientoNuevo) {
+        next.soloCantidadTotal = true;
+      } else if (field === 'dosisPorHa') {
+        next.soloCantidadTotal = false;
+      } else if (field === 'soloCantidadTotal') {
+        if (value === true) {
+          const currentCalc = roundAgroDecimal(superficieTotalCalculada * (copy[index].dosisPorHa || 0), 4);
+          if (currentCalc > 0 && (!copy[index].soloCantidadTotal || !(copy[index].cantidadUsada > 0))) {
+            next.cantidadUsada = currentCalc;
+          }
+        } else if (value === false && superficieTotalCalculada > 0 && copy[index].cantidadUsada > 0) {
+          next.dosisPorHa = roundAgroDecimal(copy[index].cantidadUsada / superficieTotalCalculada, 4);
+        }
       }
       copy[index] = next;
       return copy;
@@ -554,10 +573,11 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
         };
       });
       return ordenarProductosParaNebulizador(enriched).map(
-        ({ insumoId, dosisPorHa, cantidadUsada, tipoFormulacion, instruccionTanque }) => ({
+        ({ insumoId, dosisPorHa, cantidadUsada, soloCantidadTotal, tipoFormulacion, instruccionTanque }) => ({
           insumoId,
           dosisPorHa,
           cantidadUsada,
+          soloCantidadTotal,
           tipoFormulacion,
           instruccionTanque,
         })
@@ -597,6 +617,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
         insumoId: p0?.id || '',
         dosisPorHa: 1.0,
         cantidadUsada: 1,
+        soloCantidadTotal: false,
         tipoFormulacion: form0,
         instruccionTanque: form0 ? getInstruccionDefaultPorFormulacion(form0) : '',
       },
@@ -646,6 +667,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
         insumoId: p0?.id || '',
         dosisPorHa: 1.0,
         cantidadUsada: 1,
+        soloCantidadTotal: false,
         tipoFormulacion: form0,
         instruccionTanque: form0 ? getInstruccionDefaultPorFormulacion(form0) : '',
       },
@@ -738,7 +760,8 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
       : undefined;
 
     for (const item of productosMezcla) {
-      if (esSinMojamientoNuevo) {
+      const usarExacta = esSinMojamientoNuevo || Boolean(item.soloCantidadTotal);
+      if (usarExacta) {
         if (!Number.isFinite(item.cantidadUsada) || item.cantidadUsada <= 0) {
           setFormError('Todas las cantidades usadas de producto deben ser mayores a 0.');
           return;
@@ -751,9 +774,11 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
 
     const productosOrden: ProductoItemOrden[] = productosMezcla
       .map((item, idx) => {
-        const ins = productosFitoDisponibles.find((i) => i.id === item.insumoId);
+        const resolvedId = item.insumoId || productosFitoDisponibles[0]?.id || '';
+        const ins = productosFitoDisponibles.find((i) => i.id === resolvedId);
         if (!ins) return null;
-        const totalReq = esSinMojamientoNuevo
+        const usarExacta = esSinMojamientoNuevo || Boolean(item.soloCantidadTotal);
+        const totalReq = usarExacta
           ? roundAgroDecimal(item.cantidadUsada, 4)
           : roundAgroDecimal(superficieTotalCalculada * item.dosisPorHa, 4);
         const ingFinal =
@@ -773,6 +798,11 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
         const tipoForm =
           item.tipoFormulacion ||
           inferTipoFormulacion(ins.nombreComercial, ingFinal, ins.categoriaFito || ins.tipo);
+        const dosisGuardada = esSinMojamientoNuevo
+          ? 0
+          : item.soloCantidadTotal
+          ? (superficieTotalCalculada > 0 ? roundAgroDecimal(totalReq / superficieTotalCalculada, 4) : 0)
+          : roundAgroDecimal(Number(item.dosisPorHa) || 0, 4);
         return {
           insumoId: ins.id,
           nombreInsumo: ins.nombreComercial,
@@ -784,9 +814,9 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
           instruccionTanque: esSinMojamientoNuevo
             ? undefined
             : item.instruccionTanque?.trim() || getInstruccionDefaultPorFormulacion(tipoForm),
-          dosisPorHa: esSinMojamientoNuevo ? 0 : Number(item.dosisPorHa),
+          dosisPorHa: dosisGuardada,
           totalProductoRequerido: totalReq,
-          soloCantidadTotal: esSinMojamientoNuevo || undefined,
+          soloCantidadTotal: usarExacta || undefined,
           unidad: ins.unidad || 'kg',
           carenciaDias: ins.periodoCarenciaDias || 0,
           tiempoReingresoHoras: ins.tiempoReingresoHoras || 0,
@@ -1148,21 +1178,57 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
     };
 
     if (
+      normalizedOrden.tipoOrden === 'entrega_material_riego' &&
+      normalizedOrden.productos &&
+      normalizedOrden.productos.length > 0
+    ) {
+      const matsNorm = normalizedOrden.productos.map((p, idx) => {
+        const qty = Math.max(0, roundAgroDecimal(Number(p.totalProductoRequerido) || 0, 4));
+        return {
+          ...p,
+          ordenMezcla: idx + 1,
+          dosisPorHa: qty,
+          totalProductoRequerido: qty,
+          soloCantidadTotal: true,
+        };
+      });
+      normalizedOrden = {
+        ...normalizedOrden,
+        productos: matsNorm,
+        insumoId: matsNorm[0].insumoId,
+        nombreInsumo: matsNorm
+          .map((p) => `${p.nombreInsumo} (${p.totalProductoRequerido} ${p.unidad})`)
+          .join(' + '),
+        totalProductoRequerido: matsNorm[0].totalProductoRequerido,
+        dosisPorHa: matsNorm[0].totalProductoRequerido,
+        unidad: matsNorm[0].unidad,
+      };
+    } else if (
       normalizedOrden.tipoOrden !== 'entrega_material_riego' &&
       normalizedOrden.productos &&
       normalizedOrden.productos.length > 0
     ) {
-      const prodsNorm = normalizedOrden.productos.map((p, idx) => ({
-        ...p,
-        ordenMezcla: idx + 1,
-        dosisPorHa: sinMoj ? 0 : p.dosisPorHa,
-        soloCantidadTotal: sinMoj || undefined,
-      }));
+      const prodsNorm = normalizedOrden.productos.map((p, idx) => {
+        const qty = Math.max(0, roundAgroDecimal(Number(p.totalProductoRequerido) || 0, 4));
+        const isExact = sinMoj || Boolean(p.soloCantidadTotal);
+        return {
+          ...p,
+          ordenMezcla: idx + 1,
+          totalProductoRequerido: qty,
+          dosisPorHa: sinMoj
+            ? 0
+            : roundAgroDecimal(Number(p.dosisPorHa) || 0, 4),
+          soloCantidadTotal: isExact || undefined,
+        };
+      });
       normalizedOrden = {
         ...normalizedOrden,
         productos: prodsNorm,
+        insumoId: prodsNorm[0].insumoId,
+        nombreInsumo: prodsNorm.map((p) => p.nombreInsumo).join(' + '),
         totalProductoRequerido: prodsNorm[0].totalProductoRequerido,
         dosisPorHa: sinMoj ? 0 : prodsNorm[0].dosisPorHa,
+        unidad: prodsNorm[0].unidad,
         ...(sinMoj ? { volumenCaldoLHa: 0, totalAguaAplicadaL: 0 } : {}),
       };
     }
@@ -1760,7 +1826,20 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                                   </td>
                                   {!sinMojamiento && (
                                     <td className="p-2.5 text-right font-bold text-stone-800 dark:text-stone-200 font-mono tabular-nums">
-                                      {prod.dosisPorHa} {prod.unidad}/ha
+                                      {prod.soloCantidadTotal ? (
+                                        <div>
+                                          <span className="text-[10px] font-bold text-purple-800 dark:text-purple-300 uppercase">
+                                            Cant. fija
+                                          </span>
+                                          {prod.dosisPorHa > 0 && (
+                                            <div className="text-[10px] font-normal text-stone-500">
+                                              (~{prod.dosisPorHa} {prod.unidad}/ha)
+                                            </div>
+                                          )}
+                                        </div>
+                                      ) : (
+                                        `${prod.dosisPorHa} ${prod.unidad}/ha`
+                                      )}
                                     </td>
                                   )}
                                   {!sinMojamiento && (
@@ -2914,12 +2993,56 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                     </label>
                     <p className="text-[11px] text-stone-500 dark:text-stone-400">
                       {esSinMojamientoNuevo
-                        ? 'Indica solo la cantidad total de cada producto a retirar de Bodega Fitosanitaria.'
-                        : 'El orden numérico (1°, 2°, 3°...) define exactamente cómo se agregan al estanque. Puedes subir/bajar o auto-ordenar según formulación.'}
+                        ? 'Se descontará de Bodega exactamente la cantidad total que escribas en cada producto.'
+                        : 'Puedes calcular por Dosis/Ha o fijar una Cantidad Exacta de Bodega (ni el hectariaje ni el estanque alteran una cantidad fija).'}
                     </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {!esSinMojamientoNuevo && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const allExact = productosMezcla.every((m) => Boolean(m.soloCantidadTotal));
+                          setProductosMezcla((prev) =>
+                            prev.map((m) => {
+                              if (!allExact) {
+                                const calc = roundAgroDecimal(superficieTotalCalculada * (m.dosisPorHa || 0), 4);
+                                return {
+                                  ...m,
+                                  soloCantidadTotal: true,
+                                  cantidadUsada:
+                                    m.soloCantidadTotal && m.cantidadUsada > 0
+                                      ? m.cantidadUsada
+                                      : calc > 0
+                                      ? calc
+                                      : m.cantidadUsada || 1,
+                                };
+                              }
+                              return {
+                                ...m,
+                                soloCantidadTotal: false,
+                                dosisPorHa:
+                                  superficieTotalCalculada > 0 && m.cantidadUsada > 0
+                                    ? roundAgroDecimal(m.cantidadUsada / superficieTotalCalculada, 4)
+                                    : m.dosisPorHa,
+                              };
+                            })
+                          );
+                        }}
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                          productosMezcla.every((m) => Boolean(m.soloCantidadTotal))
+                            ? 'bg-purple-800 text-white border-purple-800'
+                            : 'bg-white dark:bg-stone-900 text-purple-900 dark:text-purple-200 border-purple-300 dark:border-purple-700 hover:bg-purple-50 dark:hover:bg-purple-950/50'
+                        }`}
+                        title="Descontar exactamente la cantidad emitida sin recalcular por hectáreas"
+                      >
+                        {productosMezcla.every((m) => Boolean(m.soloCantidadTotal))
+                          ? '✓ Usando Cantidades Exactas'
+                          : 'Ingresar Cantidades Exactas'}
+                      </button>
+                    )}
+
                     {!esSinMojamientoNuevo && productosMezcla.length > 1 && (
                       <button
                         type="button"
@@ -2947,7 +3070,8 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                   {productosMezcla.map((item, index) => {
                     const insumoSeleccionado =
                       productosFitoDisponibles.find((i) => i.id === item.insumoId) || productosFitoDisponibles[0];
-                    const totalReq = esSinMojamientoNuevo
+                    const usarCantidadExactaRow = esSinMojamientoNuevo || Boolean(item.soloCantidadTotal);
+                    const totalReq = usarCantidadExactaRow
                       ? roundAgroDecimal(item.cantidadUsada, 4)
                       : roundAgroDecimal(superficieTotalCalculada * item.dosisPorHa, 4);
                     const totalAguaDraftL = esSinMojamientoNuevo
@@ -3007,7 +3131,7 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                                   Producto Fitosanitario / Fertilizante:
                                 </label>
                                 <select
-                                  value={item.insumoId}
+                                  value={item.insumoId || insumoSeleccionado?.id || ''}
                                   onChange={(e) => handleUpdateProductoMezcla(index, 'insumoId', e.target.value)}
                                   className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-xs dark:text-stone-100"
                                 >
@@ -3037,12 +3161,29 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                               </div>
 
                               <div>
-                                <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase mb-0.5">
-                                  {esSinMojamientoNuevo
-                                    ? `Cantidad Usada (${insumoSeleccionado?.unidad || 'kg'}):`
-                                    : `Dosis / Ha (${insumoSeleccionado?.unidad || 'kg'}/ha):`}
-                                </label>
-                                {esSinMojamientoNuevo ? (
+                                <div className="flex items-center justify-between gap-1 mb-0.5">
+                                  <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase">
+                                    {usarCantidadExactaRow
+                                      ? `Total Bodega (${insumoSeleccionado?.unidad || 'kg'}):`
+                                      : `Dosis / Ha (${insumoSeleccionado?.unidad || 'kg'}/ha):`}
+                                  </label>
+                                  {!esSinMojamientoNuevo && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleUpdateProductoMezcla(
+                                          index,
+                                          'soloCantidadTotal',
+                                          !item.soloCantidadTotal
+                                        )
+                                      }
+                                      className="text-[10px] font-bold text-purple-700 dark:text-purple-300 hover:underline cursor-pointer"
+                                    >
+                                      {usarCantidadExactaRow ? 'Usar Dosis/Ha' : 'Cantidad Exacta'}
+                                    </button>
+                                  )}
+                                </div>
+                                {usarCantidadExactaRow ? (
                                   <NumericInput
                                     step="any"
                                     min="0.0001"
@@ -3060,6 +3201,11 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold text-xs dark:text-stone-100"
                                     required
                                   />
+                                )}
+                                {!esSinMojamientoNuevo && usarCantidadExactaRow && (
+                                  <span className="text-[10px] text-purple-700 dark:text-purple-300 font-semibold block mt-0.5">
+                                    Fijo en Bodega · no cambia por ha ni estanque
+                                  </span>
                                 )}
                               </div>
                             </div>
@@ -3883,6 +4029,46 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                   </div>
                 </div>
 
+                {editingOrden.productos && editingOrden.productos.length > 0 && (
+                  <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-800 space-y-2">
+                    <span className="font-bold text-stone-800 dark:text-stone-200 text-[11px] uppercase block">
+                      Materiales y Cantidades Entregadas (ajusta Bodega al guardar):
+                    </span>
+                    <div className="space-y-1.5">
+                      {editingOrden.productos.map((mat, idx) => (
+                        <div
+                          key={`${mat.insumoId || 'mat'}-${idx}`}
+                          className="p-2 bg-white dark:bg-stone-900 rounded-lg border border-stone-200 dark:border-stone-700 flex items-center justify-between gap-2"
+                        >
+                          <span className="font-bold text-stone-900 dark:text-stone-100 text-[11px] truncate">
+                            {mat.nombreInsumo}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <NumericInput
+                              step="any"
+                              min="0.0001"
+                              value={mat.totalProductoRequerido}
+                              onChangeNumber={(val) => {
+                                const copy = [...(editingOrden.productos || [])];
+                                copy[idx] = {
+                                  ...copy[idx],
+                                  totalProductoRequerido: roundAgroDecimal(val, 4),
+                                  dosisPorHa: roundAgroDecimal(val, 4),
+                                };
+                                setEditingOrden({ ...editingOrden, productos: copy });
+                              }}
+                              className="w-24 p-1 bg-stone-50 dark:bg-stone-800 border border-blue-400 dark:border-blue-600 rounded text-right font-mono font-bold text-xs dark:text-stone-100"
+                            />
+                            <span className="text-[11px] font-bold text-stone-500 dark:text-stone-400">
+                              {mat.unidad}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Estado de la Entrega:</label>
                   <select
@@ -4203,57 +4389,80 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
 
                 {editingOrden.productos && editingOrden.productos.length > 0 && (
                   <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-800 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-stone-800 dark:text-stone-200 text-[11px] uppercase">
-                        {editSinMojamiento ? 'Cantidades Usadas por Producto:' : 'Orden de Mezcla en Nebulizador:'}
-                      </span>
-                      {!editSinMojamiento && editingOrden.productos.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setEditingOrden({
-                              ...editingOrden,
-                              productos: ordenarProductosParaNebulizador(editingOrden.productos || []),
-                            })
-                          }
-                          className="px-2 py-1 rounded-lg bg-purple-100 dark:bg-purple-950/60 text-purple-900 dark:text-purple-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
-                        >
-                          <Sparkles className="w-3 h-3" />
-                          Orden Auto
-                        </button>
-                      )}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-bold text-stone-800 dark:text-stone-200 text-[11px] uppercase block">
+                          {editSinMojamiento
+                            ? 'Cantidades Exactas Usadas por Producto:'
+                            : 'Productos, Cantidades Bodega y Orden de Mezcla:'}
+                        </span>
+                        <span className="text-[10px] text-stone-500 dark:text-stone-400">
+                          Al guardar, Bodega descuenta exactamente el valor de Total Bodega (revirtiendo el descuento previo).
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {!editSinMojamiento && editingOrden.productos.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingOrden({
+                                ...editingOrden,
+                                productos: ordenarProductosParaNebulizador(editingOrden.productos || []),
+                              })
+                            }
+                            className="px-2 py-1 rounded-lg bg-purple-100 dark:bg-purple-950/60 text-purple-900 dark:text-purple-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Sparkles className="w-3 h-3" />
+                            Orden Auto
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="space-y-1.5">
+                    <div className="space-y-2">
                       {editingOrden.productos.map((prod, idx) => (
                         <div
                           key={`${prod.insumoId}-${idx}`}
-                          className="p-2 bg-white dark:bg-stone-900 rounded-lg border border-stone-200 dark:border-stone-700 space-y-1.5"
+                          className="p-2.5 bg-white dark:bg-stone-900 rounded-lg border border-stone-200 dark:border-stone-700 space-y-2"
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-stone-900 dark:text-stone-100 text-[11px]">
-                              <span className="inline-block w-5 text-purple-800 dark:text-purple-300 font-mono">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 flex-1 min-w-[180px]">
+                              <span className="inline-block w-5 text-purple-800 dark:text-purple-300 font-mono font-bold text-[11px] shrink-0">
                                 {idx + 1}°
                               </span>
-                              {prod.nombreInsumo}
-                            </span>
-                            {editSinMojamiento ? (
-                              <div className="flex items-center gap-1.5">
-                                <NumericInput
-                                  step="any"
-                                  min="0.0001"
-                                  value={prod.totalProductoRequerido}
-                                  onChangeNumber={(val) => {
-                                    const copy = [...(editingOrden.productos || [])];
-                                    copy[idx] = { ...copy[idx], totalProductoRequerido: val, dosisPorHa: 0 };
-                                    setEditingOrden({ ...editingOrden, productos: copy });
-                                  }}
-                                  className="w-24 p-1 bg-stone-50 dark:bg-stone-800 border border-purple-400 dark:border-purple-600 rounded text-right font-mono font-bold text-xs dark:text-stone-100"
-                                />
-                                <span className="text-[11px] font-bold text-stone-500 dark:text-stone-400">
-                                  {prod.unidad}
-                                </span>
-                              </div>
-                            ) : (
+                              <select
+                                value={prod.insumoId}
+                                onChange={(e) => {
+                                  const ins = productosFitoDisponibles.find((f) => f.id === e.target.value);
+                                  if (!ins) return;
+                                  const copy = [...(editingOrden.productos || [])];
+                                  copy[idx] = {
+                                    ...copy[idx],
+                                    insumoId: ins.id,
+                                    nombreInsumo: ins.nombreComercial,
+                                    categoria: ins.categoriaFito || ins.tipo,
+                                    ingredienteActivoOComposicion:
+                                      ins.composicionFertilizante || ins.ingredienteActivo || ins.especificacionTecnica || '',
+                                    numeroRegistroSAG: ins.numeroRegistroSAG || 'SAG',
+                                    unidad: ins.unidad || copy[idx].unidad,
+                                    carenciaDias: ins.periodoCarenciaDias || 0,
+                                    tiempoReingresoHoras: ins.tiempoReingresoHoras || 0,
+                                  };
+                                  setEditingOrden({ ...editingOrden, productos: copy });
+                                }}
+                                className="flex-1 p-1.5 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded font-bold text-[11px] dark:text-stone-100"
+                              >
+                                {!productosFitoDisponibles.some((f) => f.id === prod.insumoId) && (
+                                  <option value={prod.insumoId}>{prod.nombreInsumo}</option>
+                                )}
+                                {productosFitoDisponibles.map((f) => (
+                                  <option key={f.id} value={f.id}>
+                                    {f.nombreComercial} (Stock: {f.stockActual} {f.unidad})
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            {!editSinMojamiento && (
                               <div className="flex items-center gap-1">
                                 <button
                                   type="button"
@@ -4290,6 +4499,65 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                               </div>
                             )}
                           </div>
+
+                          <div className={`grid grid-cols-1 ${editSinMojamiento ? 'sm:grid-cols-1' : 'sm:grid-cols-2'} gap-2`}>
+                            {!editSinMojamiento && (
+                              <div>
+                                <label className="block text-[10px] font-bold text-stone-500 dark:text-stone-400 uppercase mb-0.5">
+                                  Dosis / Ha ({prod.unidad}/ha):
+                                </label>
+                                <NumericInput
+                                  step="any"
+                                  min="0"
+                                  value={prod.dosisPorHa}
+                                  onChangeNumber={(val) => {
+                                    const copy = [...(editingOrden.productos || [])];
+                                    const sup = editingOrden.superficieTotalHa || 0;
+                                    const nuevoTotal =
+                                      sup > 0 ? roundAgroDecimal(sup * val, 4) : copy[idx].totalProductoRequerido;
+                                    copy[idx] = {
+                                      ...copy[idx],
+                                      dosisPorHa: roundAgroDecimal(val, 4),
+                                      totalProductoRequerido: nuevoTotal,
+                                      soloCantidadTotal: undefined,
+                                    };
+                                    setEditingOrden({ ...editingOrden, productos: copy });
+                                  }}
+                                  className="w-full p-1.5 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded font-mono font-bold text-xs dark:text-stone-100"
+                                />
+                              </div>
+                            )}
+
+                            <div>
+                              <label className="block text-[10px] font-bold text-purple-900 dark:text-purple-300 uppercase mb-0.5">
+                                Total Exacto a Descontar de Bodega ({prod.unidad}):
+                              </label>
+                              <NumericInput
+                                step="any"
+                                min="0.0001"
+                                value={prod.totalProductoRequerido}
+                                onChangeNumber={(val) => {
+                                  const copy = [...(editingOrden.productos || [])];
+                                  const cleanTotal = roundAgroDecimal(val, 4);
+                                  const sup = editingOrden.superficieTotalHa || 0;
+                                  copy[idx] = {
+                                    ...copy[idx],
+                                    totalProductoRequerido: cleanTotal,
+                                    soloCantidadTotal: true,
+                                    dosisPorHa:
+                                      editSinMojamiento
+                                        ? 0
+                                        : sup > 0
+                                        ? roundAgroDecimal(cleanTotal / sup, 4)
+                                        : 0,
+                                  };
+                                  setEditingOrden({ ...editingOrden, productos: copy });
+                                }}
+                                className="w-full p-1.5 bg-purple-50/60 dark:bg-purple-950/40 border border-purple-400 dark:border-purple-600 rounded font-mono font-black text-xs text-purple-950 dark:text-purple-100"
+                              />
+                            </div>
+                          </div>
+
                           {!editSinMojamiento && (
                             <input
                               type="text"
@@ -4675,7 +4943,11 @@ export const OrdenesTrabajoView: React.FC<OrdenesTrabajoViewProps> = ({
                           </td>
                           {!sinMojPrint && (
                             <td className="border border-stone-300 p-2 text-right font-mono">
-                              {p.dosisPorHa} {p.unidad}/ha
+                              {p.soloCantidadTotal
+                                ? p.dosisPorHa > 0
+                                  ? `Cant. fija (~${p.dosisPorHa} ${p.unidad}/ha)`
+                                  : 'Cant. fija'
+                                : `${p.dosisPorHa} ${p.unidad}/ha`}
                             </td>
                           )}
                           {!sinMojPrint && (

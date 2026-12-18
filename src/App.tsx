@@ -117,9 +117,13 @@ import {
   savePendingSyncQueue,
 } from './utils/offlineSyncMerge';
 import {
+  actualizarOrdenEnInventario,
   aplicarDeduccionFefoInventario,
+  aplicarOrdenAInventario,
   construirPlanesDeduccionFefo,
   revertirDeduccionFefoInventario,
+  revertirOrdenEnInventario,
+  sincronizarStockTotalConLotes,
 } from './utils/fefoInventario';
 import { 
   ExplotacionAgricola, 
@@ -2246,125 +2250,18 @@ export default function App() {
     }
   }, [currentUser, usuarios]);
 
-  // Manejo de Órdenes (Fitosanitarias y Entregas Bodega Riego/Materiales) con DESCUENTO AUTOMÁTICO FEFO DE BODEGA
+  // Manejo de Órdenes (Fitosanitarias y Entregas Bodega Riego/Materiales) con DESCUENTO AUTOMÁTICO EXACTO Y FEFO DE BODEGA
   const handleAddOrden = (nuevaOrden: OrdenTrabajoFitosanitaria) => {
-    const reqs: Array<{ insumoId: string; cantidad: number }> = [];
-
-    if (nuevaOrden.productos && nuevaOrden.productos.length > 0) {
-      for (const prod of nuevaOrden.productos) {
-        if (prod.insumoId && prod.totalProductoRequerido > 0) {
-          reqs.push({
-            insumoId: prod.insumoId,
-            cantidad: roundAgroDecimal(prod.totalProductoRequerido, 4),
-          });
-        }
-      }
-    } else if (nuevaOrden.insumoId && nuevaOrden.totalProductoRequerido > 0) {
-      reqs.push({
-        insumoId: nuevaOrden.insumoId,
-        cantidad: roundAgroDecimal(nuevaOrden.totalProductoRequerido, 4),
-      });
-    }
-
-    let lotesAplicados =
-      nuevaOrden.lotesConsumidos && nuevaOrden.lotesConsumidos.length > 0
-        ? nuevaOrden.lotesConsumidos
-        : undefined;
-
-    if (!lotesAplicados && reqs.length > 0) {
-      const plan = construirPlanesDeduccionFefo(inventario, reqs);
-      if (plan.lotesConsumidosTotales.length > 0) {
-        lotesAplicados = plan.lotesConsumidosTotales;
-      }
-    }
-
-    if (lotesAplicados && lotesAplicados.length > 0) {
-      const refs = lotesAplicados;
-      setInventario((prev) => aplicarDeduccionFefoInventario(prev, refs));
-    } else if (reqs.length > 0) {
-      const cantidadesPorInsumo = new Map<string, number>();
-      for (const r of reqs) {
-        cantidadesPorInsumo.set(
-          r.insumoId,
-          roundAgroDecimal((cantidadesPorInsumo.get(r.insumoId) || 0) + r.cantidad, 4)
-        );
-      }
-      setInventario((prev) =>
-        prev.map((item) => {
-          const cantidad = cantidadesPorInsumo.get(item.id);
-          if (cantidad && cantidad > 0) {
-            const nuevoStock = Math.max(0, roundAgroDecimal(item.stockActual - cantidad, 4));
-            return {
-              ...item,
-              stockActual: nuevoStock,
-              consumoHistoricoAcumulado: roundAgroDecimal((item.consumoHistoricoAcumulado || 0) + cantidad, 4)
-            };
-          }
-          return item;
-        })
-      );
-    }
-
-    const tieneDescuento = reqs.length > 0 || Boolean(lotesAplicados && lotesAplicados.length > 0);
-    const ordenConDescuento: OrdenTrabajoFitosanitaria = {
-      ...nuevaOrden,
-      descontadoInventario: tieneDescuento,
-      fechaDescuentoBodega: tieneDescuento ? new Date().toISOString().split('T')[0] : undefined,
-      lotesConsumidos: lotesAplicados,
-    };
-
-    setOrdenesTrabajo((prev) => [ordenConDescuento, ...prev]);
+    const hoyIso = new Date().toISOString().split('T')[0];
+    const preview = aplicarOrdenAInventario(inventario, nuevaOrden, hoyIso);
+    setInventario((prev) => aplicarOrdenAInventario(prev, nuevaOrden, hoyIso).inventario);
+    setOrdenesTrabajo((prev) => [preview.ordenActualizada, ...prev]);
   };
 
   const handleDeleteOrden = (id: string) => {
     const target = ordenesTrabajo.find((o) => o.id === id);
     if (target && target.descontadoInventario) {
-      if (target.lotesConsumidos && target.lotesConsumidos.length > 0) {
-        const refs = target.lotesConsumidos;
-        setInventario((prev) => revertirDeduccionFefoInventario(prev, refs));
-      } else {
-        const cantidadesAReponer = new Map<string, number>();
-        if (target.productos && target.productos.length > 0) {
-          for (const prod of target.productos) {
-            if (prod.insumoId && prod.totalProductoRequerido > 0) {
-              cantidadesAReponer.set(
-                prod.insumoId,
-                roundAgroDecimal((cantidadesAReponer.get(prod.insumoId) || 0) + prod.totalProductoRequerido, 4)
-              );
-            }
-          }
-        } else if (target.insumoId && target.totalProductoRequerido > 0) {
-          cantidadesAReponer.set(
-            target.insumoId,
-            roundAgroDecimal(target.totalProductoRequerido, 4)
-          );
-        }
-
-        if (cantidadesAReponer.size > 0) {
-          setInventario((prev) =>
-            prev.map((item) => {
-              const restoreAmount = cantidadesAReponer.get(item.id);
-              if (restoreAmount && restoreAmount > 0) {
-                const nuevoStock = roundAgroDecimal(item.stockActual + restoreAmount, 4);
-                return {
-                  ...item,
-                  stockActual: nuevoStock,
-                  alertaStockOculta:
-                    getStockMinimoEnUnidadPrincipal(item) > 0 &&
-                    nuevoStock > getStockMinimoEnUnidadPrincipal(item)
-                      ? false
-                      : item.alertaStockOculta,
-                  consumoHistoricoAcumulado: Math.max(
-                    0,
-                    roundAgroDecimal((item.consumoHistoricoAcumulado || 0) - restoreAmount, 4)
-                  )
-                };
-              }
-              return item;
-            })
-          );
-        }
-      }
+      setInventario((prev) => revertirOrdenEnInventario(prev, target));
     }
     setOrdenesTrabajo((prev) => prev.filter((o) => o.id !== id));
   };
@@ -2375,59 +2272,15 @@ export default function App() {
       return;
     }
     const prevOrden = ordenesTrabajo.find((o) => o.id === ordenActualizada.id);
-    let ordenFinal = ordenActualizada;
+    const hoyIso = new Date().toISOString().split('T')[0];
+    const preview = actualizarOrdenEnInventario(inventario, prevOrden, ordenActualizada, hoyIso);
 
-    // Si se cancela mediante edición una orden que ya había descontado Bodega, reponer los lotes FEFO consumidos
-    if (prevOrden && prevOrden.descontadoInventario && ordenActualizada.estado === 'cancelada') {
-      if (prevOrden.lotesConsumidos && prevOrden.lotesConsumidos.length > 0) {
-        const refs = prevOrden.lotesConsumidos;
-        setInventario((prev) => revertirDeduccionFefoInventario(prev, refs));
-      } else {
-        const cantidadesAReponer = new Map<string, number>();
-        if (prevOrden.productos && prevOrden.productos.length > 0) {
-          for (const prod of prevOrden.productos) {
-            if (prod.insumoId && prod.totalProductoRequerido > 0) {
-              cantidadesAReponer.set(
-                prod.insumoId,
-                roundAgroDecimal((cantidadesAReponer.get(prod.insumoId) || 0) + prod.totalProductoRequerido, 4)
-              );
-            }
-          }
-        } else if (prevOrden.insumoId && prevOrden.totalProductoRequerido > 0) {
-          cantidadesAReponer.set(
-            prevOrden.insumoId,
-            roundAgroDecimal(prevOrden.totalProductoRequerido, 4)
-          );
-        }
-        if (cantidadesAReponer.size > 0) {
-          setInventario((prev) =>
-            prev.map((item) => {
-              const restoreAmount = cantidadesAReponer.get(item.id);
-              if (restoreAmount && restoreAmount > 0) {
-                const nuevoStock = roundAgroDecimal(item.stockActual + restoreAmount, 4);
-                return {
-                  ...item,
-                  stockActual: nuevoStock,
-                  consumoHistoricoAcumulado: Math.max(
-                    0,
-                    roundAgroDecimal((item.consumoHistoricoAcumulado || 0) - restoreAmount, 4)
-                  ),
-                };
-              }
-              return item;
-            })
-          );
-        }
-      }
-      ordenFinal = {
-        ...ordenActualizada,
-        descontadoInventario: false,
-        fechaDescuentoBodega: undefined,
-        lotesConsumidos: undefined,
-      };
-    }
-
-    setOrdenesTrabajo((prev) => prev.map((o) => (o.id === ordenFinal.id ? ordenFinal : o)));
+    setInventario((prev) =>
+      actualizarOrdenEnInventario(prev, prevOrden, ordenActualizada, hoyIso).inventario
+    );
+    setOrdenesTrabajo((prev) =>
+      prev.map((o) => (o.id === preview.ordenActualizada.id ? preview.ordenActualizada : o))
+    );
   };
 
   const handleOpenNewLabor = () => {
@@ -2486,12 +2339,11 @@ export default function App() {
         if (existingLabor.lotesConsumidos && existingLabor.lotesConsumidos.length > 0) {
           invPreview = revertirDeduccionFefoInventario(invPreview, existingLabor.lotesConsumidos);
         } else if (existingLabor.insumoId && existingLabor.totalInsumoUtilizado) {
-          const restoreAmt = Number(existingLabor.totalInsumoUtilizado);
+          const restoreAmt = roundAgroDecimal(Number(existingLabor.totalInsumoUtilizado) || 0, 4);
           invPreview = invPreview.map((item) =>
             item.id === existingLabor.insumoId
               ? {
-                  ...item,
-                  stockActual: roundAgroDecimal(item.stockActual + restoreAmt, 4),
+                  ...sincronizarStockTotalConLotes(item, roundAgroDecimal(item.stockActual + restoreAmt, 4)),
                   consumoHistoricoAcumulado: Math.max(
                     0,
                     roundAgroDecimal((item.consumoHistoricoAcumulado || 0) - restoreAmt, 4)
@@ -2503,7 +2355,7 @@ export default function App() {
       }
 
       if (laborToSave.insumoId && laborToSave.totalInsumoUtilizado) {
-        const cantidad = Number(laborToSave.totalInsumoUtilizado);
+        const cantidad = roundAgroDecimal(Number(laborToSave.totalInsumoUtilizado) || 0, 4);
         const refsToDeduct =
           laborToSave.lotesConsumidos && laborToSave.lotesConsumidos.length > 0
             ? laborToSave.lotesConsumidos
@@ -2524,12 +2376,11 @@ export default function App() {
           if (existingLabor.lotesConsumidos && existingLabor.lotesConsumidos.length > 0) {
             next = revertirDeduccionFefoInventario(next, existingLabor.lotesConsumidos);
           } else if (existingLabor.insumoId && existingLabor.totalInsumoUtilizado) {
-            const restoreAmt = Number(existingLabor.totalInsumoUtilizado);
+            const restoreAmt = roundAgroDecimal(Number(existingLabor.totalInsumoUtilizado) || 0, 4);
             next = next.map((item) =>
               item.id === existingLabor.insumoId
                 ? {
-                    ...item,
-                    stockActual: roundAgroDecimal(item.stockActual + restoreAmt, 4),
+                    ...sincronizarStockTotalConLotes(item, roundAgroDecimal(item.stockActual + restoreAmt, 4)),
                     consumoHistoricoAcumulado: Math.max(
                       0,
                       roundAgroDecimal((item.consumoHistoricoAcumulado || 0) - restoreAmt, 4)
@@ -2541,7 +2392,7 @@ export default function App() {
         }
 
         if (laborFinalToSave.insumoId && laborFinalToSave.totalInsumoUtilizado) {
-          const cantidad = Number(laborFinalToSave.totalInsumoUtilizado);
+          const cantidad = roundAgroDecimal(Number(laborFinalToSave.totalInsumoUtilizado) || 0, 4);
           const refsToDeduct =
             laborFinalToSave.lotesConsumidos && laborFinalToSave.lotesConsumidos.length > 0
               ? laborFinalToSave.lotesConsumidos
@@ -2553,8 +2404,10 @@ export default function App() {
             next = next.map((item) =>
               item.id === laborFinalToSave.insumoId
                 ? {
-                    ...item,
-                    stockActual: Math.max(0, roundAgroDecimal(item.stockActual - cantidad, 4)),
+                    ...sincronizarStockTotalConLotes(
+                      item,
+                      Math.max(0, roundAgroDecimal(item.stockActual - cantidad, 4))
+                    ),
                     consumoHistoricoAcumulado: roundAgroDecimal(
                       (item.consumoHistoricoAcumulado || 0) + cantidad,
                       4
@@ -2595,14 +2448,19 @@ export default function App() {
         const refs = labor.lotesConsumidos;
         setInventario((prev) => revertirDeduccionFefoInventario(prev, refs));
       } else if (labor.insumoId && labor.totalInsumoUtilizado) {
-        const restoreAmount = Number(labor.totalInsumoUtilizado);
-        setInventario((prev) => 
+        const restoreAmount = roundAgroDecimal(Number(labor.totalInsumoUtilizado) || 0, 4);
+        setInventario((prev) =>
           prev.map((item) => {
             if (item.id === labor.insumoId) {
               return {
-                ...item,
-                stockActual: roundAgroDecimal(item.stockActual + restoreAmount, 4),
-                consumoHistoricoAcumulado: Math.max(0, roundAgroDecimal((item.consumoHistoricoAcumulado || 0) - restoreAmount, 4))
+                ...sincronizarStockTotalConLotes(
+                  item,
+                  roundAgroDecimal(item.stockActual + restoreAmount, 4)
+                ),
+                consumoHistoricoAcumulado: Math.max(
+                  0,
+                  roundAgroDecimal((item.consumoHistoricoAcumulado || 0) - restoreAmount, 4)
+                ),
               };
             }
             return item;
@@ -2754,10 +2612,22 @@ export default function App() {
       return;
     }
     const minPrincipal = getStockMinimoEnUnidadPrincipal(updated);
-    const normalized: InsumoInventario =
-      minPrincipal > 0 && (updated.stockActual || 0) > minPrincipal
-        ? { ...updated, alertaStockOculta: false }
-        : updated;
+    const targetStock = Math.max(0, roundAgroDecimal(Number(updated.stockActual) || 0, 4));
+    let normalized: InsumoInventario = {
+      ...updated,
+      stockActual: targetStock,
+      alertaStockOculta:
+        minPrincipal > 0 && targetStock > minPrincipal ? false : updated.alertaStockOculta,
+    };
+    if (Array.isArray(normalized.lotes) && normalized.lotes.length > 0) {
+      const sumLotes = roundAgroDecimal(
+        normalized.lotes.reduce((s, l) => s + (Number(l.stockActual) || 0), 0),
+        4
+      );
+      if (sumLotes !== targetStock) {
+        normalized = sincronizarStockTotalConLotes(normalized, targetStock);
+      }
+    }
     setInventario((prev) => prev.map((i) => (i.id === normalized.id ? normalized : i)));
   };
 
@@ -3928,18 +3798,21 @@ export default function App() {
             inventario={inventario}
             onDeductInsumoStock={guardTabEdit('monitoreo', (insumoId, cantidad) => {
               if (!insumoId || !Number.isFinite(cantidad) || cantidad <= 0) return;
+              const qtyClean = roundAgroDecimal(cantidad, 4);
               setInventario((prev) => {
-                const plan = construirPlanesDeduccionFefo(prev, [{ insumoId, cantidad }]);
+                const plan = construirPlanesDeduccionFefo(prev, [{ insumoId, cantidad: qtyClean }]);
                 if (plan.lotesConsumidosTotales.length > 0) {
                   return aplicarDeduccionFefoInventario(prev, plan.lotesConsumidosTotales);
                 }
                 return prev.map((item) =>
                   item.id === insumoId
                     ? {
-                        ...item,
-                        stockActual: Math.max(0, roundAgroDecimal(item.stockActual - cantidad, 4)),
+                        ...sincronizarStockTotalConLotes(
+                          item,
+                          Math.max(0, roundAgroDecimal(item.stockActual - qtyClean, 4))
+                        ),
                         consumoHistoricoAcumulado: roundAgroDecimal(
-                          (item.consumoHistoricoAcumulado || 0) + cantidad,
+                          (item.consumoHistoricoAcumulado || 0) + qtyClean,
                           4
                         ),
                       }

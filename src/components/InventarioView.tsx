@@ -44,6 +44,8 @@ import {
   toDayValue,
   toMonthValue,
 } from '../utils/productDates';
+import { sincronizarStockTotalConLotes } from '../utils/fefoInventario';
+import { roundAgroDecimal } from '../utils/numberPrecision';
 
 interface InventarioViewProps {
   inventario: InsumoInventario[];
@@ -480,28 +482,32 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
 
     const sinVenc = Boolean(formData.sinVencimiento) || !formData.fechaVencimiento?.trim();
     const sinElab = Boolean(formData.sinElaboracion) || !formData.fechaElaboracion?.trim();
-    const actualizado: InsumoInventario = {
-      ...editingInsumo,
-      ...formData as InsumoInventario,
-      sinElaboracion: sinElab,
-      fechaElaboracion: sinElab ? undefined : formData.fechaElaboracion?.trim(),
-      sinVencimiento: sinVenc,
-      fechaVencimiento: sinVenc ? undefined : formData.fechaVencimiento?.trim(),
-      stockActual: Number(formData.stockActual) || 0,
-      stockMinimo: Number(formData.stockMinimo) || 0,
-      costoUnitarioCLP: 0,
-      periodoCarenciaDias: Number(formData.periodoCarenciaDias) || 0,
-      tiempoReingresoHoras: Number(formData.tiempoReingresoHoras) || 0,
-      ...(isChemEdit
-        ? {
-            autorizadoKiwi: autorizadoKiwiEdit,
-            estadoAutorizacionKiwi: estadoKiwiEdit,
-            autorizadoKiwiDetalle: kiwiManualOverride
-              ? formData.autorizadoKiwiDetalle
-              : kiwiEvalEdit?.autorizadoKiwiDetalle,
-          }
-        : {}),
-    };
+    const nuevoStockEdit = Math.max(0, roundAgroDecimal(Number(formData.stockActual) || 0, 4));
+    const actualizado: InsumoInventario = sincronizarStockTotalConLotes(
+      {
+        ...editingInsumo,
+        ...formData as InsumoInventario,
+        sinElaboracion: sinElab,
+        fechaElaboracion: sinElab ? undefined : formData.fechaElaboracion?.trim(),
+        sinVencimiento: sinVenc,
+        fechaVencimiento: sinVenc ? undefined : formData.fechaVencimiento?.trim(),
+        stockActual: nuevoStockEdit,
+        stockMinimo: Math.max(0, roundAgroDecimal(Number(formData.stockMinimo) || 0, 4)),
+        costoUnitarioCLP: 0,
+        periodoCarenciaDias: Number(formData.periodoCarenciaDias) || 0,
+        tiempoReingresoHoras: Number(formData.tiempoReingresoHoras) || 0,
+        ...(isChemEdit
+          ? {
+              autorizadoKiwi: autorizadoKiwiEdit,
+              estadoAutorizacionKiwi: estadoKiwiEdit,
+              autorizadoKiwiDetalle: kiwiManualOverride
+                ? formData.autorizadoKiwiDetalle
+                : kiwiEvalEdit?.autorizadoKiwiDetalle,
+            }
+          : {}),
+      },
+      nuevoStockEdit
+    );
 
     onUpdateInsumo(actualizado);
     setIsEditModalOpen(false);
@@ -513,11 +519,14 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
     const item = inventario.find((i) => i.id === insumoId);
     if (!item) return;
 
-    const nuevoStock = Number((item.stockActual + Number(cantidadReponer)).toFixed(2));
+    const nuevoStock = Math.max(
+      0,
+      roundAgroDecimal((Number(item.stockActual) || 0) + (Number(cantidadReponer) || 0), 4)
+    );
+    const synced = sincronizarStockTotalConLotes(item, nuevoStock);
     onUpdateInsumo({
-      ...item,
-      stockActual: nuevoStock,
-      alertaStockOculta: nuevoStock > (item.stockMinimo || 0) ? false : item.alertaStockOculta
+      ...synced,
+      alertaStockOculta: nuevoStock > (item.stockMinimo || 0) ? false : synced.alertaStockOculta,
     });
     setReponiendoId(null);
   };

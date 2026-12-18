@@ -2898,7 +2898,11 @@ export function exportOrdenIndividualPDF(
             .filter(Boolean)
             .join('\n'),
           `${str(p.ingredienteActivoOComposicion, 'N/A')}\n${str(p.numeroRegistroSAG, 'SAG')}`,
-          `${num(p.dosisPorHa, 3)} ${p.unidad}/ha`,
+          p.soloCantidadTotal
+            ? p.dosisPorHa > 0
+              ? `Cant. fija\n(~${num(p.dosisPorHa, 3)} ${p.unidad}/ha)`
+              : 'Cant. fija'
+            : `${num(p.dosisPorHa, 3)} ${p.unidad}/ha`,
           estTxt,
           `${num(p.totalProductoRequerido, 3)} ${p.unidad}`,
           `${p.carenciaDias}d / ${p.tiempoReingresoHoras}h`,

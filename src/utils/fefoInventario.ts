@@ -2,6 +2,8 @@ import {
   InsumoInventario,
   LoteConsumidoRef,
   LoteInsumoBodega,
+  OrdenTrabajoFitosanitaria,
+  ProductoItemOrden,
 } from '../types/campo';
 import { roundAgroDecimal } from './numberPrecision';
 import { getStockMinimoEnUnidadPrincipal } from './alertasHuerto';
@@ -376,6 +378,77 @@ export function sincronizarResumenLotesInsumo(item: InsumoInventario): InsumoInv
   };
 }
 
+/**
+ * Mantiene `item.lotes` estrictamente sincronizado cuando `stockActual` cambia
+ * de manera directa (reposición rápida, edición manual o ajuste de alerta).
+ */
+export function sincronizarStockTotalConLotes(
+  item: InsumoInventario,
+  nuevoStock: number
+): InsumoInventario {
+  const target = Math.max(0, roundAgroDecimal(Number(nuevoStock) || 0, 4));
+  if (!Array.isArray(item.lotes) || item.lotes.length === 0) {
+    return {
+      ...item,
+      stockActual: target,
+      alertaStockOculta:
+        getStockMinimoEnUnidadPrincipal(item) > 0 && target > getStockMinimoEnUnidadPrincipal(item)
+          ? false
+          : item.alertaStockOculta,
+    };
+  }
+
+  const nextLotes = item.lotes.map((l) => ({
+    ...l,
+    stockActual: Math.max(0, roundAgroDecimal(Number(l.stockActual) || 0, 4)),
+  }));
+
+  if (nextLotes.length === 1) {
+    nextLotes[0].stockActual = target;
+    return sincronizarResumenLotesInsumo({
+      ...item,
+      lotes: nextLotes,
+    });
+  }
+
+  const sumActual = roundAgroDecimal(
+    nextLotes.reduce((acc, l) => acc + l.stockActual, 0),
+    4
+  );
+  const delta = roundAgroDecimal(target - sumActual, 4);
+
+  if (delta > 0) {
+    const ordenados = ordenarLotesFefo(nextLotes, item.id);
+    const preferredId = ordenados[0]?.id;
+    const idx = nextLotes.findIndex((l) => l.id === preferredId);
+    const targetIdx = idx >= 0 ? idx : 0;
+    nextLotes[targetIdx].stockActual = roundAgroDecimal(
+      nextLotes[targetIdx].stockActual + delta,
+      4
+    );
+  } else if (delta < 0) {
+    let restante = Math.abs(delta);
+    const ordenados = ordenarLotesFefo(nextLotes, item.id);
+    for (const cand of ordenados) {
+      if (restante <= 0) break;
+      const idx = nextLotes.findIndex((l) => l.id === cand.id);
+      if (idx >= 0 && nextLotes[idx].stockActual > 0) {
+        const deduct = Math.min(nextLotes[idx].stockActual, restante);
+        nextLotes[idx].stockActual = roundAgroDecimal(
+          nextLotes[idx].stockActual - deduct,
+          4
+        );
+        restante = roundAgroDecimal(restante - deduct, 4);
+      }
+    }
+  }
+
+  return sincronizarResumenLotesInsumo({
+    ...item,
+    lotes: nextLotes,
+  });
+}
+
 export function agregarNuevoLoteAInsumo(
   item: InsumoInventario,
   nuevoLote: Omit<LoteInsumoBodega, 'id'> & { id?: string }
@@ -643,4 +716,328 @@ export function formatResumenLotesConsumidos(refs?: LoteConsumidoRef[]): string 
       return `${r.codigoLote}: ${r.cantidad}${vTxt}`;
     })
     .join(' · ');
+}
+
+export interface RequerimientoOrdenItem {
+  productIndex: number;
+  insumoId: string;
+  cantidad: number;
+}
+
+export function extractOrdenRequerimientos(
+  orden: Pick<
+    OrdenTrabajoFitosanitaria,
+    'productos' | 'insumoId' | 'totalProductoRequerido'
+  >
+): RequerimientoOrdenItem[] {
+  const reqs: RequerimientoOrdenItem[] = [];
+  if (orden.productos && orden.productos.length > 0) {
+    orden.productos.forEach((prod, idx) => {
+      const qty = roundAgroDecimal(Number(prod.totalProductoRequerido) || 0, 4);
+      if (prod.insumoId && qty > 0) {
+        reqs.push({
+          productIndex: idx,
+          insumoId: prod.insumoId,
+          cantidad: qty,
+        });
+      }
+    });
+  } else if (orden.insumoId) {
+    const qty = roundAgroDecimal(Number(orden.totalProductoRequerido) || 0, 4);
+    if (qty > 0) {
+      reqs.push({
+        productIndex: 0,
+        insumoId: orden.insumoId,
+        cantidad: qty,
+      });
+    }
+  }
+  return reqs;
+}
+
+function agruparCantidadesPorInsumo(
+  reqs: Array<{ insumoId: string; cantidad: number }>
+): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const r of reqs) {
+    if (!r.insumoId || !(r.cantidad > 0)) continue;
+    map.set(
+      r.insumoId,
+      roundAgroDecimal((map.get(r.insumoId) || 0) + roundAgroDecimal(r.cantidad, 4), 4)
+    );
+  }
+  return map;
+}
+
+export function mismosRequerimientosOrden(
+  a: Pick<OrdenTrabajoFitosanitaria, 'productos' | 'insumoId' | 'totalProductoRequerido'>,
+  b: Pick<OrdenTrabajoFitosanitaria, 'productos' | 'insumoId' | 'totalProductoRequerido'>
+): boolean {
+  const mapA = agruparCantidadesPorInsumo(extractOrdenRequerimientos(a));
+  const mapB = agruparCantidadesPorInsumo(extractOrdenRequerimientos(b));
+  if (mapA.size !== mapB.size) return false;
+  for (const [id, qty] of mapA.entries()) {
+    if (mapB.get(id) !== qty) return false;
+  }
+  return true;
+}
+
+function clearLotesFromProductos(
+  productos?: ProductoItemOrden[]
+): ProductoItemOrden[] | undefined {
+  if (!productos || productos.length === 0) return productos;
+  return productos.map((p) => ({
+    ...p,
+    loteAsignado: undefined,
+    fechaVencimientoLote: undefined,
+    lotesConsumidos: undefined,
+  }));
+}
+
+export function revertirOrdenEnInventario(
+  inventario: InsumoInventario[],
+  orden: OrdenTrabajoFitosanitaria
+): InsumoInventario[] {
+  if (!orden.descontadoInventario) return inventario;
+
+  let nextInv = inventario;
+  const refs = orden.lotesConsumidos || [];
+  if (refs.length > 0) {
+    nextInv = revertirDeduccionFefoInventario(nextInv, refs);
+  }
+
+  // Reponer cualquier insumo/cantidad de la orden que no haya quedado cubierto en `lotesConsumidos`
+  const reqMap = agruparCantidadesPorInsumo(extractOrdenRequerimientos(orden));
+  const refMap = agruparCantidadesPorInsumo(refs);
+  const faltantes = new Map<string, number>();
+
+  for (const [insumoId, reqQty] of reqMap.entries()) {
+    const refQty = refMap.get(insumoId) || 0;
+    const diff = roundAgroDecimal(reqQty - refQty, 4);
+    if (diff > 0) {
+      faltantes.set(insumoId, diff);
+    }
+  }
+
+  if (faltantes.size > 0) {
+    nextInv = nextInv.map((item) => {
+      const restoreAmt = faltantes.get(item.id);
+      if (!restoreAmt || restoreAmt <= 0) return item;
+      const synced = sincronizarStockTotalConLotes(
+        item,
+        roundAgroDecimal(item.stockActual + restoreAmt, 4)
+      );
+      return {
+        ...synced,
+        consumoHistoricoAcumulado: Math.max(
+          0,
+          roundAgroDecimal((item.consumoHistoricoAcumulado || 0) - restoreAmt, 4)
+        ),
+      };
+    });
+  }
+
+  return nextInv;
+}
+
+export function aplicarOrdenAInventario(
+  inventario: InsumoInventario[],
+  orden: OrdenTrabajoFitosanitaria,
+  hoyIso = new Date().toISOString().split('T')[0]
+): {
+  inventario: InsumoInventario[];
+  ordenActualizada: OrdenTrabajoFitosanitaria;
+} {
+  if (orden.estado === 'cancelada') {
+    return {
+      inventario,
+      ordenActualizada: {
+        ...orden,
+        descontadoInventario: false,
+        fechaDescuentoBodega: undefined,
+        lotesConsumidos: undefined,
+        productos: clearLotesFromProductos(orden.productos),
+      },
+    };
+  }
+
+  const reqs = extractOrdenRequerimientos(orden);
+  if (reqs.length === 0) {
+    return {
+      inventario,
+      ordenActualizada: {
+        ...orden,
+        descontadoInventario: false,
+        fechaDescuentoBodega: undefined,
+        lotesConsumidos: undefined,
+      },
+    };
+  }
+
+  const reqMap = agruparCantidadesPorInsumo(reqs);
+
+  // Verificar si `orden.lotesConsumidos` ya viene precalculado y coincide exactamente con los requerimientos
+  const passedRefs = orden.lotesConsumidos || [];
+  const passedMap = agruparCantidadesPorInsumo(passedRefs);
+  let passedRefsCoinciden =
+    passedRefs.length > 0 && passedMap.size === reqMap.size;
+  if (passedRefsCoinciden) {
+    for (const [id, qty] of reqMap.entries()) {
+      if (passedMap.get(id) !== qty) {
+        passedRefsCoinciden = false;
+        break;
+      }
+    }
+  }
+
+  let lotesTotales: LoteConsumidoRef[] = [];
+  let planesPorReqIdx: LoteConsumidoRef[][] = [];
+
+  if (passedRefsCoinciden) {
+    lotesTotales = passedRefs;
+  } else {
+    const plan = construirPlanesDeduccionFefo(
+      inventario,
+      reqs.map((r) => ({ insumoId: r.insumoId, cantidad: r.cantidad }))
+    );
+    planesPorReqIdx = plan.planesPorIndex;
+    lotesTotales = plan.lotesConsumidosTotales;
+  }
+
+  let nextInv =
+    lotesTotales.length > 0
+      ? aplicarDeduccionFefoInventario(inventario, lotesTotales)
+      : inventario;
+
+  // Asegurar que ningún insumo solicitado quede sin descontar si no generó refs FEFO (p. ej. edición directa sin lote válido)
+  const coveredMap = agruparCantidadesPorInsumo(lotesTotales);
+  const remanentes = new Map<string, number>();
+  for (const [id, qty] of reqMap.entries()) {
+    const cov = coveredMap.get(id) || 0;
+    const rem = roundAgroDecimal(qty - cov, 4);
+    if (rem > 0) {
+      remanentes.set(id, rem);
+    }
+  }
+
+  if (remanentes.size > 0) {
+    nextInv = nextInv.map((item) => {
+      const rem = remanentes.get(item.id);
+      if (!rem || rem <= 0) return item;
+      const synced = sincronizarStockTotalConLotes(
+        item,
+        Math.max(0, roundAgroDecimal(item.stockActual - rem, 4))
+      );
+      return {
+        ...synced,
+        consumoHistoricoAcumulado: roundAgroDecimal(
+          (item.consumoHistoricoAcumulado || 0) + rem,
+          4
+        ),
+      };
+    });
+  }
+
+  let productosActualizados = orden.productos;
+  if (
+    orden.productos &&
+    orden.productos.length > 0 &&
+    !passedRefsCoinciden &&
+    planesPorReqIdx.length > 0
+  ) {
+    const refsByProdIndex = new Map<number, LoteConsumidoRef[]>();
+    reqs.forEach((r, reqIdx) => {
+      refsByProdIndex.set(r.productIndex, planesPorReqIdx[reqIdx] || []);
+    });
+
+    productosActualizados = orden.productos.map((prod, pIdx) => {
+      if (!prod.insumoId || !(prod.totalProductoRequerido > 0)) {
+        return {
+          ...prod,
+          loteAsignado: undefined,
+          fechaVencimientoLote: undefined,
+          lotesConsumidos: undefined,
+        };
+      }
+      const pRefs = refsByProdIndex.get(pIdx) || [];
+      const firstRef = pRefs[0];
+      return {
+        ...prod,
+        totalProductoRequerido: roundAgroDecimal(prod.totalProductoRequerido, 4),
+        loteAsignado: firstRef?.codigoLote || prod.loteAsignado,
+        fechaVencimientoLote: firstRef?.fechaVencimiento ?? prod.fechaVencimientoLote,
+        lotesConsumidos: pRefs.length > 0 ? pRefs : undefined,
+      };
+    });
+  }
+
+  return {
+    inventario: nextInv,
+    ordenActualizada: {
+      ...orden,
+      productos: productosActualizados,
+      descontadoInventario: true,
+      fechaDescuentoBodega: orden.fechaDescuentoBodega || hoyIso,
+      lotesConsumidos: lotesTotales.length > 0 ? lotesTotales : undefined,
+    },
+  };
+}
+
+export function actualizarOrdenEnInventario(
+  inventario: InsumoInventario[],
+  prevOrden: OrdenTrabajoFitosanitaria | undefined,
+  nextOrden: OrdenTrabajoFitosanitaria,
+  hoyIso = new Date().toISOString().split('T')[0]
+): {
+  inventario: InsumoInventario[];
+  ordenActualizada: OrdenTrabajoFitosanitaria;
+} {
+  if (!prevOrden) {
+    return aplicarOrdenAInventario(inventario, nextOrden, hoyIso);
+  }
+
+  if (nextOrden.estado === 'cancelada') {
+    const invReverted = prevOrden.descontadoInventario
+      ? revertirOrdenEnInventario(inventario, prevOrden)
+      : inventario;
+    return {
+      inventario: invReverted,
+      ordenActualizada: {
+        ...nextOrden,
+        productos: clearLotesFromProductos(nextOrden.productos),
+        descontadoInventario: false,
+        fechaDescuentoBodega: undefined,
+        lotesConsumidos: undefined,
+      },
+    };
+  }
+
+  if (
+    prevOrden.descontadoInventario &&
+    prevOrden.estado !== 'cancelada' &&
+    mismosRequerimientosOrden(prevOrden, nextOrden)
+  ) {
+    return {
+      inventario,
+      ordenActualizada: {
+        ...nextOrden,
+        descontadoInventario: true,
+        fechaDescuentoBodega: prevOrden.fechaDescuentoBodega || nextOrden.fechaDescuentoBodega || hoyIso,
+        lotesConsumidos: prevOrden.lotesConsumidos ?? nextOrden.lotesConsumidos,
+      },
+    };
+  }
+
+  const invReverted = prevOrden.descontadoInventario
+    ? revertirOrdenEnInventario(inventario, prevOrden)
+    : inventario;
+
+  const cleanedNext: OrdenTrabajoFitosanitaria = {
+    ...nextOrden,
+    lotesConsumidos: undefined,
+    fechaDescuentoBodega: undefined,
+    productos: clearLotesFromProductos(nextOrden.productos),
+  };
+
+  return aplicarOrdenAInventario(invReverted, cleanedNext, hoyIso);
 }

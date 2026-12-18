@@ -112,6 +112,8 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
   const [isSearchingSag, setIsSearchingSag] = useState(false);
   const sagSuggestionSelectedRef = useRef(false);
   const [dosisPorHa, setDosisPorHa] = useState(1.0);
+  const [usarTotalDirecto, setUsarTotalDirecto] = useState(false);
+  const [totalInsumoManual, setTotalInsumoManual] = useState(1.0);
   const [dosisPorPlanta, setDosisPorPlanta] = useState(0);
   const [unidadDosisPlanta, setUnidadDosisPlanta] = useState('g/planta');
   const [plantasPorHaRef, setPlantasPorHaRef] = useState(555);
@@ -169,7 +171,17 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
       setIngredienteActivo(initialLabor.ingredienteActivo || ins?.ingredienteActivo || '');
       setComposicionQuimica(initialLabor.composicionQuimica || ins?.composicionFertilizante || '');
       const dosisHaVal = initialLabor.dosisPorHa ?? 1.0;
+      const calcTotalInit = roundAgroDecimal(sup * dosisHaVal, 4);
+      const savedTotalInit =
+        initialLabor.totalInsumoUtilizado !== undefined
+          ? roundAgroDecimal(Number(initialLabor.totalInsumoUtilizado) || 0, 4)
+          : calcTotalInit;
       setDosisPorHa(dosisHaVal);
+      setUsarTotalDirecto(
+        initialLabor.totalInsumoUtilizado !== undefined &&
+          (savedTotalInit !== calcTotalInit || dosisHaVal === 0)
+      );
+      setTotalInsumoManual(savedTotalInit);
       setPlantasPorHaRef(plantas);
       setUnidadDosisPlanta(initialLabor.unidadDosisPlanta || 'g/planta');
       setDosisPorPlanta(
@@ -252,6 +264,8 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
       setIngredienteActivo(initialProd?.ingredienteActivo || '');
       setComposicionQuimica(initialProd?.composicionFertilizante || '');
       setDosisPorHa(dosisInit);
+      setUsarTotalDirecto(false);
+      setTotalInsumoManual(roundAgroDecimal(sup * dosisInit, 4));
       setPlantasPorHaRef(plantas);
       setUnidadDosisPlanta('g/planta');
       setDosisPorPlanta(Number(((dosisInit * 1000) / plantas).toFixed(1)));
@@ -420,7 +434,9 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
   const selectedInsumo = inventario.find((i) => i.id === insumoId) || null;
 
   const superficieBase = selectedParcela ? selectedParcela.superficieHa : (Number(superficieManualHa) || 1);
-  const totalInsumoCalculado = roundAgroDecimal(superficieBase * (Number(dosisPorHa) || 0), 4);
+  const totalInsumoCalculado = usarTotalDirecto
+    ? roundAgroDecimal(Number(totalInsumoManual) || 0, 4)
+    : roundAgroDecimal(superficieBase * (Number(dosisPorHa) || 0), 4);
   const unidadMostrada =
     selectedInsumo?.unidad || unidadManual || (tipoLabor === 'fertilizacion' ? 'Kg' : 'Litros');
   const carenciaMostrada = selectedInsumo
@@ -1079,20 +1095,42 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
                 })()}
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Dosis por Ha:</label>
                   <NumericInput
                     step="any"
                     min="0"
                     value={dosisPorHa}
-                    onChangeNumber={(val) => setDosisPorHa(val)}
+                    onChangeNumber={(val) => {
+                      setUsarTotalDirecto(false);
+                      setDosisPorHa(val);
+                      setTotalInsumoManual(roundAgroDecimal(superficieBase * (Number(val) || 0), 4));
+                    }}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-bold font-mono tabular-nums text-xs dark:text-stone-100"
+                    required={!usarTotalDirecto}
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-purple-900 dark:text-purple-300 mb-1">
+                    Total Bodega ({unidadMostrada}):
+                  </label>
+                  <NumericInput
+                    step="any"
+                    min="0"
+                    value={totalInsumoCalculado}
+                    onChangeNumber={(val) => {
+                      setUsarTotalDirecto(true);
+                      setTotalInsumoManual(roundAgroDecimal(val, 4));
+                    }}
+                    className="w-full p-2 bg-purple-50/70 dark:bg-purple-950/40 border border-purple-400 dark:border-purple-600 rounded-lg font-black font-mono text-purple-950 dark:text-purple-100 tabular-nums text-xs"
                     required
                   />
-                  <span className="text-[10px] text-stone-500 dark:text-stone-400 font-mono tabular-nums">
-                    Total: {totalInsumoCalculado} {unidadMostrada}
-                  </span>
+                  {usarTotalDirecto && (
+                    <span className="text-[10px] text-purple-700 dark:text-purple-300 font-semibold block">
+                      Cantidad exacta fija
+                    </span>
+                  )}
                 </div>
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Mojamiento (L/ha):</label>
@@ -1366,25 +1404,46 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">
-                    Dosis / Hectárea ({unidadMostrada}/ha):
+                    Dosis / Ha ({unidadMostrada}/ha):
                   </label>
                   <NumericInput
                     step="any"
                     min="0"
                     value={dosisPorHa}
                     onChangeNumber={(val) => {
+                      setUsarTotalDirecto(false);
                       setDosisPorHa(val);
+                      setTotalInsumoManual(roundAgroDecimal(superficieBase * (Number(val) || 0), 4));
                       setDosisPorPlanta(convertHaToPlanta(val, plantasPorHaRef, unidadDosisPlanta));
                     }}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-emerald-300 dark:border-emerald-700 rounded-lg font-bold font-mono tabular-nums text-xs dark:text-stone-100"
+                    required={!usarTotalDirecto}
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-purple-900 dark:text-purple-300 mb-1">
+                    Total Bodega ({unidadMostrada}):
+                  </label>
+                  <NumericInput
+                    step="any"
+                    min="0"
+                    value={totalInsumoCalculado}
+                    onChangeNumber={(val) => {
+                      setUsarTotalDirecto(true);
+                      setTotalInsumoManual(roundAgroDecimal(val, 4));
+                    }}
+                    className="w-full p-2 bg-purple-50/70 dark:bg-purple-950/40 border border-purple-400 dark:border-purple-600 rounded-lg font-black font-mono text-purple-950 dark:text-purple-100 tabular-nums text-xs"
                     required
                   />
-                  <span className="text-[10px] text-emerald-900 dark:text-emerald-200 font-bold font-mono tabular-nums">
-                    Total ({superficieBase} ha): {totalInsumoCalculado} {unidadMostrada}
-                  </span>
+                  {usarTotalDirecto && (
+                    <span className="text-[10px] text-purple-700 dark:text-purple-300 font-semibold block">
+                      Cantidad exacta fija
+                    </span>
+                  )}
                 </div>
 
                 <div>
@@ -1394,11 +1453,14 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
                     min="0"
                     value={dosisPorPlanta}
                     onChangeNumber={(val) => {
+                      setUsarTotalDirecto(false);
                       setDosisPorPlanta(val);
-                      setDosisPorHa(convertPlantaToHa(val, plantasPorHaRef, unidadDosisPlanta));
+                      const haVal = convertPlantaToHa(val, plantasPorHaRef, unidadDosisPlanta);
+                      setDosisPorHa(haVal);
+                      setTotalInsumoManual(roundAgroDecimal(superficieBase * haVal, 4));
                     }}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-emerald-300 dark:border-emerald-700 rounded-lg font-bold font-mono tabular-nums text-xs dark:text-stone-100"
-                    required
+                    required={!usarTotalDirecto}
                   />
                 </div>
 
