@@ -125,6 +125,7 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
   }));
   const [isRegTermicoOpen, setIsRegTermicoOpen] = useState(false);
   const [editingRegId, setEditingRegId] = useState<string | null>(null);
+  const [manualGdEdited, setManualGdEdited] = useState(false);
   const [filtroTablaTermica, setFiltroTablaTermica] = useState<'todos' | PeriodicidadRegistroTermico>('todos');
   const [fechaFiltroDesde, setFechaFiltroDesde] = useState<string>('');
   const [fechaFiltroHasta, setFechaFiltroHasta] = useState<string>('');
@@ -401,6 +402,7 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
     e.preventDefault();
     const metaHF = Number(hfForm.metaVariedadHF) || 850;
     const metaGD = Number(hfForm.metaVariedadGD) || 1850;
+    const keepCalibracion = Boolean(hfForm.sincronizarDesdeRegistros && safeHF.calibracionEstacionActiva);
     const baseCond: CondicionHorasFrio = {
       ...safeHF,
       fechaCorte: hfForm.fechaCorte || todayISO(),
@@ -420,6 +422,14 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
       metaVariedadGD: metaGD,
       sincronizarDesdeRegistros: hfForm.sincronizarDesdeRegistros,
       autoActualizarDiario: hfForm.autoActualizarDiario,
+      calibracionEstacionActiva: keepCalibracion,
+      ...(!keepCalibracion
+        ? {
+            calibracionFechaCorte: undefined,
+            calibracionBaseHF: undefined,
+            calibracionBaseGD: undefined,
+          }
+        : {}),
     };
 
     const modelChanged = hfForm.modeloCalculo !== safeHF.modeloCalculo;
@@ -443,12 +453,14 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
   // Abrir modal nuevo / editar registro térmico (diario, semanal, mensual)
   const handleOpenNewRegTermico = (periodicidad: PeriodicidadRegistroTermico = 'diario') => {
     setEditingRegId(null);
+    setManualGdEdited(false);
     setRegForm(getDefaultRegForm(periodicidad));
     setIsRegTermicoOpen(true);
   };
 
   const handleOpenEditRegTermico = (reg: RegistroTermicoHuerto) => {
     setEditingRegId(reg.id);
+    setManualGdEdited(true);
     const dias =
       reg.diasPeriodo || calcularDiasEntreFechas(reg.fechaInicio, reg.fechaFin || reg.fechaInicio);
     setRegForm({
@@ -505,22 +517,55 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
       fechaInicio: nextIni,
       fechaFin: nextFin,
       diasPeriodo: dias,
-      gradosDiaPeriodo: editingRegId ? prev.gradosDiaPeriodo : gddCalc,
+      gradosDiaPeriodo: manualGdEdited ? prev.gradosDiaPeriodo : gddCalc,
     }));
   };
 
   const handleChangeRegFechas = (fechaInicio: string, fechaFinInput: string) => {
     const fechaFin = regForm.periodicidad === 'diario' ? fechaInicio : fechaFinInput || fechaInicio;
     const dias = calcularDiasEntreFechas(fechaInicio, fechaFin);
-    setRegForm((prev) => ({
-      ...prev,
-      fechaInicio,
-      fechaFin,
-      diasPeriodo: dias,
-    }));
+    setRegForm((prev) => {
+      const nextGdd = manualGdEdited
+        ? prev.gradosDiaPeriodo
+        : calcularGradosDiaPeriodo(
+            Number(prev.tempMinC) || 0,
+            Number(prev.tempMaxC) || 0,
+            Number(prev.tempBaseGddC) || 10,
+            safeHF.tempTechoGddC ?? 30,
+            dias
+          );
+      return {
+        ...prev,
+        fechaInicio,
+        fechaFin,
+        diasPeriodo: dias,
+        gradosDiaPeriodo: nextGdd,
+      };
+    });
+  };
+
+  const handleChangeRegTempField = (
+    field: 'tempMinC' | 'tempMaxC' | 'tempBaseGddC' | 'diasPeriodo',
+    rawVal: number
+  ) => {
+    setRegForm((prev) => {
+      const next = { ...prev, [field]: rawVal };
+      if (!manualGdEdited) {
+        const dias = Math.max(1, Number(next.diasPeriodo) || 1);
+        next.gradosDiaPeriodo = calcularGradosDiaPeriodo(
+          Number(next.tempMinC) || 0,
+          Number(next.tempMaxC) || 0,
+          Number(next.tempBaseGddC) || 10,
+          safeHF.tempTechoGddC ?? 30,
+          dias
+        );
+      }
+      return next;
+    });
   };
 
   const handleRecalcularGddEnModal = () => {
+    setManualGdEdited(false);
     const dias = Math.max(1, Number(regForm.diasPeriodo) || calcularDiasEntreFechas(regForm.fechaInicio, regForm.fechaFin));
     const gdd = calcularGradosDiaPeriodo(
       Number(regForm.tempMinC) || 0,
@@ -534,6 +579,7 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
 
   const handleTraerDeEstacionClima = () => {
     if (!clima) return;
+    setManualGdEdited(false);
     const dias = Math.max(1, Number(regForm.diasPeriodo) || 1);
     const gdd = calcularGradosDiaPeriodo(
       clima.tempMinima,
@@ -579,19 +625,26 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
       observaciones: regForm.observaciones.trim() || undefined,
     };
 
-    let nextLista: RegistroTermicoHuerto[];
-    if (editingRegId && onUpdateRegistroTermico) {
-      onUpdateRegistroTermico(payload);
-      nextLista = registrosTermicos.map((r) => (r.id === editingRegId ? payload : r));
-    } else if (onAddRegistroTermico) {
-      onAddRegistroTermico(payload);
-      nextLista = [payload, ...registrosTermicos];
-    } else {
-      nextLista = registrosTermicos;
-    }
+    const nextLista =
+      editingRegId
+        ? registrosTermicos.map((r) => (r.id === editingRegId ? payload : r))
+        : [payload, ...registrosTermicos];
 
-    if (safeHF.sincronizarDesdeRegistros) {
-      sincronizarTotalesConLista(nextLista, safeHF);
+    if (onReplaceRegistrosTermicos) {
+      const recalc = recalcularRegistrosAutoParaVentanas(nextLista, safeHF);
+      onReplaceRegistrosTermicos(recalc.registrosTermicos);
+      if (safeHF.sincronizarDesdeRegistros) {
+        onUpdateHorasFrio(recalc.horasFrio);
+      }
+    } else {
+      if (editingRegId && onUpdateRegistroTermico) {
+        onUpdateRegistroTermico(payload);
+      } else if (onAddRegistroTermico) {
+        onAddRegistroTermico(payload);
+      }
+      if (safeHF.sincronizarDesdeRegistros) {
+        sincronizarTotalesConLista(nextLista, safeHF);
+      }
     }
 
     setIsRegTermicoOpen(false);
@@ -600,10 +653,18 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
 
   const handleDeleteRegTermico = (id: string) => {
     if (!onDeleteRegistroTermico) return;
-    onDeleteRegistroTermico(id);
     const nextLista = registrosTermicos.filter((r) => r.id !== id);
-    if (safeHF.sincronizarDesdeRegistros) {
-      sincronizarTotalesConLista(nextLista, safeHF);
+    if (onReplaceRegistrosTermicos) {
+      const recalc = recalcularRegistrosAutoParaVentanas(nextLista, safeHF);
+      onReplaceRegistrosTermicos(recalc.registrosTermicos);
+      if (safeHF.sincronizarDesdeRegistros) {
+        onUpdateHorasFrio(recalc.horasFrio);
+      }
+    } else {
+      onDeleteRegistroTermico(id);
+      if (safeHF.sincronizarDesdeRegistros) {
+        sincronizarTotalesConLista(nextLista, safeHF);
+      }
     }
     setConfirmDeleteKey(null);
   };
@@ -1008,7 +1069,7 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
                   <div>
                     <span className="text-amber-300 font-bold uppercase text-[10px] tracking-wider flex items-center gap-1.5">
                       <Flame className="w-3.5 h-3.5" />
-                      Base {safeHF.tempBaseGddC ?? 10}°C (Techo {safeHF.tempTechoGddC ?? 30}°C) · {formatFechaBonita(safeHF.fechaInicioGD)} al {formatFechaBonita(safeHF.fechaFinGD)}
+                      Seno Simple · Base {safeHF.tempBaseGddC ?? 10}°C (Techo {safeHF.tempTechoGddC ?? 30}°C) · {formatFechaBonita(safeHF.fechaInicioGD)} al {formatFechaBonita(safeHF.fechaFinGD)}
                     </span>
                     <h2 className="text-3xl font-extrabold tracking-tight mt-1">
                       {safeHF.totalAcumuladoGD ?? 0} <span className="text-lg font-semibold text-amber-200">Grados Día (°D)</span>
@@ -2673,7 +2734,7 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
                     type="number"
                     min="1"
                     value={regForm.diasPeriodo}
-                    onChange={(e) => setRegForm({ ...regForm, diasPeriodo: parseInt(e.target.value) || 1 })}
+                    onChange={(e) => handleChangeRegTempField('diasPeriodo', parseInt(e.target.value) || 1)}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
                   />
                 </div>
@@ -2742,7 +2803,7 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
                       type="number"
                       step="0.1"
                       value={regForm.tempMinC}
-                      onChange={(e) => setRegForm({ ...regForm, tempMinC: parseFloat(e.target.value) || 0 })}
+                      onChange={(e) => handleChangeRegTempField('tempMinC', parseFloat(e.target.value) || 0)}
                       className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
                     />
                   </div>
@@ -2752,7 +2813,7 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
                       type="number"
                       step="0.1"
                       value={regForm.tempMaxC}
-                      onChange={(e) => setRegForm({ ...regForm, tempMaxC: parseFloat(e.target.value) || 0 })}
+                      onChange={(e) => handleChangeRegTempField('tempMaxC', parseFloat(e.target.value) || 0)}
                       className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
                     />
                   </div>
@@ -2762,7 +2823,7 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
                       type="number"
                       step="0.5"
                       value={regForm.tempBaseGddC}
-                      onChange={(e) => setRegForm({ ...regForm, tempBaseGddC: parseFloat(e.target.value) || 10 })}
+                      onChange={(e) => handleChangeRegTempField('tempBaseGddC', parseFloat(e.target.value) || 10)}
                       className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono dark:text-stone-100"
                     />
                   </div>
@@ -2791,7 +2852,10 @@ export const HorasFrioFenologiaView: React.FC<HorasFrioFenologiaViewProps> = ({
                     step="0.1"
                     min="0"
                     value={regForm.gradosDiaPeriodo}
-                    onChange={(e) => setRegForm({ ...regForm, gradosDiaPeriodo: parseFloat(e.target.value) || 0 })}
+                    onChange={(e) => {
+                      setManualGdEdited(true);
+                      setRegForm({ ...regForm, gradosDiaPeriodo: parseFloat(e.target.value) || 0 });
+                    }}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-amber-300 dark:border-amber-700 rounded-lg font-mono font-black text-amber-900 dark:text-amber-200 text-sm"
                     required
                   />

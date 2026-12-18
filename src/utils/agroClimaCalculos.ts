@@ -130,11 +130,30 @@ export function calcularDiasEntreFechas(fechaInicio: string, fechaFin: string): 
   return Math.max(1, diffDays);
 }
 
+export const GDD_FORMULA_VERSION = 'baskerville_emin_v1';
+
 /**
- * Calcula Grados Día acumulados para un período usando temperatura media diaria acotada:
- * TmaxEfectiva = min(tempMaxC, tempTechoC)
- * TminEfectiva = max(tempMinC, tempBaseC) si está por debajo de base para método modificado,
- * o promedio clásico (Tmin + min(Tmax, Ttecho)) / 2 - Tbase, truncado en >= 0.
+ * Integral diaria exacta de Baskerville-Emin (1969) (Single-Sine / Seno Simple)
+ * sobre un umbral térmico dado, asumiendo ciclo sinusoidal simétrico entre Tmin y Tmax.
+ */
+function singleSineAreaAbove(tempMinC: number, tempMaxC: number, thresholdC: number): number {
+  if (tempMaxC <= tempMinC) {
+    return tempMaxC > thresholdC ? tempMaxC - thresholdC : 0;
+  }
+  if (tempMaxC <= thresholdC) return 0;
+  const mean = (tempMaxC + tempMinC) / 2;
+  if (tempMinC >= thresholdC) return mean - thresholdC;
+  const amp = (tempMaxC - tempMinC) / 2;
+  if (amp <= 0) return Math.max(0, mean - thresholdC);
+  const ratio = Math.max(-1, Math.min(1, (thresholdC - mean) / amp));
+  const theta = Math.asin(ratio);
+  const area = ((mean - thresholdC) * (Math.PI / 2 - theta) + amp * Math.cos(theta)) / Math.PI;
+  return Math.max(0, area);
+}
+
+/**
+ * Calcula Grados Día (°D) acumulados para un período usando el método estándar
+ * agronómico de Seno Simple (Baskerville-Emin, 1969) con umbral base y corte superior horizontal.
  */
 export function calcularGradosDiaPeriodo(
   tempMinC: number,
@@ -145,9 +164,12 @@ export function calcularGradosDiaPeriodo(
 ): number {
   const safeMin = Number.isFinite(tempMinC) ? tempMinC : 0;
   const safeMax = Number.isFinite(tempMaxC) ? Math.max(safeMin, tempMaxC) : safeMin;
-  const cappedMax = Math.min(safeMax, tempTechoC);
-  const tMedia = (safeMin + cappedMax) / 2;
-  const gddDiario = Math.max(0, tMedia - tempBaseC);
+  const safeBase = Number.isFinite(tempBaseC) ? tempBaseC : 10;
+  const safeTecho = Number.isFinite(tempTechoC) ? Math.max(safeBase, tempTechoC) : Math.max(safeBase, 30);
+  const gddDiario = Math.max(
+    0,
+    singleSineAreaAbove(safeMin, safeMax, safeBase) - singleSineAreaAbove(safeMin, safeMax, safeTecho)
+  );
   return Number((gddDiario * Math.max(1, dias)).toFixed(1));
 }
 
@@ -162,6 +184,76 @@ export function estaEnVentana(
   const regFin = fechaFinReg || fechaInicioReg;
   if (!regIni || !regFin) return true;
   return regFin >= ventanaInicio && regIni <= ventanaFin;
+}
+
+function enumerateDaysRangeISO(startISO: string, endISO: string): string[] {
+  if (!startISO || !endISO || endISO < startISO) return [];
+  const start = new Date(`${startISO}T12:00:00Z`);
+  const end = new Date(`${endISO}T12:00:00Z`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return [];
+  const out: string[] = [];
+  const cursor = new Date(start.getTime());
+  let guard = 0;
+  while (cursor.getTime() <= end.getTime() && guard < 450) {
+    out.push(cursor.toISOString().split('T')[0]);
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+    guard += 1;
+  }
+  return out;
+}
+
+export function buildManualCoveredDatesSet(registros: RegistroTermicoHuerto[]): Set<string> {
+  const covered = new Set<string>();
+  for (const r of registros) {
+    if (typeof r.id === 'string' && r.id.startsWith('auto-om-')) continue;
+    const ini = r.fechaInicio;
+    const fin = r.fechaFin || r.fechaInicio;
+    if (!ini) continue;
+    for (const d of enumerateDaysRangeISO(ini, fin)) {
+      covered.add(d);
+    }
+  }
+  return covered;
+}
+
+export function resolveActiveTemporadaWindows(
+  hf?: Partial<CondicionHorasFrio>
+): {
+  defaults: ReturnType<typeof getTemporadaDefaults>;
+  seasonExpired: boolean;
+  fechaInicioHF: string;
+  fechaFinHF: string;
+  fechaInicioGD: string;
+  fechaFinGD: string;
+  calibracionVigente: boolean;
+} {
+  const hoyChile = getChileTodayISO();
+  const currentDefaults = getTemporadaDefaults(hoyChile);
+  const seasonExpired = Boolean(hf?.fechaFinGD && hf.fechaFinGD < currentDefaults.fechaInicioGD);
+  const defaults = seasonExpired ? currentDefaults : getTemporadaDefaults(hf?.fechaCorte || hoyChile);
+
+  const fechaInicioHF = seasonExpired ? currentDefaults.fechaInicioHF : hf?.fechaInicioHF || defaults.fechaInicioHF;
+  const fechaFinHF = seasonExpired ? currentDefaults.fechaFinHF : hf?.fechaFinHF || defaults.fechaFinHF;
+  const fechaInicioGD = seasonExpired ? currentDefaults.fechaInicioGD : hf?.fechaInicioGD || defaults.fechaInicioGD;
+  const fechaFinGD = seasonExpired ? currentDefaults.fechaFinGD : hf?.fechaFinGD || defaults.fechaFinGD;
+
+  const calFecha = hf?.calibracionFechaCorte || '';
+  const minWindowStart = fechaInicioHF < fechaInicioGD ? fechaInicioHF : fechaInicioGD;
+  const calibracionVigente = Boolean(
+    hf?.calibracionEstacionActiva &&
+      calFecha &&
+      (!seasonExpired || calFecha >= minWindowStart)
+  );
+
+  return {
+    defaults,
+    seasonExpired,
+    fechaInicioHF,
+    fechaFinHF,
+    fechaInicioGD,
+    fechaFinGD,
+    calibracionVigente,
+  };
 }
 
 export function sumarRegistrosTermicos(
@@ -179,13 +271,15 @@ export function sumarRegistrosTermicos(
   registrosEnVentanaHF: number;
   registrosEnVentanaGD: number;
 } {
-  const defaults = getTemporadaDefaults(condicion.fechaCorte);
-  const iniHF = condicion.fechaInicioHF || defaults.fechaInicioHF;
-  const finHF = condicion.fechaFinHF || defaults.fechaFinHF;
-  const iniGD = condicion.fechaInicioGD || defaults.fechaInicioGD;
-  const finGD = condicion.fechaFinGD || defaults.fechaFinGD;
-  const calActiva = Boolean(condicion.calibracionEstacionActiva && condicion.calibracionFechaCorte);
+  const win = resolveActiveTemporadaWindows(condicion);
+  const iniHF = win.fechaInicioHF;
+  const finHF = win.fechaFinHF;
+  const iniGD = win.fechaInicioGD;
+  const finGD = win.fechaFinGD;
+  const calActiva = win.calibracionVigente;
   const corteCal = condicion.calibracionFechaCorte || '';
+
+  const manualCovered = buildManualCoveredDatesSet(registros);
 
   let totalHFVentana = 0;
   let totalGDVentana = 0;
@@ -208,6 +302,10 @@ export function sumarRegistrosTermicos(
   };
 
   for (const r of registros) {
+    // Evitar doble conteo si un registro automático aún coexistiera con un registro manual para la misma fecha
+    if (typeof r.id === 'string' && r.id.startsWith('auto-om-') && r.fechaInicio && manualCovered.has(r.fechaInicio)) {
+      continue;
+    }
     const hf = Number(r.horasFrioPeriodo) || 0;
     const gd = Number(r.gradosDiaPeriodo) || 0;
     const regIni = r.fechaInicio || r.fechaFin;
@@ -264,17 +362,20 @@ export function normalizarCondicionHorasFrio(
   hf?: CondicionHorasFrio,
   registrosTermicos: RegistroTermicoHuerto[] = []
 ): CondicionHorasFrio {
-  const defaults = getTemporadaDefaults(hf?.fechaCorte);
+  const win = resolveActiveTemporadaWindows(hf);
+  const defaults = win.defaults;
+  const calActiva = win.calibracionVigente;
+
   const sumas = sumarRegistrosTermicos(registrosTermicos, {
     ...hf,
-    fechaInicioHF: hf?.fechaInicioHF || defaults.fechaInicioHF,
-    fechaFinHF: hf?.fechaFinHF || defaults.fechaFinHF,
-    fechaInicioGD: hf?.fechaInicioGD || defaults.fechaInicioGD,
-    fechaFinGD: hf?.fechaFinGD || defaults.fechaFinGD,
+    fechaInicioHF: win.fechaInicioHF,
+    fechaFinHF: win.fechaFinHF,
+    fechaInicioGD: win.fechaInicioGD,
+    fechaFinGD: win.fechaFinGD,
+    calibracionEstacionActiva: calActiva,
   });
 
-  const calActiva = Boolean(hf?.calibracionEstacionActiva && hf?.calibracionFechaCorte);
-  const usarRegistros = hf?.sincronizarDesdeRegistros === true && (registrosTermicos.length > 0 || calActiva);
+  const usarRegistros = hf?.sincronizarDesdeRegistros !== false && (registrosTermicos.length > 0 || calActiva);
   const totalHF = calActiva
     ? sumas.totalHFConCalibracion
     : usarRegistros
@@ -289,9 +390,10 @@ export function normalizarCondicionHorasFrio(
   const metaHF = hf?.metaVariedadHF && hf.metaVariedadHF > 0 ? hf.metaVariedadHF : defaults.metaVariedadHF;
   const metaGD = hf?.metaVariedadGD && hf.metaVariedadGD > 0 ? hf.metaVariedadGD : defaults.metaVariedadGD;
   const pctHF = Number(((totalHF / metaHF) * 100).toFixed(1));
+  const hoyChile = getChileTodayISO();
 
   return {
-    fechaCorte: hf?.fechaCorte || getChileTodayISO(),
+    fechaCorte: win.seasonExpired ? hoyChile : hf?.fechaCorte || hoyChile,
     totalAcumuladoHF: totalHF,
     metaVariedadHF: metaHF,
     modeloCalculo: hf?.modeloCalculo || 'Weinberger (< 7.2°C)',
@@ -316,10 +418,10 @@ export function normalizarCondicionHorasFrio(
     recomendacionRompedor:
       hf?.recomendacionRompedor ||
       'Evaluar acumulación de Horas Frío (<7.2°C) entre 22 de mayo y 31 de agosto para decidir aplicación de rompedores de dormancia.',
-    fechaInicioHF: hf?.fechaInicioHF || defaults.fechaInicioHF,
-    fechaFinHF: hf?.fechaFinHF || defaults.fechaFinHF,
-    fechaInicioGD: hf?.fechaInicioGD || defaults.fechaInicioGD,
-    fechaFinGD: hf?.fechaFinGD || defaults.fechaFinGD,
+    fechaInicioHF: win.fechaInicioHF,
+    fechaFinHF: win.fechaFinHF,
+    fechaInicioGD: win.fechaInicioGD,
+    fechaFinGD: win.fechaFinGD,
     tempBaseGddC: hf?.tempBaseGddC ?? defaults.tempBaseGddC,
     tempTechoGddC: hf?.tempTechoGddC ?? defaults.tempTechoGddC,
     totalAcumuladoGD: totalGD,
@@ -328,10 +430,11 @@ export function normalizarCondicionHorasFrio(
     autoActualizarDiario: hf?.autoActualizarDiario ?? true,
     ...(hf?.ultimaCoordAuto ? { ultimaCoordAuto: hf.ultimaCoordAuto } : {}),
     ...(hf?.ultimaModeloAuto ? { ultimaModeloAuto: hf.ultimaModeloAuto } : {}),
-    ...(hf?.calibracionEstacionActiva !== undefined ? { calibracionEstacionActiva: hf.calibracionEstacionActiva } : {}),
-    ...(hf?.calibracionFechaCorte ? { calibracionFechaCorte: hf.calibracionFechaCorte } : {}),
-    ...(typeof hf?.calibracionBaseHF === 'number' ? { calibracionBaseHF: hf.calibracionBaseHF } : {}),
-    ...(typeof hf?.calibracionBaseGD === 'number' ? { calibracionBaseGD: hf.calibracionBaseGD } : {}),
+    ...(hf?.ultimaFormulaAuto ? { ultimaFormulaAuto: hf.ultimaFormulaAuto } : {}),
+    ...(hf?.calibracionEstacionActiva !== undefined ? { calibracionEstacionActiva: calActiva } : {}),
+    ...(hf?.calibracionFechaCorte && calActiva ? { calibracionFechaCorte: hf.calibracionFechaCorte } : {}),
+    ...(typeof hf?.calibracionBaseHF === 'number' && calActiva ? { calibracionBaseHF: hf.calibracionBaseHF } : {}),
+    ...(typeof hf?.calibracionBaseGD === 'number' && calActiva ? { calibracionBaseGD: hf.calibracionBaseGD } : {}),
   };
 }
 

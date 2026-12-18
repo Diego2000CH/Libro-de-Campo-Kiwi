@@ -98,7 +98,10 @@ import { roundAgroDecimal } from './utils/numberPrecision';
 import { normalizarCondicionHorasFrio } from './utils/agroClimaCalculos';
 import {
   getChileTodayISO,
+  hasMissingAutoTermicaDays,
   isAutoRegistroTermico,
+  needsAutoTermicaRecalc,
+  recalcularRegistrosAutoParaVentanas,
   syncTermicaDiariaAutomatica,
 } from './utils/autoTermicaHuerto';
 import {
@@ -505,9 +508,17 @@ export default function App() {
     if (Array.isArray(d.muestreosMadurez)) setMuestreosMadurez(d.muestreosMadurez);
     if (Array.isArray(d.cosechasLote)) setCosechasLote(d.cosechasLote);
     if (Array.isArray(d.ordenesTrabajo)) setOrdenesTrabajo(d.ordenesTrabajo);
-    const hydratedRegs = Array.isArray(d.registrosTermicos) ? d.registrosTermicos : registrosTermicos;
-    if (Array.isArray(d.registrosTermicos)) setRegistrosTermicos(d.registrosTermicos);
-    const normalizedHf = d.horasFrio ? normalizarCondicionHorasFrio(d.horasFrio, hydratedRegs) : undefined;
+    const rawRegs = Array.isArray(d.registrosTermicos) ? d.registrosTermicos : registrosTermicos;
+    const rawHf = d.horasFrio ?? horasFrio;
+    let finalRegs = Array.isArray(d.registrosTermicos) ? d.registrosTermicos : undefined;
+    let normalizedHf = d.horasFrio ? normalizarCondicionHorasFrio(d.horasFrio, rawRegs) : undefined;
+    if (needsAutoTermicaRecalc(rawRegs, normalizedHf ?? rawHf)) {
+      const baseCond = normalizarCondicionHorasFrio(rawHf, rawRegs);
+      const recalc = recalcularRegistrosAutoParaVentanas(rawRegs, baseCond);
+      finalRegs = recalc.registrosTermicos;
+      normalizedHf = recalc.horasFrio;
+    }
+    if (finalRegs) setRegistrosTermicos(finalRegs);
     if (normalizedHf) setHorasFrio(normalizedHf);
     if (Array.isArray(d.fenologia)) setFenologia(d.fenologia);
     if (Array.isArray(d.estadosFenologicosPersonalizados)) setEstadosFenologicosCustom(d.estadosFenologicosPersonalizados);
@@ -543,6 +554,7 @@ export default function App() {
     const hydratedDomainJson = toDomainComparableJson({
       ...buildFullStateFnRef.current(),
       ...d,
+      ...(finalRegs ? { registrosTermicos: finalRegs } : {}),
       ...(normalizedHf ? { horasFrio: normalizedHf } : {}),
     });
     if (hydratedDomainJson) {
@@ -1865,6 +1877,7 @@ export default function App() {
       .map((r) => `${r.id}:${r.fechaInicio}:${r.fechaFin}:${r.horasFrioPeriodo}:${r.gradosDiaPeriodo}`)
       .join('|');
     const hasTodayAuto = regs.some((r) => r.id === `auto-om-${dayISO}`);
+    const hasMissingSeasonDays = hasMissingAutoTermicaDays(regs, hf, dayISO);
     const stationSig =
       cl?.estacionUltimaLecturaIso?.startsWith(dayISO) &&
       cl.fuenteDatos &&
@@ -1881,6 +1894,7 @@ export default function App() {
       hf.tempBaseGddC ?? 10,
       hf.tempTechoGddC ?? 30,
       hf.modeloCalculo || 'Weinberger (< 7.2°C)',
+      hf.ultimaFormulaAuto || '',
       hf.autoActualizarDiario ?? true,
       hf.sincronizarDesdeRegistros ?? true,
       hf.calibracionEstacionActiva ? 'cal1' : 'cal0',
@@ -1888,6 +1902,7 @@ export default function App() {
       hf.calibracionBaseHF ?? '',
       hf.calibracionBaseGD ?? '',
       hasTodayAuto ? 'today1' : 'today0',
+      hasMissingSeasonDays ? 'gaps1' : 'gaps0',
       stationSig,
       nonAutoSig,
     ].join('#');
@@ -1964,6 +1979,7 @@ export default function App() {
     horasFrio.tempBaseGddC,
     horasFrio.tempTechoGddC,
     horasFrio.modeloCalculo,
+    horasFrio.ultimaFormulaAuto,
     horasFrio.autoActualizarDiario,
     horasFrio.sincronizarDesdeRegistros,
     horasFrio.calibracionEstacionActiva,
@@ -1992,10 +2008,11 @@ export default function App() {
         return prev;
       });
       const snap = termicaSnapshotRef.current;
-      const faltaHoy =
+      const faltaHoyOGaps =
         snap.horasFrio.autoActualizarDiario !== false &&
-        !snap.registrosTermicos.some((r) => r.id === `auto-om-${todayNow}`);
-      if (faltaHoy) {
+        (!snap.registrosTermicos.some((r) => r.id === `auto-om-${todayNow}`) ||
+          hasMissingAutoTermicaDays(snap.registrosTermicos, snap.horasFrio, todayNow));
+      if (faltaHoyOGaps) {
         lastAutoTermicaSigRef.current = '';
         void runAutoTermicaSync(false);
       }
@@ -3570,7 +3587,7 @@ export default function App() {
           <HorasFrioFenologiaView
             parcelas={parcelas}
             onUpdateParcela={guardTabEdit('fenologia', (p) => setParcelas((prev) => prev.map((item) => (item.id === p.id ? p : item))))}
-            horasFrio={horasFrio}
+            horasFrio={normalizarCondicionHorasFrio(horasFrio, registrosTermicos)}
             onUpdateHorasFrio={guardTabEdit('fenologia', setHorasFrio)}
             registrosTermicos={registrosTermicos}
             onAddRegistroTermico={guardTabEdit('fenologia', (r) => setRegistrosTermicos((prev) => [r, ...prev]))}
@@ -3935,8 +3952,16 @@ export default function App() {
                     if (parsed.cosechasLote) setCosechasLote(parsed.cosechasLote);
                     if (parsed.ordenesTrabajo) setOrdenesTrabajo(parsed.ordenesTrabajo);
                     const importedRegs = Array.isArray(parsed.registrosTermicos) ? parsed.registrosTermicos : registrosTermicos;
-                    if (Array.isArray(parsed.registrosTermicos)) setRegistrosTermicos(parsed.registrosTermicos);
-                    if (parsed.horasFrio) setHorasFrio(normalizarCondicionHorasFrio(parsed.horasFrio, importedRegs));
+                    const importedHfRaw = parsed.horasFrio || horasFrio;
+                    const normalizedImportedHf = normalizarCondicionHorasFrio(importedHfRaw, importedRegs);
+                    if (needsAutoTermicaRecalc(importedRegs, normalizedImportedHf)) {
+                      const recalc = recalcularRegistrosAutoParaVentanas(importedRegs, normalizedImportedHf);
+                      setRegistrosTermicos(recalc.registrosTermicos);
+                      setHorasFrio(recalc.horasFrio);
+                    } else {
+                      if (Array.isArray(parsed.registrosTermicos)) setRegistrosTermicos(parsed.registrosTermicos);
+                      if (parsed.horasFrio) setHorasFrio(normalizedImportedHf);
+                    }
                     if (parsed.fenologia) setFenologia(parsed.fenologia);
                     if (Array.isArray(parsed.estadosFenologicosPersonalizados)) setEstadosFenologicosCustom(parsed.estadosFenologicosPersonalizados);
                     if (parsed.polinizacion) setPolinizacion(parsed.polinizacion);

@@ -1,6 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { CondicionHorasFrio, PeriodicidadRegistroTermico, RegistroTermicoHuerto } from '../types/campo';
-import { ETAPAS_GDD_KIWI, estaEnVentana, getTemporadaDefaults } from '../utils/agroClimaCalculos';
+import {
+  buildManualCoveredDatesSet,
+  calcularDiasEntreFechas,
+  ETAPAS_GDD_KIWI,
+  estaEnVentana,
+  resolveActiveTemporadaWindows,
+} from '../utils/agroClimaCalculos';
 import { BarChart3, Flame, Snowflake, TrendingUp } from 'lucide-react';
 
 interface GraficosTermicosHuertoProps {
@@ -35,11 +41,11 @@ export const GraficosTermicosHuerto: React.FC<GraficosTermicosHuertoProps> = ({
   const [hoveredHFIdx, setHoveredHFIdx] = useState<number | null>(null);
   const [hoveredGDIdx, setHoveredGDIdx] = useState<number | null>(null);
 
-  const defaults = getTemporadaDefaults(horasFrio.fechaCorte);
-  const iniHF = horasFrio.fechaInicioHF || defaults.fechaInicioHF;
-  const finHF = horasFrio.fechaFinHF || defaults.fechaFinHF;
-  const iniGD = horasFrio.fechaInicioGD || defaults.fechaInicioGD;
-  const finGD = horasFrio.fechaFinGD || defaults.fechaFinGD;
+  const win = resolveActiveTemporadaWindows(horasFrio);
+  const iniHF = win.fechaInicioHF;
+  const finHF = win.fechaFinHF;
+  const iniGD = win.fechaInicioGD;
+  const finGD = win.fechaFinGD;
   const metaHF = horasFrio.metaVariedadHF || 850;
   const metaGD = horasFrio.metaVariedadGD || 1850;
 
@@ -50,12 +56,18 @@ export const GraficosTermicosHuerto: React.FC<GraficosTermicosHuertoProps> = ({
     return d.toLocaleDateString('es-CL', { day: '2-digit', month: 'short' });
   };
 
-  const calActiva = Boolean(horasFrio.calibracionEstacionActiva && horasFrio.calibracionFechaCorte);
+  const calActiva = win.calibracionVigente;
   const corteCal = horasFrio.calibracionFechaCorte || '';
 
   const chartData = useMemo<ChartPoint[]>(() => {
+    const manualCovered = buildManualCoveredDatesSet(registros);
     const filtered = registros
-      .filter((r) => filtroPeriodo === 'todos' || r.periodicidad === filtroPeriodo)
+      .filter((r) => {
+        if (typeof r.id === 'string' && r.id.startsWith('auto-om-') && r.fechaInicio && manualCovered.has(r.fechaInicio)) {
+          return false;
+        }
+        return filtroPeriodo === 'todos' || r.periodicidad === filtroPeriodo;
+      })
       .slice()
       .sort(
         (a, b) =>
@@ -63,17 +75,31 @@ export const GraficosTermicosHuerto: React.FC<GraficosTermicosHuertoProps> = ({
           (a.fechaFin || a.fechaInicio || '').localeCompare(b.fechaFin || b.fechaInicio || '')
       );
 
+    const fraccionPosteriorACorte = (regIni: string, regFin: string, corte: string): number => {
+      if (!corte) return 0;
+      const i = regIni || regFin;
+      const f = regFin || regIni;
+      if (!i || !f || f <= corte) return 0;
+      if (i > corte) return 1;
+      const totalDias = calcularDiasEntreFechas(i, f);
+      const diasPost = Math.max(0, calcularDiasEntreFechas(corte, f) - 1);
+      return totalDias > 0 ? Math.min(1, Math.max(0, diasPost / totalDias)) : 0;
+    };
+
     let rawPreHF = 0;
     let rawPreGD = 0;
     if (calActiva && corteCal) {
       for (const r of filtered) {
+        const regIni = r.fechaInicio || r.fechaFin;
         const regFin = r.fechaFin || r.fechaInicio;
-        if (!regFin || regFin > corteCal) continue;
+        const postFrac = fraccionPosteriorACorte(regIni, regFin, corteCal);
+        const preFrac = 1 - postFrac;
+        if (preFrac <= 0) continue;
         if (estaEnVentana(r.fechaInicio, r.fechaFin, iniHF, finHF)) {
-          rawPreHF += Number(r.horasFrioPeriodo) || 0;
+          rawPreHF += (Number(r.horasFrioPeriodo) || 0) * preFrac;
         }
         if (estaEnVentana(r.fechaInicio, r.fechaFin, iniGD, finGD)) {
-          rawPreGD += Number(r.gradosDiaPeriodo) || 0;
+          rawPreGD += (Number(r.gradosDiaPeriodo) || 0) * preFrac;
         }
       }
     }
@@ -89,12 +115,14 @@ export const GraficosTermicosHuerto: React.FC<GraficosTermicosHuertoProps> = ({
     return filtered.map((r) => {
       const enVentanaHF = estaEnVentana(r.fechaInicio, r.fechaFin, iniHF, finHF);
       const enVentanaGD = estaEnVentana(r.fechaInicio, r.fechaFin, iniGD, finGD);
+      const regIni = r.fechaInicio || r.fechaFin;
       const regFin = r.fechaFin || r.fechaInicio;
-      const esPreCorte = calActiva && Boolean(regFin && regFin <= corteCal);
+      const postFrac = calActiva ? fraccionPosteriorACorte(regIni, regFin, corteCal) : 0;
+      const preFrac = 1 - postFrac;
       const hfRaw = Number(r.horasFrioPeriodo) || 0;
       const gdRaw = Number(r.gradosDiaPeriodo) || 0;
-      const hfPeriodo = esPreCorte ? hfRaw * factorPreHF : hfRaw;
-      const gdPeriodo = esPreCorte ? gdRaw * factorPreGD : gdRaw;
+      const hfPeriodo = calActiva ? hfRaw * preFrac * factorPreHF + hfRaw * postFrac : hfRaw;
+      const gdPeriodo = calActiva ? gdRaw * preFrac * factorPreGD + gdRaw * postFrac : gdRaw;
 
       if (enVentanaHF) acumHF += hfPeriodo;
       if (enVentanaGD) acumGD += gdPeriodo;

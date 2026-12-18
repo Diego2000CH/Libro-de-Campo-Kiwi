@@ -6,9 +6,11 @@ import {
   RegistroTermicoHuerto,
 } from '../types/campo';
 import {
+  buildManualCoveredDatesSet,
   calcularGradosDiaPeriodo,
+  GDD_FORMULA_VERSION,
   getChileTodayISO,
-  getTemporadaDefaults,
+  resolveActiveTemporadaWindows,
   sumarRegistrosTermicos,
 } from './agroClimaCalculos';
 import { resolveOrchardGeoLocation } from './uvAlertas';
@@ -129,23 +131,92 @@ function deriveEstadoDormancia(
   return 'Dormancia profunda';
 }
 
-function buildManualCoveredDatesSet(registros: RegistroTermicoHuerto[]): Set<string> {
-  const covered = new Set<string>();
-  for (const r of registros) {
-    if (isAutoRegistroTermico(r)) continue;
-    const ini = r.fechaInicio;
-    const fin = r.fechaFin || r.fechaInicio;
-    if (!ini) continue;
-    for (const d of enumerateDaysISO(ini, fin)) {
-      covered.add(d);
+/**
+ * Detecta si los registros automáticos almacenados necesitan recálculo local inmediato
+ * (p.ej. migración a Seno Simple, cambio de fórmula, traslape con manual o fin de temporada expirada).
+ */
+export function needsAutoTermicaRecalc(
+  registros: RegistroTermicoHuerto[],
+  cond?: Partial<CondicionHorasFrio>
+): boolean {
+  const win = resolveActiveTemporadaWindows(cond);
+  if (win.seasonExpired) return true;
+  if (!registros.length) return false;
+
+  const autoRegs = registros.filter((r) => isAutoRegistroTermico(r));
+  if (autoRegs.length > 0 && cond?.ultimaFormulaAuto !== GDD_FORMULA_VERSION) {
+    return true;
+  }
+
+  const tempBase = cond?.tempBaseGddC ?? win.defaults.tempBaseGddC;
+  const tempTecho = cond?.tempTechoGddC ?? win.defaults.tempTechoGddC;
+  const manualCovered = buildManualCoveredDatesSet(registros);
+
+  for (const r of autoRegs) {
+    const d = r.fechaInicio;
+    if (!d) continue;
+    if (manualCovered.has(d)) return true;
+    const inGD = d >= win.fechaInicioGD && d <= win.fechaFinGD;
+    if (inGD && typeof r.tempMinC === 'number' && typeof r.tempMaxC === 'number') {
+      const expectedGD = calcularGradosDiaPeriodo(r.tempMinC, r.tempMaxC, tempBase, tempTecho, 1);
+      if (Math.abs((Number(r.gradosDiaPeriodo) || 0) - expectedGD) > 0.05) {
+        return true;
+      }
+      if (r.tempBaseGddC !== tempBase) {
+        return true;
+      }
+    } else if (!inGD && (Number(r.gradosDiaPeriodo) || 0) > 0) {
+      return true;
     }
   }
-  return covered;
+
+  return false;
+}
+
+/**
+ * Verifica si existen días dentro de las ventanas HF/GD hasta hoy que aún no tienen
+ * registro manual ni registro automático completo (p.ej. tras recorte en la nube).
+ */
+export function hasMissingAutoTermicaDays(
+  registros: RegistroTermicoHuerto[],
+  cond?: Partial<CondicionHorasFrio>,
+  hoyChile: string = getChileTodayISO()
+): boolean {
+  const win = resolveActiveTemporadaWindows(cond);
+  const globalStart = win.fechaInicioHF < win.fechaInicioGD ? win.fechaInicioHF : win.fechaInicioGD;
+  const globalMaxEnd = win.fechaFinHF > win.fechaFinGD ? win.fechaFinHF : win.fechaFinGD;
+  const targetEnd = hoyChile < globalMaxEnd ? hoyChile : globalMaxEnd;
+  if (!targetEnd || targetEnd < globalStart) return false;
+
+  const tempBase = cond?.tempBaseGddC ?? win.defaults.tempBaseGddC;
+  const manualCovered = buildManualCoveredDatesSet(registros);
+  const autoMap = new Map<string, RegistroTermicoHuerto>();
+  for (const r of registros) {
+    if (isAutoRegistroTermico(r) && r.fechaInicio) {
+      autoMap.set(r.fechaInicio, r);
+    }
+  }
+
+  for (const d of enumerateDaysISO(globalStart, targetEnd)) {
+    if (manualCovered.has(d)) continue;
+    const inHF = d >= win.fechaInicioHF && d <= win.fechaFinHF;
+    const inGD = d >= win.fechaInicioGD && d <= win.fechaFinGD;
+    if (!inHF && !inGD) continue;
+    const existing = autoMap.get(d);
+    if (!existing) return true;
+    if (typeof existing.tempMinC !== 'number' || typeof existing.tempMaxC !== 'number') {
+      return true;
+    }
+    if (inGD && existing.tempBaseGddC !== undefined && existing.tempBaseGddC !== tempBase) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
  * Recalcula los registros automáticos existentes y los totales acumulados cuando el usuario
- * modifica manualmente ventanas de fechas, T° Base, T° Techo o borra/edita un registro manual.
+ * modifica manualmente ventanas de fechas, T° Base, T° Techo, cambia de fórmula o borra/edita un registro manual.
  */
 export function recalcularRegistrosAutoParaVentanas(
   registros: RegistroTermicoHuerto[],
@@ -155,11 +226,12 @@ export function recalcularRegistrosAutoParaVentanas(
   horasFrio: CondicionHorasFrio;
 } {
   const hoyChile = getChileTodayISO();
-  const defaults = getTemporadaDefaults(hoyChile);
-  const iniHF = cond.fechaInicioHF || defaults.fechaInicioHF;
-  const finHF = cond.fechaFinHF || defaults.fechaFinHF;
-  const iniGD = cond.fechaInicioGD || defaults.fechaInicioGD;
-  const finGD = cond.fechaFinGD || defaults.fechaFinGD;
+  const win = resolveActiveTemporadaWindows(cond);
+  const defaults = win.defaults;
+  const iniHF = win.fechaInicioHF;
+  const finHF = win.fechaFinHF;
+  const iniGD = win.fechaInicioGD;
+  const finGD = win.fechaFinGD;
   const tempBase = cond.tempBaseGddC ?? defaults.tempBaseGddC;
   const tempTecho = cond.tempTechoGddC ?? defaults.tempTechoGddC;
   const modelo = cond.modeloCalculo || 'Weinberger (< 7.2°C)';
@@ -204,26 +276,28 @@ export function recalcularRegistrosAutoParaVentanas(
     (a, b) => b.fechaInicio.localeCompare(a.fechaInicio) || (b.fechaFin || '').localeCompare(a.fechaFin || '')
   );
 
+  const calActiva = win.calibracionVigente;
   const sumas = sumarRegistrosTermicos(merged, {
     ...cond,
     fechaInicioHF: iniHF,
     fechaFinHF: finHF,
     fechaInicioGD: iniGD,
     fechaFinGD: finGD,
+    calibracionEstacionActiva: calActiva,
   });
 
   const metaHF = cond.metaVariedadHF && cond.metaVariedadHF > 0 ? cond.metaVariedadHF : defaults.metaVariedadHF;
   const metaGD = cond.metaVariedadGD && cond.metaVariedadGD > 0 ? cond.metaVariedadGD : defaults.metaVariedadGD;
 
-  const calActiva = Boolean(cond.calibracionEstacionActiva && cond.calibracionFechaCorte);
+  const usarRegistros = cond.sincronizarDesdeRegistros !== false;
   const totalHF = calActiva
     ? sumas.totalHFConCalibracion
-    : cond.sincronizarDesdeRegistros
+    : usarRegistros
     ? sumas.totalHFVentana
     : cond.totalAcumuladoHF;
   const totalGD = calActiva
     ? sumas.totalGDConCalibracion
-    : cond.sincronizarDesdeRegistros
+    : usarRegistros
     ? sumas.totalGDVentana
     : (cond.totalAcumuladoGD ?? 0);
   const pctHF = Number(((totalHF / metaHF) * 100).toFixed(1));
@@ -232,6 +306,7 @@ export function recalcularRegistrosAutoParaVentanas(
     registrosTermicos: merged,
     horasFrio: {
       ...cond,
+      fechaCorte: win.seasonExpired ? hoyChile : cond.fechaCorte || hoyChile,
       fechaInicioHF: iniHF,
       fechaFinHF: finHF,
       fechaInicioGD: iniGD,
@@ -244,6 +319,15 @@ export function recalcularRegistrosAutoParaVentanas(
       totalAcumuladoGD: totalGD,
       porcentajeCumplimiento: pctHF,
       estadoDormancia: deriveEstadoDormancia(totalGD, pctHF),
+      ultimaFormulaAuto: GDD_FORMULA_VERSION,
+      calibracionEstacionActiva: calActiva,
+      ...(!calActiva
+        ? {
+            calibracionFechaCorte: undefined,
+            calibracionBaseHF: undefined,
+            calibracionBaseGD: undefined,
+          }
+        : {}),
     },
   };
 }
@@ -402,6 +486,7 @@ function isCondicionEqual(a: CondicionHorasFrio, b: CondicionHorasFrio): boolean
     a.autoActualizarDiario === b.autoActualizarDiario &&
     a.ultimaCoordAuto === b.ultimaCoordAuto &&
     a.ultimaModeloAuto === b.ultimaModeloAuto &&
+    a.ultimaFormulaAuto === b.ultimaFormulaAuto &&
     a.modeloCalculo === b.modeloCalculo &&
     a.calibracionEstacionActiva === b.calibracionEstacionActiva &&
     a.calibracionFechaCorte === b.calibracionFechaCorte &&
@@ -449,14 +534,15 @@ export async function syncTermicaDiariaAutomatica(params: {
   }
 
   const hoyChile = getChileTodayISO();
-  const defaults = getTemporadaDefaults(hoyChile);
+  const win = resolveActiveTemporadaWindows(horasFrio);
+  const defaults = win.defaults;
   const geo = resolveOrchardGeoLocation(explotacion, parcelas);
   const coordKey = `${geo.lat.toFixed(4)},${geo.lng.toFixed(4)}`;
 
-  const iniHF = horasFrio.fechaInicioHF || defaults.fechaInicioHF;
-  const finHF = horasFrio.fechaFinHF || defaults.fechaFinHF;
-  const iniGD = horasFrio.fechaInicioGD || defaults.fechaInicioGD;
-  const finGD = horasFrio.fechaFinGD || defaults.fechaFinGD;
+  const iniHF = win.fechaInicioHF;
+  const finHF = win.fechaFinHF;
+  const iniGD = win.fechaInicioGD;
+  const finGD = win.fechaFinGD;
   const tempBase = horasFrio.tempBaseGddC ?? defaults.tempBaseGddC;
   const tempTecho = horasFrio.tempTechoGddC ?? defaults.tempTechoGddC;
   const modelo = horasFrio.modeloCalculo || 'Weinberger (< 7.2°C)';
@@ -577,11 +663,12 @@ export async function syncTermicaDiariaAutomatica(params: {
   const latestHF = latest.horasFrio;
   const latestRegs = latest.registrosTermicos;
   const latestClima = latest.clima;
+  const latestWin = resolveActiveTemporadaWindows(latestHF);
 
-  const latestIniHF = latestHF.fechaInicioHF || iniHF;
-  const latestFinHF = latestHF.fechaFinHF || finHF;
-  const latestIniGD = latestHF.fechaInicioGD || iniGD;
-  const latestFinGD = latestHF.fechaFinGD || finGD;
+  const latestIniHF = latestWin.fechaInicioHF;
+  const latestFinHF = latestWin.fechaFinHF;
+  const latestIniGD = latestWin.fechaInicioGD;
+  const latestFinGD = latestWin.fechaFinGD;
   const latestBase = latestHF.tempBaseGddC ?? tempBase;
   const latestTecho = latestHF.tempTechoGddC ?? tempTecho;
   const latestModelo = latestHF.modeloCalculo || modelo;
@@ -720,7 +807,7 @@ export async function syncTermicaDiariaAutomatica(params: {
       ? latestHF.metaVariedadGD
       : defaults.metaVariedadGD;
 
-  const calActiva = Boolean(latestHF.calibracionEstacionActiva && latestHF.calibracionFechaCorte);
+  const calActiva = latestWin.calibracionVigente;
   const totalHF = calActiva
     ? sumas.totalHFConCalibracion
     : shouldAutoSyncTotals
@@ -752,6 +839,15 @@ export async function syncTermicaDiariaAutomatica(params: {
     autoActualizarDiario: latestHF.autoActualizarDiario ?? true,
     ultimaCoordAuto: coordKey,
     ultimaModeloAuto: latestModelo,
+    ultimaFormulaAuto: GDD_FORMULA_VERSION,
+    ...(latestHF.calibracionEstacionActiva !== undefined ? { calibracionEstacionActiva: calActiva } : {}),
+    ...(!calActiva
+      ? {
+          calibracionFechaCorte: undefined,
+          calibracionBaseHF: undefined,
+          calibracionBaseGD: undefined,
+        }
+      : {}),
   };
 
   const changed =

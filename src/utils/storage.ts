@@ -41,6 +41,7 @@ import {
 } from '../types/campo';
 import { getNivelAcceso } from './permissions';
 import { getChileTodayISO, getTemporadaDefaults, normalizarCondicionHorasFrio } from './agroClimaCalculos';
+import { needsAutoTermicaRecalc, recalcularRegistrosAutoParaVentanas } from './autoTermicaHuerto';
 import { HELADAS_CONFIG } from '../config/heladasConfig';
 import { DEFAULT_UV_ALERT_CONFIG } from './uvAlertas';
 import {
@@ -650,6 +651,14 @@ export function stripDemoRecords(data: AppStateData): AppStateData {
     data.horasFrio?.fechaCorte === initialCondicionHorasFrio.fechaCorte &&
     data.horasFrio?.totalAcumuladoHF === initialCondicionHorasFrio.totalAcumuladoHF;
 
+  const cleanRegsBase = filterOutDemo(data.registrosTermicos);
+  const rawHfBase = isDemoHorasFrio
+    ? getBlankHorasFrio()
+    : normalizarCondicionHorasFrio(data.horasFrio, cleanRegsBase);
+  const upgradedTermica = needsAutoTermicaRecalc(cleanRegsBase, rawHfBase)
+    ? recalcularRegistrosAutoParaVentanas(cleanRegsBase, rawHfBase)
+    : { registrosTermicos: cleanRegsBase, horasFrio: rawHfBase };
+
   return {
     ...data,
     explotacion: isDemoExplotacion ? getBlankExplotacion() : data.explotacion,
@@ -663,10 +672,8 @@ export function stripDemoRecords(data: AppStateData): AppStateData {
     muestreosMadurez: filterOutDemo(data.muestreosMadurez),
     cosechasLote: filterOutDemo(data.cosechasLote),
     ordenesTrabajo: filterOutDemo(data.ordenesTrabajo),
-    horasFrio: isDemoHorasFrio
-      ? getBlankHorasFrio()
-      : normalizarCondicionHorasFrio(data.horasFrio, filterOutDemo(data.registrosTermicos)),
-    registrosTermicos: filterOutDemo(data.registrosTermicos),
+    horasFrio: upgradedTermica.horasFrio,
+    registrosTermicos: upgradedTermica.registrosTermicos,
     fenologia: filterOutDemo(data.fenologia),
     estadosFenologicosPersonalizados: Array.isArray(data.estadosFenologicosPersonalizados)
       ? data.estadosFenologicosPersonalizados
@@ -763,6 +770,12 @@ export function getStoredData(): AppStateData {
     }
 
     // Normalizar arreglos faltantes como [] sin volver a inyectar datos ficticios
+    const rawStoredRegs = stored.registrosTermicos || [];
+    const baseNormalizedHf = normalizarCondicionHorasFrio(stored.horasFrio, rawStoredRegs);
+    const upgradedStoredTermica = needsAutoTermicaRecalc(rawStoredRegs, baseNormalizedHf)
+      ? recalcularRegistrosAutoParaVentanas(rawStoredRegs, baseNormalizedHf)
+      : { registrosTermicos: rawStoredRegs, horasFrio: baseNormalizedHf };
+
     const normalized: AppStateData = {
       ...stored,
       parcelas: stored.parcelas || [],
@@ -775,8 +788,8 @@ export function getStoredData(): AppStateData {
       muestreosMadurez: stored.muestreosMadurez || [],
       cosechasLote: stored.cosechasLote || [],
       ordenesTrabajo: stored.ordenesTrabajo || [],
-      horasFrio: normalizarCondicionHorasFrio(stored.horasFrio, stored.registrosTermicos || []),
-      registrosTermicos: stored.registrosTermicos || [],
+      horasFrio: upgradedStoredTermica.horasFrio,
+      registrosTermicos: upgradedStoredTermica.registrosTermicos,
       fenologia: stored.fenologia || [],
       estadosFenologicosPersonalizados: stored.estadosFenologicosPersonalizados || [],
       polinizacion: stored.polinizacion || [],

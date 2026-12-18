@@ -1,6 +1,11 @@
 import * as XLSX from 'xlsx';
 import type { CondicionHorasFrio, RegistroTermicoHuerto } from '../types/campo';
-import { calcularGradosDiaPeriodo, estaEnVentana, getTemporadaDefaults } from './agroClimaCalculos';
+import {
+  calcularGradosDiaPeriodo,
+  estaEnVentana,
+  resolveActiveTemporadaWindows,
+  sumarRegistrosTermicos,
+} from './agroClimaCalculos';
 import { addDaysISO, calcularHorasFrioDiarias, getChileTodayISO } from './autoTermicaHuerto';
 import { calcularETc, getDefaultSeasonalKc } from './evapotranspiracion';
 
@@ -279,32 +284,46 @@ export async function fetchTelemetriaHistoricaClima(params: {
   const safeStart = params.startDate <= params.endDate ? params.startDate : params.endDate;
   const safeEnd = params.endDate >= params.startDate ? params.endDate : params.startDate;
 
-  const defaults = getTemporadaDefaults(safeEnd || hoyChile);
+  const win = resolveActiveTemporadaWindows({
+    ...params.horasFrio,
+    fechaCorte: params.horasFrio?.fechaCorte || safeEnd || hoyChile,
+  });
+  const defaults = win.defaults;
   const modeloHF = params.horasFrio?.modeloCalculo || 'Weinberger (< 7.2°C)';
   const tempBaseGddC = params.horasFrio?.tempBaseGddC ?? defaults.tempBaseGddC;
   const tempTechoGddC = params.horasFrio?.tempTechoGddC ?? defaults.tempTechoGddC;
-  const iniHF = params.horasFrio?.fechaInicioHF || defaults.fechaInicioHF;
-  const finHF = params.horasFrio?.fechaFinHF || defaults.fechaFinHF;
-  const iniGD = params.horasFrio?.fechaInicioGD || defaults.fechaInicioGD;
-  const finGD = params.horasFrio?.fechaFinGD || defaults.fechaFinGD;
+  const iniHF = win.fechaInicioHF;
+  const finHF = win.fechaFinHF;
+  const iniGD = win.fechaInicioGD;
+  const finGD = win.fechaFinGD;
+  const calActiva = win.calibracionVigente;
+  const corteCal = params.horasFrio?.calibracionFechaCorte || '';
+  const baseCalHF = Math.max(0, Number(params.horasFrio?.calibracionBaseHF) || 0);
+  const baseCalGD = Math.max(0, Number(params.horasFrio?.calibracionBaseGD) || 0);
 
-  // Calcular línea base estacional previa a safeStart desde registrosTermicos (si existen)
-  let baseTemporadaHF = 0;
-  let baseTemporadaGD = 0;
-  if (Array.isArray(params.registrosTermicos)) {
-    for (const r of params.registrosTermicos) {
-      const fFin = r.fechaFin || r.fechaInicio;
-      if (!fFin || fFin >= safeStart) continue;
-      if (estaEnVentana(r.fechaInicio, fFin, iniHF, finHF)) {
-        baseTemporadaHF += Number(r.horasFrioPeriodo) || 0;
-      }
-      if (estaEnVentana(r.fechaInicio, fFin, iniGD, finGD)) {
-        baseTemporadaGD += Number(r.gradosDiaPeriodo) || 0;
-      }
-    }
-  }
-  baseTemporadaHF = Number(baseTemporadaHF.toFixed(1));
-  baseTemporadaGD = Number(baseTemporadaGD.toFixed(1));
+  // Calcular línea base estacional previa a safeStart desde registrosTermicos (respetando calibración si corteCal < safeStart)
+  const regsAntesSafeStart = Array.isArray(params.registrosTermicos)
+    ? params.registrosTermicos.filter((r) => {
+        const fFin = r.fechaFin || r.fechaInicio;
+        return Boolean(fFin && fFin < safeStart);
+      })
+    : [];
+  const preSumas = sumarRegistrosTermicos(regsAntesSafeStart, {
+    ...params.horasFrio,
+    fechaInicioHF: iniHF,
+    fechaFinHF: finHF,
+    fechaInicioGD: iniGD,
+    fechaFinGD: finGD,
+    calibracionEstacionActiva: calActiva && Boolean(corteCal && corteCal < safeStart),
+  });
+  const baseTemporadaHF =
+    calActiva && corteCal && corteCal < safeStart
+      ? preSumas.totalHFConCalibracion
+      : preSumas.totalHFVentana;
+  const baseTemporadaGD =
+    calActiva && corteCal && corteCal < safeStart
+      ? preSumas.totalGDConCalibracion
+      : preSumas.totalGDVentana;
 
   const hourlyVars =
     'temperature_2m,relative_humidity_2m,precipitation,et0_fao_evapotranspiration,wind_speed_10m,wind_direction_10m,shortwave_radiation';
@@ -384,6 +403,35 @@ export async function fetchTelemetriaHistoricaClima(params: {
   let radMaxAbs: number | null = null;
   let totalHoursCount = 0;
 
+  // Precalcular aportes diarios del rango para anclar sin saltos si calibracionFechaCorte está dentro [safeStart, safeEnd]
+  let rangoHfHastaCorte = 0;
+  let rangoGdHastaCorte = 0;
+  if (calActiva && corteCal && corteCal >= safeStart) {
+    for (const fecha of sortedDates) {
+      if (fecha > corteCal) continue;
+      const dayHours = (byDay.get(fecha) || []).slice().sort((a, b) => a.horaNum - b.horaNum);
+      if (dayHours.length === 0) continue;
+      const dOverride = dailyMap.get(fecha);
+      const temps = dayHours.map((h) => h.tempC);
+      const dayTempMin = Number((dOverride?.tempMinC ?? Math.min(...temps)).toFixed(2));
+      const dayTempMax = Number((dOverride?.tempMaxC ?? Math.max(...temps)).toFixed(2));
+      const enHF = estaEnVentana(fecha, fecha, iniHF, finHF);
+      const enGD = estaEnVentana(fecha, fecha, iniGD, finGD);
+      if (enHF) {
+        rangoHfHastaCorte += calcularHorasFrioDiarias(temps, modeloHF, dayTempMin, dayTempMax);
+      }
+      if (enGD) {
+        rangoGdHastaCorte += calcularGradosDiaPeriodo(dayTempMin, dayTempMax, tempBaseGddC, tempTechoGddC, 1);
+      }
+    }
+  }
+  const calOffsetHF =
+    calActiva && corteCal && corteCal >= safeStart ? baseCalHF - rangoHfHastaCorte : baseTemporadaHF;
+  const calOffsetGD =
+    calActiva && corteCal && corteCal >= safeStart ? baseCalGD - rangoGdHastaCorte : baseTemporadaGD;
+  const effectiveBaseHF = Number(Math.max(0, calOffsetHF).toFixed(1));
+  const effectiveBaseGD = Number(Math.max(0, calOffsetGD).toFixed(1));
+
   for (const fecha of sortedDates) {
     const dayHours = (byDay.get(fecha) || []).sort((a, b) => a.horaNum - b.horaNum);
     if (dayHours.length === 0) continue;
@@ -423,8 +471,14 @@ export async function fetchTelemetriaHistoricaClima(params: {
     const dayRadMean = Number((rads.reduce((a, b) => a + b, 0) / rads.length).toFixed(2));
     const dayRadMax = Number(Math.max(...rads).toFixed(2));
 
-    const dayHf = calcularHorasFrioDiarias(temps, modeloHF, dayTempMin, dayTempMax);
-    const dayGd = calcularGradosDiaPeriodo(dayTempMin, dayTempMax, tempBaseGddC, tempTechoGddC, 1);
+    const enVentanaHFDia = estaEnVentana(fecha, fecha, iniHF, finHF);
+    const enVentanaGDDia = estaEnVentana(fecha, fecha, iniGD, finGD);
+    const dayHf = enVentanaHFDia
+      ? calcularHorasFrioDiarias(temps, modeloHF, dayTempMin, dayTempMax)
+      : 0;
+    const dayGd = enVentanaGDDia
+      ? calcularGradosDiaPeriodo(dayTempMin, dayTempMax, tempBaseGddC, tempTechoGddC, 1)
+      : 0;
 
     // Acumulados intra-día para filas horarias
     let diaRainRunning = 0;
@@ -438,6 +492,14 @@ export async function fetchTelemetriaHistoricaClima(params: {
       return Math.max(0, eff - tempBaseGddC);
     });
     const rawGddSum = rawGddWeights.reduce((a, b) => a + b, 0);
+    const maxHourTemp = Math.max(...temps);
+    const maxTempIndices =
+      rawGddSum === 0 && dayGd > 0
+        ? dayHours.reduce<number[]>((acc, h, i) => {
+            if (Math.abs(h.tempC - maxHourTemp) < 0.05) acc.push(i);
+            return acc;
+          }, [])
+        : [];
 
     const dayShort = fecha.slice(8, 10);
 
@@ -459,14 +521,18 @@ export async function fetchTelemetriaHistoricaClima(params: {
       const hrEtc = Number(calcularETc(h.etoMm, kcDia).toFixed(2));
       diaEtcRunning = Number((diaEtcRunning + hrEtc).toFixed(2));
 
-      const hfHoraRaw = computeHourlyChillContribution(h.tempC, modeloHF);
+      const hfHoraRaw = enVentanaHFDia ? computeHourlyChillContribution(h.tempC, modeloHF) : 0;
       const hfHora = Number(hfHoraRaw.toFixed(2));
       diaHfRunning = Number(Math.max(0, diaHfRunning + hfHoraRaw).toFixed(2));
 
-      // Distribuir el GDD oficial del día proporcionalmente según las horas sobre T° Base
+      // Distribuir el GDD oficial del día proporcionalmente según las horas sobre T° Base (o pico máximo diario si el seno cruza > base entre horas)
       const gdHora =
-        rawGddSum > 0
+        dayGd <= 0
+          ? 0
+          : rawGddSum > 0
           ? Number(((rawGddWeights[idx] / rawGddSum) * dayGd).toFixed(2))
+          : maxTempIndices.includes(idx) && maxTempIndices.length > 0
+          ? Number((dayGd / maxTempIndices.length).toFixed(2))
           : 0;
       diaGdRawRunning = Number((diaGdRawRunning + gdHora).toFixed(2));
 
@@ -496,11 +562,11 @@ export async function fetchTelemetriaHistoricaClima(params: {
         horasFrioHora: hfHora,
         horasFrioAcumDia: diaHfRunning,
         horasFrioAcumRango: Number((rangoHfAcum + diaHfRunning).toFixed(2)),
-        horasFrioAcumTemporada: Number((baseTemporadaHF + rangoHfAcum + diaHfRunning).toFixed(1)),
+        horasFrioAcumTemporada: Number((effectiveBaseHF + rangoHfAcum + diaHfRunning).toFixed(1)),
         gradosDiaHora: gdHora,
         gradosDiaAcumDia: diaGdRawRunning,
         gradosDiaAcumRango: Number((rangoGdAcum + diaGdRawRunning).toFixed(2)),
-        gradosDiaAcumTemporada: Number((baseTemporadaGD + rangoGdAcum + diaGdRawRunning).toFixed(2)),
+        gradosDiaAcumTemporada: Number((effectiveBaseGD + rangoGdAcum + diaGdRawRunning).toFixed(2)),
       });
 
       tempMinAbsC = tempMinAbsC === null ? h.tempC : Math.min(tempMinAbsC, h.tempC);
@@ -540,10 +606,10 @@ export async function fetchTelemetriaHistoricaClima(params: {
       radiacionMaxWm2: dayRadMax,
       horasFrioDia: dayHf,
       horasFrioAcumRango: rangoHfAcum,
-      horasFrioAcumTemporada: Number((baseTemporadaHF + rangoHfAcum).toFixed(1)),
+      horasFrioAcumTemporada: Number((effectiveBaseHF + rangoHfAcum).toFixed(1)),
       gradosDiaDia: dayGd,
       gradosDiaAcumRango: rangoGdAcum,
-      gradosDiaAcumTemporada: Number((baseTemporadaGD + rangoGdAcum).toFixed(1)),
+      gradosDiaAcumTemporada: Number((effectiveBaseGD + rangoGdAcum).toFixed(1)),
     });
   }
 
