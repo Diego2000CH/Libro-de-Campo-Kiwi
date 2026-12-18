@@ -1452,14 +1452,14 @@ function buildOrdenesSection(b: ReportBuilder, ordenes: OrdenTrabajoFitosanitari
 
       return [
         `${o.codigoReceta}\nEmisión: ${o.fechaEmision}\nProg: ${o.fechaProgramada}`,
-        sinMoj || o.superficieTotalHa <= 0
-          ? `${dest}\n${lugares}`
-          : `${dest} (${num(o.superficieTotalHa, 2)} ha)\n${lugares}`,
+        o.superficieTotalHa > 0
+          ? `${dest} (${num(o.superficieTotalHa, 2)} ha)\n${lugares}`
+          : `${dest}\n${lugares}`,
         o.objetivoFitosanitario,
         prods,
         `${
           sinMoj
-            ? 'Sin mojamiento (cantidad directa)'
+            ? `${o.equipoAplicacion ? `${o.equipoAplicacion} · ` : ''}Sin mojamiento (cantidad directa)`
             : `Agua: ${num(totalAguaL, 0)} L (${num(o.volumenCaldoLHa, 0)} L/ha)`
         }\nCar: ${o.carenciaDias}d · REI: ${o.tiempoReingresoHoras}h\nEPP: ${
           o.eppRequerido?.length ? o.eppRequerido.join(', ') : 'Estándar'
@@ -2763,8 +2763,16 @@ export function exportOrdenIndividualPDF(
   if (sinMoj) {
     b.addKpiStrip(
       [
-        { label: 'Destino(s)', value: destLabel, sublabel: sectores },
-        { label: 'Modalidad', value: 'Cantidad Directa', sublabel: 'Sin mojamiento' },
+        {
+          label: 'Destino(s)',
+          value: orden.superficieTotalHa > 0 ? `${destLabel} (${num(orden.superficieTotalHa, 2)} ha)` : destLabel,
+          sublabel: sectores,
+        },
+        {
+          label: 'Sistema / Modalidad',
+          value: orden.equipoAplicacion ? str(orden.equipoAplicacion) : 'Cantidad Directa',
+          sublabel: 'Sin mojamiento',
+        },
         {
           label: 'Insumos Bodega',
           value: `${productosOrdenados.length} prod.`,
@@ -2922,7 +2930,10 @@ export function exportOrdenIndividualPDF(
   const instruccionLines: Array<{ label?: string; text: string }> = sinMoj
     ? [
         {
-          text: 'Orden emitida fuera de cuarteles de Kiwi sin mojamiento especificado. Entregar y registrar exactamente las cantidades totales indicadas por producto.',
+          text:
+            tipoEq !== 'nebulizador'
+              ? 'Orden emitida con sistema distinto al nebulizador (sin mojamiento especificado). Entregar y registrar exactamente las cantidades totales indicadas por producto.'
+              : 'Orden emitida sin mojamiento especificado. Entregar y registrar exactamente las cantidades totales indicadas por producto.',
         },
         ...(orden.equipoAplicacion
           ? [{ label: 'Equipo / Método', text: orden.equipoAplicacion }]
@@ -2978,15 +2989,15 @@ export function exportOrdenIndividualPDF(
   exportReportDocument(
     {
       kicker: sinMoj
-        ? 'ORDEN DE TRABAJO FITOSANITARIA · SALIDA DE BODEGA (SIN MOJAMIENTO)'
-        : isBomba
-        ? 'ORDEN DE APLICACIÓN FITOSANITARIA · RECETA PARA BOMBA DE ESPALDA'
+        ? orden.equipoAplicacion
+          ? `ORDEN DE TRABAJO FITOSANITARIA · ${orden.equipoAplicacion.toUpperCase()} (SIN MOJAMIENTO)`
+          : 'ORDEN DE TRABAJO FITOSANITARIA · SALIDA DE BODEGA (SIN MOJAMIENTO)'
         : 'ORDEN DE APLICACIÓN FITOSANITARIA · RECETA PARA NEBULIZADOR',
       title: `RECETA ${orden.codigoReceta}`,
       subtitle: `Estado: ${estadoTxt} · Emisión: ${orden.fechaEmision} · Programada: ${orden.fechaProgramada}`,
       footerLabel: `${predio} · Orden ${orden.codigoReceta}`,
       extraMeta: sinMoj
-        ? `${productosOrdenados.length} producto(s) · ${destLabel}`
+        ? `${productosOrdenados.length} producto(s) · ${destLabel}${orden.superficieTotalHa > 0 ? ` · ${num(orden.superficieTotalHa, 2)} ha` : ''}`
         : `${productosOrdenados.length} producto(s) · ${num(orden.superficieTotalHa, 2)} ha`,
       accentRgb: [88, 28, 135],
       explotacion,

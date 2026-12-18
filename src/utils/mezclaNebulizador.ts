@@ -34,10 +34,24 @@ export function ordenIncluyeKiwi(
 export function esOrdenSinMojamiento(
   orden: Pick<
     OrdenTrabajoFitosanitaria,
-    'destinosAplicacion' | 'destinoAplicacion' | 'tipoOrden' | 'sinMojamiento' | 'volumenCaldoLHa' | 'totalAguaAplicadaL'
+    | 'destinosAplicacion'
+    | 'destinoAplicacion'
+    | 'tipoOrden'
+    | 'sinMojamiento'
+    | 'volumenCaldoLHa'
+    | 'totalAguaAplicadaL'
+    | 'equipoAplicacion'
+    | 'capacidadEstanqueL'
+    | 'tipoEquipoAplicacion'
   >
 ): boolean {
   if (orden.tipoOrden === 'entrega_material_riego') return false;
+  const tipoEq = inferTipoEquipoAplicacion(
+    orden.equipoAplicacion,
+    orden.capacidadEstanqueL,
+    orden.tipoEquipoAplicacion
+  );
+  if (tipoEq !== 'nebulizador') return true;
   if (orden.sinMojamiento === true) return true;
   if (ordenIncluyeKiwi(orden)) return false;
   return (Number(orden.volumenCaldoLHa) || 0) <= 0 && (Number(orden.totalAguaAplicadaL) || 0) <= 0;
@@ -270,16 +284,51 @@ export function inferTipoEquipoAplicacion(
   if (txt.includes('bomba') || txt.includes('espalda') || txt.includes('mochila')) {
     return 'bomba_espalda';
   }
+  if (
+    txt.includes('otro') ||
+    txt.includes('manual') ||
+    txt.includes('drench') ||
+    txt.includes('brocha') ||
+    txt.includes('pincel') ||
+    txt.includes('rodillo') ||
+    txt.includes('inyec')
+  ) {
+    return 'otro';
+  }
   if (typeof capacidadEstanqueL === 'number' && capacidadEstanqueL > 0 && capacidadEstanqueL <= 50) {
     return 'bomba_espalda';
   }
-  if (txt.includes('nebulizador') || txt.includes('turbo') || txt.includes('pulverizador')) {
+  if (txt.includes('nebulizador') || txt.includes('turbo') || txt.includes('atomizador') || txt.includes('pulverizador')) {
     return 'nebulizador';
   }
   if (typeof capacidadEstanqueL === 'number' && capacidadEstanqueL > 50) {
     return 'nebulizador';
   }
   return 'nebulizador';
+}
+
+export function esMetodoAplicacionNebulizador(metodoAplicacion?: string): boolean {
+  const txt = (metodoAplicacion || '').trim().toLowerCase();
+  if (!txt) return true;
+  if (
+    txt.includes('bomba') ||
+    txt.includes('espalda') ||
+    txt.includes('mochila') ||
+    txt.includes('manual') ||
+    txt.includes('brocha') ||
+    txt.includes('pincel') ||
+    txt.includes('drench') ||
+    txt.includes('voleo') ||
+    txt.includes('otro')
+  ) {
+    return false;
+  }
+  return (
+    txt.includes('nebulizador') ||
+    txt.includes('turbo') ||
+    txt.includes('atomizador') ||
+    txt.includes('pulverizador')
+  );
 }
 
 export interface ResumenCargasNebulizador {

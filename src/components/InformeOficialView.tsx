@@ -585,10 +585,16 @@ export const InformeOficialView: React.FC<InformeOficialViewProps> = ({
                     </td>
                     <td className="p-2 font-mono border-r border-stone-200 dark:border-stone-800">
                       {l.tipoLabor === 'fitosanitario' ? (
-                        <>
-                          {l.totalAguaAplicadaL ? <strong>{l.totalAguaAplicadaL.toLocaleString('es-CL')} L</strong> : null}
-                          <div className="text-[10px] text-stone-500 dark:text-stone-400">{l.volumenCaldoLHa || 1000} L/ha</div>
-                        </>
+                        (l.totalAguaAplicadaL || 0) > 0 || (l.volumenCaldoLHa || 0) > 0 ? (
+                          <>
+                            {l.totalAguaAplicadaL ? <strong>{l.totalAguaAplicadaL.toLocaleString('es-CL')} L</strong> : null}
+                            {(l.volumenCaldoLHa || 0) > 0 ? (
+                              <div className="text-[10px] text-stone-500 dark:text-stone-400">{l.volumenCaldoLHa} L/ha</div>
+                            ) : null}
+                          </>
+                        ) : (
+                          <span className="text-[10px] text-stone-400 font-sans">Sin mojamiento</span>
+                        )
                       ) : (
                         <span className="text-stone-400">—</span>
                       )}

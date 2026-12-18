@@ -31,6 +31,7 @@ import {
   revertirDeduccionFefoInventario,
 } from '../utils/fefoInventario';
 import { formatProductDateLabel } from '../utils/productDates';
+import { esMetodoAplicacionNebulizador } from '../utils/mezclaNebulizador';
 import {
   evaluateAutorizacionKiwiPorTexto,
   lookupCatalogoAgroquimico,
@@ -154,7 +155,8 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
       const sup = initialLabor.superficieTratadaHa || getSup(pId);
       const plantas = initialLabor.plantasPorHaReferencia || getPlantas(pId);
       const ins = inventario.find((i) => i.id === initialLabor.insumoId);
-      const caldo = initialLabor.volumenCaldoLHa ?? 1000;
+      const esNebInit = esMetodoAplicacionNebulizador(initialLabor.metodoAplicacion);
+      const caldo = esNebInit ? (initialLabor.volumenCaldoLHa ?? 1000) : 0;
       const appNombre = initialLabor.aplicadorNombre || '';
       const matchedUser = usuarios.find((u) => u.nombre === appNombre);
 
@@ -445,6 +447,7 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
   const reingresoMostrado = selectedInsumo
     ? (selectedInsumo.tiempoReingresoHoras ?? 0)
     : reingresoManualHoras;
+  const esMetodoNebulizador = esMetodoAplicacionNebulizador(metodoAplicacion);
   const evalPulverizacion = evaluarVentanaPulverizacion(climaActual);
   const invBasePreview =
     initialLabor &&
@@ -673,7 +676,9 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
         (isFert
           ? `FERTILIZACIÓN (${metodoAplicacion}): ${insumoNombreFinal || 'Fertilizante'} · ${dosisPorHa} ${unidadMostrada}/ha (${dosisPorPlanta} ${unidadDosisPlanta})`
           : isFito
-          ? `FITOSANITARIO: ${insumoNombreFinal || 'Aplicación agrícola'}${resolvedIngrediente ? ` (${resolvedIngrediente})` : ''} · ${totalAguaAplicadaL} L de agua`
+          ? `FITOSANITARIO: ${insumoNombreFinal || 'Aplicación agrícola'}${resolvedIngrediente ? ` (${resolvedIngrediente})` : ''}${
+              esMetodoNebulizador && totalAguaAplicadaL > 0 ? ` · ${totalAguaAplicadaL} L de agua` : ` · ${metodoAplicacion}`
+            }`
           : isRiego
           ? `RIEGO: ${volumenM3} m³ de agua`
           : `${tipoLabor.toUpperCase()}: Labor agronómica general`),
@@ -695,8 +700,8 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
       unidadDosisPlanta: isFert ? unidadDosisPlanta : undefined,
       plantasPorHaReferencia: isFert ? Number(plantasPorHaRef) || 555 : undefined,
       superficieTratadaHa: isFitoOrFert ? superficieBase : undefined,
-      volumenCaldoLHa: isFito ? Number(volumenCaldoLHa) || 0 : undefined,
-      totalAguaAplicadaL: isFito ? Number(totalAguaAplicadaL) || 0 : undefined,
+      volumenCaldoLHa: isFito && esMetodoNebulizador ? Number(volumenCaldoLHa) || 0 : undefined,
+      totalAguaAplicadaL: isFito && esMetodoNebulizador ? Number(totalAguaAplicadaL) || 0 : undefined,
       totalInsumoUtilizado: isFitoOrFert && insumoNombreFinal ? totalInsumoCalculado : undefined,
       unidadMedida: isFitoOrFert && insumoNombreFinal ? unidadMostrada : undefined,
       metodoAplicacion: isFitoOrFert ? metodoAplicacion : undefined,
@@ -1095,7 +1100,7 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
                 })()}
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              <div className={`grid grid-cols-2 ${esMetodoNebulizador ? 'sm:grid-cols-5' : 'sm:grid-cols-3'} gap-2`}>
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Dosis por Ha:</label>
                   <NumericInput
@@ -1132,31 +1137,35 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
                     </span>
                   )}
                 </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Mojamiento (L/ha):</label>
-                  <NumericInput
-                    integer
-                    min="0"
-                    value={volumenCaldoLHa}
-                    onChangeNumber={(val) => handleVolumenCaldoChange(val)}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono tabular-nums text-xs dark:text-stone-100"
-                    placeholder="1000"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Total Agua Aplicada (L):</label>
-                  <NumericInput
-                    min="0"
-                    step="1"
-                    value={totalAguaAplicadaL}
-                    onChangeNumber={(val) => setTotalAguaAplicadaL(val)}
-                    className="w-full p-2 bg-white dark:bg-stone-800 border border-purple-300 dark:border-purple-700 rounded-lg font-bold font-mono text-purple-950 dark:text-purple-100 tabular-nums text-xs"
-                    required
-                  />
-                  <span className="text-[10px] text-stone-500 dark:text-stone-400 font-mono tabular-nums">
-                    Base {superficieBase} ha
-                  </span>
-                </div>
+                {esMetodoNebulizador && (
+                  <>
+                    <div>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Mojamiento (L/ha):</label>
+                      <NumericInput
+                        integer
+                        min="0"
+                        value={volumenCaldoLHa}
+                        onChangeNumber={(val) => handleVolumenCaldoChange(val)}
+                        className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-mono tabular-nums text-xs dark:text-stone-100"
+                        placeholder="1000"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Total Agua Aplicada (L):</label>
+                      <NumericInput
+                        min="0"
+                        step="1"
+                        value={totalAguaAplicadaL}
+                        onChangeNumber={(val) => setTotalAguaAplicadaL(val)}
+                        className="w-full p-2 bg-white dark:bg-stone-800 border border-purple-300 dark:border-purple-700 rounded-lg font-bold font-mono text-purple-950 dark:text-purple-100 tabular-nums text-xs"
+                        required
+                      />
+                      <span className="text-[10px] text-stone-500 dark:text-stone-400 font-mono tabular-nums">
+                        Base {superficieBase} ha
+                      </span>
+                    </div>
+                  </>
+                )}
                 <div>
                   <div className="flex items-center justify-between gap-1 mb-1">
                     <label className="block font-bold text-stone-700 dark:text-stone-300">Carencia SAG:</label>
@@ -1204,26 +1213,58 @@ export const ModalLabor: React.FC<ModalLaborProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Maquinaria / Pulverizador:</label>
-                  <div className="flex gap-1 mb-1">
-                    {['Nebulizador / Turbo Pulverizador', 'Bomba de Espalda'].map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => setMetodoAplicacion(preset)}
-                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold border cursor-pointer transition-colors ${
-                          metodoAplicacion.toLowerCase().includes(preset.toLowerCase().split(' ')[0])
-                            ? 'bg-emerald-800 text-white border-emerald-800'
-                            : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 border-stone-200 dark:border-stone-700'
-                        }`}
-                      >
-                        {preset === 'Bomba de Espalda' ? 'Bomba de Espalda' : 'Nebulizador'}
-                      </button>
-                    ))}
+                  <div className="flex flex-wrap gap-1 mb-1">
+                    {['Nebulizador / Turbo Pulverizador', 'Bomba de Espalda', 'Otro Equipo'].map((preset) => {
+                      const isSel =
+                        preset === 'Otro Equipo'
+                          ? !esMetodoNebulizador && !metodoAplicacion.toLowerCase().includes('bomba') && !metodoAplicacion.toLowerCase().includes('espalda')
+                          : preset === 'Bomba de Espalda'
+                          ? metodoAplicacion.toLowerCase().includes('bomba') || metodoAplicacion.toLowerCase().includes('espalda')
+                          : esMetodoNebulizador;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            setMetodoAplicacion(preset);
+                            if (esMetodoAplicacionNebulizador(preset)) {
+                              const nextCaldo = volumenCaldoLHa > 0 ? volumenCaldoLHa : 1000;
+                              setVolumenCaldoLHa(nextCaldo);
+                              setTotalAguaAplicadaL(Number((superficieBase * nextCaldo).toFixed(0)));
+                            } else {
+                              setVolumenCaldoLHa(0);
+                              setTotalAguaAplicadaL(0);
+                            }
+                          }}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold border cursor-pointer transition-colors ${
+                            isSel
+                              ? 'bg-emerald-800 text-white border-emerald-800'
+                              : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 border-stone-200 dark:border-stone-700'
+                          }`}
+                        >
+                          {preset === 'Bomba de Espalda'
+                            ? 'Bomba de Espalda'
+                            : preset === 'Otro Equipo'
+                            ? 'Otro Equipo'
+                            : 'Nebulizador'}
+                        </button>
+                      );
+                    })}
                   </div>
                   <input
                     type="text"
                     value={metodoAplicacion}
-                    onChange={(e) => setMetodoAplicacion(e.target.value)}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setMetodoAplicacion(nextVal);
+                      if (!esMetodoAplicacionNebulizador(nextVal)) {
+                        setVolumenCaldoLHa(0);
+                        setTotalAguaAplicadaL(0);
+                      } else if (volumenCaldoLHa <= 0) {
+                        setVolumenCaldoLHa(1000);
+                        setTotalAguaAplicadaL(Number((superficieBase * 1000).toFixed(0)));
+                      }
+                    }}
                     className="w-full p-2 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg text-xs dark:text-stone-100"
                   />
                 </div>

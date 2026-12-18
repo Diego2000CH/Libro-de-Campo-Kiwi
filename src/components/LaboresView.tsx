@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { RegistroLabor, Parcela, TipoLabor, ExplotacionAgricola } from '../types/campo';
 import { exportLaboresPDF } from '../utils/pdfExport';
 import { evaluateAutorizacionKiwiPorTexto } from '../utils/agroquimicosCatalogo';
+import { esMetodoAplicacionNebulizador } from '../utils/mezclaNebulizador';
 import { getLaborFotos } from './MonitoreoView';
 import { 
   Sprout, 
@@ -358,13 +359,21 @@ export const LaboresView: React.FC<LaboresViewProps> = ({
                     </div>
                     <div>
                       <span className="text-stone-500 dark:text-stone-400 block text-[10px] uppercase font-bold">Total Agua Aplicada</span>
-                      <strong className="font-mono text-cyan-950 dark:text-cyan-100 tabular-nums">
-                        {totalAguaMostrar !== undefined ? `${totalAguaMostrar.toLocaleString('es-CL')} L` : '—'}
-                      </strong>
-                      {labor.volumenCaldoLHa && (
-                        <span className="block text-[10px] text-stone-500 dark:text-stone-400 font-mono tabular-nums">
-                          ({labor.volumenCaldoLHa} L/ha)
-                        </span>
+                      {!esMetodoAplicacionNebulizador(labor.metodoAplicacion) && !(totalAguaMostrar && totalAguaMostrar > 0) ? (
+                        <strong className="font-semibold text-purple-900 dark:text-purple-300 text-[11px]">
+                          Sin mojamiento
+                        </strong>
+                      ) : (
+                        <>
+                          <strong className="font-mono text-cyan-950 dark:text-cyan-100 tabular-nums">
+                            {totalAguaMostrar !== undefined && totalAguaMostrar > 0 ? `${totalAguaMostrar.toLocaleString('es-CL')} L` : '—'}
+                          </strong>
+                          {labor.volumenCaldoLHa && labor.volumenCaldoLHa > 0 ? (
+                            <span className="block text-[10px] text-stone-500 dark:text-stone-400 font-mono tabular-nums">
+                              ({labor.volumenCaldoLHa} L/ha)
+                            </span>
+                          ) : null}
+                        </>
                       )}
                     </div>
                     <div>
