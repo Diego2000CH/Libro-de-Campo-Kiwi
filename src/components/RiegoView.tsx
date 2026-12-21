@@ -8,6 +8,8 @@ import {
   MetodoRiego
 } from '../types/campo';
 import { getStoredSectoresRiego, saveStoredSectoresRiego } from '../utils/storage';
+import { getSectorRealColor } from '../utils/sectoresPlanoReal';
+import { PlanoRiegoRealPanel } from './PlanoRiegoRealPanel';
 import { exportRiegoPDF } from '../utils/pdfExport';
 import { calcularETc, resolveClimaKc } from '../utils/evapotranspiracion';
 import {
@@ -724,6 +726,15 @@ export const RiegoView: React.FC<RiegoViewProps> = ({
         </div>
       </div>
 
+      {/* Plano Real de Riego y Referencia de los 4 Sectores (13.95 ha) */}
+      <PlanoRiegoRealPanel
+        variant="card"
+        sectoresActuales={sectoresRiego}
+        parcelas={parcelas}
+        canEdit={canEdit}
+        onApplySectores={saveSectores}
+      />
+
       {/* Grid de los Sectores de Riego */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
@@ -732,7 +743,7 @@ export const RiegoView: React.FC<RiegoViewProps> = ({
             Sectores de Riego del Huerto ({sectoresRiego.length} sectores)
           </h2>
           <span className="text-xs text-stone-400 font-mono tabular-nums">
-            Superficie bajo riego: {sectoresRiego.reduce((a, s) => a + (s.ha || 0), 0).toFixed(1)} ha
+            Superficie bajo riego: {sectoresRiego.reduce((a, s) => a + (s.ha || 0), 0).toFixed(2)} ha
           </span>
         </div>
 
@@ -740,7 +751,7 @@ export const RiegoView: React.FC<RiegoViewProps> = ({
           <div className="p-6 bg-white dark:bg-stone-900 rounded-2xl border border-dashed border-stone-300 dark:border-stone-700 text-center space-y-2">
             <p className="text-xs font-bold text-stone-700 dark:text-stone-300">No hay sectores de riego configurados todavía.</p>
             <p className="text-[11px] text-stone-500 dark:text-stone-400">
-              Agrega tus sectores reales de riego para calcular láminas, caudales y asociar cuarteles automáticamente.
+              Carga los 4 sectores del plano real arriba o agrega tus sectores manualmente para calcular láminas y caudales.
             </p>
             {canEdit && (
               <button
@@ -759,6 +770,7 @@ export const RiegoView: React.FC<RiegoViewProps> = ({
               const cuarteles = getParcelasForSector(sec.id);
               const turnosSector = turnosRiego.filter((t) => String(t.sectorRiegoId) === String(sec.id));
               const ultTurno = turnosSector[0];
+              const sectorColor = getSectorRealColor(sec);
 
               return (
                 <div
@@ -766,11 +778,14 @@ export const RiegoView: React.FC<RiegoViewProps> = ({
                   className="p-4 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs hover:shadow-xs transition-shadow space-y-3"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="px-2 py-0.5 rounded-md bg-cyan-100 dark:bg-cyan-950/60 text-cyan-900 dark:text-cyan-200 font-extrabold text-[11px]">
+                    <span
+                      className="px-2 py-0.5 rounded-md text-white font-extrabold text-[11px] shadow-2xs"
+                      style={{ backgroundColor: sectorColor }}
+                    >
                       Sector {sec.id}
                     </span>
                     <span className="text-xs font-mono font-bold text-stone-700 dark:text-stone-300 tabular-nums">
-                      {sec.ha || 0} ha
+                      {(sec.ha || 0).toFixed(2)} ha
                     </span>
                   </div>
 
@@ -784,12 +799,14 @@ export const RiegoView: React.FC<RiegoViewProps> = ({
                   <div className="p-2.5 bg-stone-50 dark:bg-stone-800/70 rounded-xl space-y-1 text-xs">
                     <div className="flex justify-between text-stone-600 dark:text-stone-400">
                       <span>Caudal de diseño:</span>
-                      <strong className="text-stone-900 dark:text-stone-100 font-mono tabular-nums">{sec.caudalDisenoLs || 0} L/s</strong>
+                      <strong className="text-stone-900 dark:text-stone-100 font-mono tabular-nums">
+                        {sec.caudalDisenoLs && sec.caudalDisenoLs > 0 ? `${sec.caudalDisenoLs} L/s` : 'Por definir'}
+                      </strong>
                     </div>
                     <div className="flex justify-between text-stone-600 dark:text-stone-400 gap-2">
                       <span>Cuarteles:</span>
-                      <strong className="text-cyan-800 dark:text-cyan-300 text-right">
-                        {cuarteles.length > 0 ? cuarteles.map((c) => c.codigoCuartel).join(', ') : 'Ninguno'}
+                      <strong className={cuarteles.length > 0 ? 'text-cyan-800 dark:text-cyan-300 text-right' : 'text-amber-700 dark:text-amber-400 text-right'}>
+                        {cuarteles.length > 0 ? cuarteles.map((c) => c.codigoCuartel).join(', ') : 'Por asignar'}
                       </strong>
                     </div>
                     <div className="flex justify-between text-stone-600 dark:text-stone-400">
@@ -1731,13 +1748,16 @@ export const RiegoView: React.FC<RiegoViewProps> = ({
                     >
                       <div>
                         <div className="font-bold text-stone-900 dark:text-stone-100 text-xs flex items-center gap-2">
-                          <span className="px-1.5 py-0.5 rounded bg-cyan-100 dark:bg-cyan-950/60 text-cyan-900 dark:text-cyan-200 font-extrabold text-[10px]">
+                          <span
+                            className="px-1.5 py-0.5 rounded text-white font-extrabold text-[10px]"
+                            style={{ backgroundColor: getSectorRealColor(sec) }}
+                          >
                             ID {sec.id}
                           </span>
                           <span>{sec.nombre}</span>
                         </div>
                         <div className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5 font-mono">
-                          {sec.ha} ha · {sec.caudalDisenoLs} L/s · {sec.descripcion}
+                          {(sec.ha || 0).toFixed(2)} ha · {sec.caudalDisenoLs && sec.caudalDisenoLs > 0 ? `${sec.caudalDisenoLs} L/s` : 'Caudal por definir'} · {sec.descripcion}
                         </div>
                       </div>
 

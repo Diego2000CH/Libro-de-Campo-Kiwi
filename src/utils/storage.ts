@@ -114,22 +114,30 @@ export function saveStoredSectoresRiego(sectores: SectorRiego[]): void {
   }
 }
 
+const LEGACY_DEMO_SECTORES = new Map<string, string>([
+  ['1', 'Sector 1 - Cuartel 1 (Parrón Español Norte)'],
+  ['2', 'Sector 2 - Cuartel 2 (Parrón Español Centro)'],
+  ['3', 'Sector 3 - Cuartel 3 (Parrón Español Sur)'],
+  ['4', 'Sector 4 - Cuartel 4 (Espaldera T-Bar Este)'],
+]);
+
 export function cleanDemoSectoresRiego(): void {
   try {
     const raw = localStorage.getItem(SECTORES_RIEGO_STORAGE_KEY);
     if (!raw) {
-      localStorage.setItem(SECTORES_RIEGO_STORAGE_KEY, '[]');
+      localStorage.setItem(SECTORES_RIEGO_STORAGE_KEY, JSON.stringify(initialSectoresRiego));
       return;
     }
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length === 0) return;
 
-    const demoSet = new Map(initialSectoresRiego.map((s) => [String(s.id), s.nombre]));
     const onlyDemo = parsed.every(
-      (s: SectorRiego) => demoSet.has(String(s.id)) && demoSet.get(String(s.id)) === s.nombre
+      (s: SectorRiego) =>
+        LEGACY_DEMO_SECTORES.has(String(s.id)) &&
+        LEGACY_DEMO_SECTORES.get(String(s.id)) === s.nombre
     );
     if (onlyDemo) {
-      saveStoredSectoresRiego([]);
+      saveStoredSectoresRiego(initialSectoresRiego);
     }
   } catch (e) {
     console.warn('Error limpiando sectores demo:', e);

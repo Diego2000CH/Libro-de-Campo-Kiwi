@@ -1512,10 +1512,10 @@ export const initialClimaLaCabana: ClimaCondiciones = {
 };
 
 export const initialSectoresRiego: SectorRiego[] = [
-  { id: 1, nombre: 'Sector 1 - Cuartel 1 (Parrón Español Norte)', ha: 4.8, caudalDisenoLs: 22.0, descripcion: 'Goteo autocompensado 2.3 L/h por emisor' },
-  { id: 2, nombre: 'Sector 2 - Cuartel 2 (Parrón Español Centro)', ha: 6.2, caudalDisenoLs: 24.5, descripcion: 'Goteo autocompensado doble línea' },
-  { id: 3, nombre: 'Sector 3 - Cuartel 3 (Parrón Español Sur)', ha: 7.5, caudalDisenoLs: 26.0, descripcion: 'Microaspersión y goteo doble línea' },
-  { id: 4, nombre: 'Sector 4 - Cuartel 4 (Espaldera T-Bar Este)', ha: 6.0, caudalDisenoLs: 20.0, descripcion: 'Goteo autocompensado alta eficiencia' }
+  { id: 1, nombre: 'Sector 1', ha: 3.3, caudalDisenoLs: 0, colorHex: '#16a34a', descripcion: 'Microaspersión · Zona norte / noreste (incluye ala noroeste). Referencia plano real Fundo La Cabaña.' },
+  { id: 2, nombre: 'Sector 2', ha: 3.42, caudalDisenoLs: 0, colorHex: '#7e22ce', descripcion: 'Microaspersión · Zona sureste junto a la línea matriz desde Sala de Riego. Referencia plano real Fundo La Cabaña.' },
+  { id: 3, nombre: 'Sector 3', ha: 3.53, caudalDisenoLs: 0, colorHex: '#ea580c', descripcion: 'Microaspersión · Franja central NO–SE entre Sector 1 y Sector 4. Referencia plano real Fundo La Cabaña.' },
+  { id: 4, nombre: 'Sector 4', ha: 3.7, caudalDisenoLs: 0, colorHex: '#ca8a04', descripcion: 'Microaspersión · Zona sur / suroeste (2 sub-bloques separados por camino interior, 3.70 ha totales). Referencia plano real Fundo La Cabaña.' }
 ];
 
 export const initialMuestreosBrotacion: MuestreoBrotacion[] = [

@@ -19,6 +19,12 @@ import {
 } from '../types/campo';
 import { getStoredSectoresRiego, saveStoredSectoresRiego } from '../utils/storage';
 import {
+  SECTORES_RIEGO_PLANO_REAL,
+  PLANO_RIEGO_TOTAL_HA,
+  getSectorRealColor,
+} from '../utils/sectoresPlanoReal';
+import { PlanoRiegoRealPanel } from './PlanoRiegoRealPanel';
+import {
   BBCH_SUGERENCIAS,
   combinarCatalogoFenologico,
   formatEstadoFenologicoLabel,
@@ -219,14 +225,15 @@ export const generarPoligonoDesdeCirculo = (
   return pts;
 };
 
-// Configuración de tipos de mapa de Google Maps Platform
+// Configuración de tipos de mapa de Google Maps Platform + Plano real de riego
 type MapLayerType =
   | 'google_hibrido'
   | 'google_satelite'
   | 'google_calles'
-  | 'google_terreno';
+  | 'google_terreno'
+  | 'plano_real_riego';
 
-const GOOGLE_MAP_TYPE_ID: Record<MapLayerType, string> = {
+const GOOGLE_MAP_TYPE_ID: Record<Exclude<MapLayerType, 'plano_real_riego'>, string> = {
   google_hibrido: 'hybrid',
   google_satelite: 'satellite',
   google_calles: 'roadmap',
@@ -1438,7 +1445,11 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
     });
   };
 
-  const handleCreateAndAssignSector = (customLabel?: string) => {
+  const handleCreateAndAssignSector = (
+    customLabel?: string,
+    customHa?: number,
+    customColorHex?: string
+  ) => {
     const label = (customLabel ?? nuevoSectorNombre).trim();
     if (!label) return;
 
@@ -1459,12 +1470,13 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
       .map((s) => (typeof s.id === 'number' ? s.id : parseInt(String(s.id), 10)))
       .filter((n) => Number.isFinite(n));
     const nextId = numericIds.length > 0 ? Math.max(...numericIds) + 1 : 1;
-    const haSec = parseDecimalInput(nuevoSectorHa, 0);
+    const haSec = customHa !== undefined && customHa > 0 ? customHa : parseDecimalInput(nuevoSectorHa, 0);
 
     const nuevoSector: SectorRiego = {
       id: nextId,
       nombre: label,
       ...(haSec > 0 ? { ha: haSec } : {}),
+      ...(customColorHex ? { colorHex: customColorHex } : {}),
     };
     const nextList = [...sectoresDisponibles, nuevoSector];
     setSectoresDisponibles(nextList);
@@ -1630,35 +1642,60 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
               >
                 ⛰️ Relieve
               </button>
+              <button
+                type="button"
+                onClick={() => setMapLayer('plano_real_riego')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                  mapLayer === 'plano_real_riego'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-emerald-300 hover:text-white'
+                }`}
+              >
+                📐 Plano Riego (13.95 ha)
+              </button>
             </div>
           </div>
 
           {/* Filtros de Capas Visibles */}
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-[10px] font-bold uppercase text-stone-400 tracking-wider">Ver:</span>
-            {[
-              { id: 'todos', label: 'Todos' },
-              { id: 'cuarteles', label: `🥝 Cuarteles (${parcelas.length})` },
-              { id: 'barbecho', label: `🌾 Barbechos` },
-              { id: 'infraestructura', label: `🏢 Bodegas & Oficinas` },
-              { id: 'riego', label: `💧 Riego & Pozo` }
-            ].map(f => (
-              <button
-                key={f.id}
-                onClick={() => setFiltroCapa(f.id as any)}
-                className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors cursor-pointer border ${
-                  filtroCapa === f.id
-                    ? 'bg-emerald-700 text-white border-emerald-600'
-                    : 'bg-stone-800 text-stone-300 border-stone-700 hover:bg-stone-700'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
+          {mapLayer !== 'plano_real_riego' && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[10px] font-bold uppercase text-stone-400 tracking-wider">Ver:</span>
+              {[
+                { id: 'todos', label: 'Todos' },
+                { id: 'cuarteles', label: `🥝 Cuarteles (${parcelas.length})` },
+                { id: 'barbecho', label: `🌾 Barbechos` },
+                { id: 'infraestructura', label: `🏢 Bodegas & Oficinas` },
+                { id: 'riego', label: `💧 Riego & Pozo` }
+              ].map(f => (
+                <button
+                  key={f.id}
+                  onClick={() => setFiltroCapa(f.id as any)}
+                  className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors cursor-pointer border ${
+                    filtroCapa === f.id
+                      ? 'bg-emerald-700 text-white border-emerald-600'
+                      : 'bg-stone-800 text-stone-300 border-stone-700 hover:bg-stone-700'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Visualizador del Mapa Oficial Google Maps Platform */}
+        {/* Visualizador del Mapa Oficial Google Maps Platform o Plano Real de Riego */}
+        {mapLayer === 'plano_real_riego' ? (
+          <PlanoRiegoRealPanel
+            variant="embedded"
+            sectoresActuales={sectoresDisponibles}
+            parcelas={parcelas}
+            canEdit={canEdit}
+            onApplySectores={(next) => {
+              setSectoresDisponibles(next);
+              saveStoredSectoresRiego(next);
+            }}
+          />
+        ) : (
         <div className="relative w-full h-[520px] bg-stone-900">
           {mapsApiKey ? (
             <APIProvider
@@ -1949,23 +1986,50 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
             </div>
           )}
         </div>
+        )}
 
-        {/* Leyenda de Puntos & Marcadores */}
+        {/* Leyenda de Puntos & Marcadores / Sectores de Riego */}
         <div className="p-3 bg-stone-50 dark:bg-stone-800/70 border-t border-stone-200 dark:border-stone-800 flex items-center justify-between gap-2 flex-wrap text-xs text-stone-600 dark:text-stone-400">
-          <div className="flex items-center gap-3 flex-wrap text-[11px]">
-            <span className="font-bold text-stone-800 dark:text-stone-200">Leyenda:</span>
-            <span>🥝 Cuartel (Polígono real / círculo ha)</span>
-            <span>🌾 Barbecho</span>
-            <span>🧪 Bodega</span>
-            <span>🏢 Oficina</span>
-            <span>🏡 Casa Patronal</span>
-            <span>💧 Caseta Riego</span>
-            <span>🚰 Pozo DGA</span>
-            <span>🚜 Taller</span>
-          </div>
-          <span className="text-[10px] text-stone-400">
-            Usa «Trazar Polígono de Cuartel» o «Editar Polígono» para dibujar la forma exacta en el mapa.
-          </span>
+          {mapLayer === 'plano_real_riego' ? (
+            <>
+              <div className="flex items-center gap-3 flex-wrap text-[11px]">
+                <span className="font-bold text-stone-800 dark:text-stone-200">
+                  Sectores del Plano ({PLANO_RIEGO_TOTAL_HA.toFixed(2)} ha):
+                </span>
+                {SECTORES_RIEGO_PLANO_REAL.map((sec) => (
+                  <span key={sec.id} className="inline-flex items-center gap-1.5 font-semibold text-stone-700 dark:text-stone-300">
+                    <span
+                      className="w-3 h-3 rounded-sm border border-black/15 shrink-0"
+                      style={{ backgroundColor: getSectorRealColor(sec) }}
+                    />
+                    <span>
+                      {sec.nombre} ({(sec.ha || 0).toFixed(2)} ha)
+                    </span>
+                  </span>
+                ))}
+              </div>
+              <span className="text-[10px] text-amber-700 dark:text-amber-400 font-medium">
+                Asigna cada cuartel real manualmente en las tarjetas inferiores.
+              </span>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center gap-3 flex-wrap text-[11px]">
+                <span className="font-bold text-stone-800 dark:text-stone-200">Leyenda:</span>
+                <span>🥝 Cuartel (Polígono real / círculo ha)</span>
+                <span>🌾 Barbecho</span>
+                <span>🧪 Bodega</span>
+                <span>🏢 Oficina</span>
+                <span>🏡 Casa Patronal</span>
+                <span>💧 Caseta Riego</span>
+                <span>🚰 Pozo DGA</span>
+                <span>🚜 Taller</span>
+              </div>
+              <span className="text-[10px] text-stone-400">
+                Usa «Plano Riego (13.95 ha)» para ver los 4 sectores reales o «Trazar Polígono de Cuartel» para dibujar cada cuartel.
+              </span>
+            </>
+          )}
         </div>
       </div>
 
@@ -2883,14 +2947,20 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
                       Aún no tienes sectores de riego creados en el predio. Crea uno con el nombre que quieras abajo o activa rápidamente un sector base:
                     </p>
                     <div className="flex flex-wrap gap-1.5">
-                      {[1, 2, 3, 4].map((num) => (
+                      {SECTORES_RIEGO_PLANO_REAL.map((sec) => (
                         <button
-                          key={num}
+                          key={sec.id}
                           type="button"
-                          onClick={() => handleCreateAndAssignSector(`Sector ${num}`)}
-                          className="px-2.5 py-1 bg-cyan-100 dark:bg-cyan-950/60 hover:bg-cyan-700 hover:text-white text-cyan-900 dark:text-cyan-200 border border-cyan-300 dark:border-cyan-700 rounded-lg text-[11px] font-bold cursor-pointer transition-colors"
+                          onClick={() => handleCreateAndAssignSector(sec.nombre, sec.ha, sec.colorHex)}
+                          className="px-2.5 py-1 bg-cyan-100 dark:bg-cyan-950/60 hover:bg-cyan-700 hover:text-white text-cyan-900 dark:text-cyan-200 border border-cyan-300 dark:border-cyan-700 rounded-lg text-[11px] font-bold cursor-pointer transition-colors inline-flex items-center gap-1.5"
                         >
-                          + Sector {num}
+                          <span
+                            className="w-2.5 h-2.5 rounded-sm shrink-0 border border-black/15"
+                            style={{ backgroundColor: sec.colorHex }}
+                          />
+                          <span>
+                            + {sec.nombre} ({(sec.ha || 0).toFixed(2)} ha)
+                          </span>
                         </button>
                       ))}
                     </div>

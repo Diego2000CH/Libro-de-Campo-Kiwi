@@ -114,6 +114,7 @@ export interface SectorRiego {
   ha?: number;
   caudalDisenoLs?: number;
   descripcion?: string;
+  colorHex?: string;
 }
 
 export type TipoLugarPredio = 
