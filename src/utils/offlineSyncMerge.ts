@@ -49,6 +49,11 @@ const MODULE_DESCRIPTORS: Array<{
       `${String(x.tipoLabor || 'Labor')} · ${String(x.parcelaNombre || x.fecha || '')}`,
   },
   {
+    key: 'sectoresRiego',
+    modulo: 'Sectores de Riego',
+    labelOf: (x) => `${String(x.nombre || `Sector ${x.id ?? ''}`)} (${String(x.ha ?? 0)} ha)`,
+  },
+  {
     key: 'turnosRiego',
     modulo: 'Turnos de Riego',
     labelOf: (x) => `${String(x.sectorNombre || 'Riego')} (${String(x.fecha || '')})`,

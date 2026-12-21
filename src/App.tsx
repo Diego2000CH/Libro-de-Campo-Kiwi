@@ -84,6 +84,7 @@ import {
   stripDemoRecords,
   getBlankClima,
   cleanDemoSectoresRiego,
+  getStoredSectoresRiego,
   saveStoredSectoresRiego
 } from './utils/storage';
 import { 
@@ -147,6 +148,7 @@ import {
   RegistroTermicoHuerto,
   SeguimientoFenologico,
   EstadoFenologicoCatalogo,
+  SectorRiego,
   RegistroPolinizacion,
   MuestreoBrotacion,
   ConteoBotonesFlorales,
@@ -269,7 +271,30 @@ export default function App() {
     getStoredEstadosFenologicosPersonalizados
   );
   const [polinizacion, setPolinizacion] = useState<RegistroPolinizacion[]>(getStoredPolinizacion);
+  const [sectoresRiego, setSectoresRiego] = useState<SectorRiego[]>(() => {
+    cleanDemoSectoresRiego();
+    return getStoredSectoresRiego();
+  });
   const [turnosRiego, setTurnosRiego] = useState<TurnoRiego[]>(getStoredTurnosRiego);
+
+  const sectoresRiegoRef = useRef<SectorRiego[]>(sectoresRiego);
+  sectoresRiegoRef.current = sectoresRiego;
+
+  const handleUpdateSectoresRiego = (next: SectorRiego[]) => {
+    setSectoresRiego(next);
+    saveStoredSectoresRiego(next);
+  };
+
+  useEffect(() => {
+    const syncFromLocalEvent = () => {
+      const latest = getStoredSectoresRiego();
+      if (JSON.stringify(latest) !== JSON.stringify(sectoresRiegoRef.current)) {
+        setSectoresRiego(latest);
+      }
+    };
+    window.addEventListener('fundo_sectores_updated', syncFromLocalEvent);
+    return () => window.removeEventListener('fundo_sectores_updated', syncFromLocalEvent);
+  }, []);
   const [eventualidades, setEventualidades] = useState<EventualidadHuerto[]>(getStoredEventualidades);
   const [controlesHelada, setControlesHelada] = useState<ControlHeladaRegistro[]>(getStoredControlesHelada);
   const [configControlHeladas, setConfigControlHeladas] = useState<ConfigControlHeladas>(
@@ -463,6 +488,7 @@ export default function App() {
       aplicacionesPolen,
       planesCargaRaleo,
       evaluacionesCuajaSemillas,
+      sectoresRiego,
       turnosRiego,
       clima,
       eventualidades,
@@ -529,6 +555,10 @@ export default function App() {
     if (Array.isArray(d.aplicacionesPolen)) setAplicacionesPolen(d.aplicacionesPolen);
     if (Array.isArray(d.planesCargaRaleo)) setPlanesCargaRaleo(d.planesCargaRaleo);
     if (Array.isArray(d.evaluacionesCuajaSemillas)) setEvaluacionesCuajaSemillas(d.evaluacionesCuajaSemillas);
+    if (Array.isArray(d.sectoresRiego) && d.sectoresRiego.length > 0) {
+      setSectoresRiego(d.sectoresRiego);
+      saveStoredSectoresRiego(d.sectoresRiego);
+    }
     if (Array.isArray(d.turnosRiego)) setTurnosRiego(d.turnosRiego);
     if (d.clima) setClima(d.clima);
     if (Array.isArray(d.eventualidades)) setEventualidades(d.eventualidades);
@@ -1711,6 +1741,7 @@ export default function App() {
     aplicacionesPolen,
     planesCargaRaleo,
     evaluacionesCuajaSemillas,
+    sectoresRiego,
     turnosRiego,
     clima,
     eventualidades,
@@ -2553,6 +2584,8 @@ export default function App() {
     setOrdenesTrabajo([]);
     setRegistrosPozo([]);
     setTurnosRiego([]);
+    setSectoresRiego([]);
+    saveStoredSectoresRiego([]);
     setEventualidades([]);
     setControlesHelada([]);
     setConfigControlHeladas(getDefaultConfigControlHeladas());
@@ -3563,6 +3596,10 @@ export default function App() {
             onUpdateTurnoRiego={guardTabEdit('riego', (t) => setTurnosRiego((prev) => prev.map((item) => item.id === t.id ? t : item)))}
             onDeleteTurnoRiego={guardTabEdit('riego', (id) => setTurnosRiego((prev) => prev.filter((t) => t.id !== id)))}
             parcelas={parcelas}
+            onUpdateParcela={guardTabEdit('riego', (p) => setParcelas((prev) => prev.map((item) => item.id === p.id ? p : item)))}
+            sectoresRiegoProp={sectoresRiego}
+            onUpdateSectoresRiego={guardTabEdit('riego', handleUpdateSectoresRiego)}
+            eventualidades={eventualidades}
             clima={clima}
             explotacion={explotacion}
             canEdit={canEditTab(activeUser, 'riego')}
@@ -3965,6 +4002,10 @@ export default function App() {
                     if (parsed.fenologia) setFenologia(parsed.fenologia);
                     if (Array.isArray(parsed.estadosFenologicosPersonalizados)) setEstadosFenologicosCustom(parsed.estadosFenologicosPersonalizados);
                     if (parsed.polinizacion) setPolinizacion(parsed.polinizacion);
+                    if (Array.isArray(parsed.sectoresRiego) && parsed.sectoresRiego.length > 0) {
+                      setSectoresRiego(parsed.sectoresRiego);
+                      saveStoredSectoresRiego(parsed.sectoresRiego);
+                    }
                     if (Array.isArray(parsed.turnosRiego)) setTurnosRiego(parsed.turnosRiego);
                     if (Array.isArray(parsed.eventualidades)) setEventualidades(parsed.eventualidades);
                     if (Array.isArray(parsed.controlesHelada)) setControlesHelada(parsed.controlesHelada);

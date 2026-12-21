@@ -1297,6 +1297,7 @@ export interface AppStateData {
   aplicacionesPolen?: AplicacionPolenAsistido[];
   planesCargaRaleo?: PlanCargaRaleo[];
   evaluacionesCuajaSemillas?: EvaluacionCuajaSemillas[];
+  sectoresRiego?: SectorRiego[];
   turnosRiego?: TurnoRiego[];
   clima?: ClimaCondiciones;
   alertaUvConfig?: ConfigAlertaUv;

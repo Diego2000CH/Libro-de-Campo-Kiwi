@@ -5,11 +5,14 @@ import {
   Parcela,
   ClimaCondiciones,
   ExplotacionAgricola,
-  MetodoRiego
+  MetodoRiego,
+  EventualidadHuerto
 } from '../types/campo';
 import { getStoredSectoresRiego, saveStoredSectoresRiego } from '../utils/storage';
 import { getSectorRealColor } from '../utils/sectoresPlanoReal';
 import { PlanoRiegoRealPanel } from './PlanoRiegoRealPanel';
+import { BalanceHidricoPanel } from './BalanceHidricoPanel';
+import { MatrizCuartelesSectoresPanel } from './MatrizCuartelesSectoresPanel';
 import { exportRiegoPDF } from '../utils/pdfExport';
 import { calcularETc, resolveClimaKc } from '../utils/evapotranspiracion';
 import {
@@ -38,7 +41,11 @@ interface RiegoViewProps {
   onUpdateTurnoRiego: (turno: TurnoRiego) => void;
   onDeleteTurnoRiego: (id: string) => void;
   parcelas: Parcela[];
+  onUpdateParcela?: (parcela: Parcela) => void;
+  sectoresRiegoProp?: SectorRiego[];
+  onUpdateSectoresRiego?: (next: SectorRiego[]) => void;
   clima?: ClimaCondiciones;
+  eventualidades?: EventualidadHuerto[];
   explotacion?: ExplotacionAgricola;
   canEdit?: boolean;
 }
@@ -97,7 +104,11 @@ export const RiegoView: React.FC<RiegoViewProps> = ({
   onUpdateTurnoRiego,
   onDeleteTurnoRiego,
   parcelas,
+  onUpdateParcela,
+  sectoresRiegoProp,
+  onUpdateSectoresRiego,
   clima,
+  eventualidades,
   explotacion,
   canEdit = true
 }) => {
@@ -107,8 +118,10 @@ export const RiegoView: React.FC<RiegoViewProps> = ({
   const [turnoToDelete, setTurnoToDelete] = useState<TurnoRiego | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Sectores de Riego dinámicos
-  const [sectoresRiego, setSectoresRiego] = useState<SectorRiego[]>(getStoredSectoresRiego);
+  // Sectores de Riego dinámicos (sincronizados en la nube vía AppStateData cuando se provee sectoresRiegoProp)
+  const [sectoresRiego, setSectoresRiego] = useState<SectorRiego[]>(() =>
+    Array.isArray(sectoresRiegoProp) ? sectoresRiegoProp : getStoredSectoresRiego()
+  );
   const [isSectoresModalOpen, setIsSectoresModalOpen] = useState(false);
   const [editingSector, setEditingSector] = useState<SectorRiego | null>(null);
   const [sectorForm, setSectorForm] = useState<SectorRiego>({
@@ -120,6 +133,12 @@ export const RiegoView: React.FC<RiegoViewProps> = ({
   });
 
   useEffect(() => {
+    if (Array.isArray(sectoresRiegoProp)) {
+      setSectoresRiego(sectoresRiegoProp);
+    }
+  }, [sectoresRiegoProp]);
+
+  useEffect(() => {
     const handleUpdate = () => {
       setSectoresRiego(getStoredSectoresRiego());
     };
@@ -129,7 +148,11 @@ export const RiegoView: React.FC<RiegoViewProps> = ({
 
   const saveSectores = (newSectores: SectorRiego[]) => {
     setSectoresRiego(newSectores);
-    saveStoredSectoresRiego(newSectores);
+    if (onUpdateSectoresRiego) {
+      onUpdateSectoresRiego(newSectores);
+    } else {
+      saveStoredSectoresRiego(newSectores);
+    }
   };
 
   // Métricas globales reales
@@ -726,6 +749,17 @@ export const RiegoView: React.FC<RiegoViewProps> = ({
         </div>
       </div>
 
+      {/* Balance Hídrico Semanal / Quincenal / Mensual por Sector */}
+      <BalanceHidricoPanel
+        sectores={sectoresRiego}
+        parcelas={parcelas}
+        turnosRiego={turnosRiego}
+        clima={clima}
+        eventualidades={eventualidades}
+        canEdit={canEdit}
+        onRegarSector={(secId) => handleOpenNewTurno(secId)}
+      />
+
       {/* Plano Real de Riego y Referencia de los 4 Sectores (13.95 ha) */}
       <PlanoRiegoRealPanel
         variant="card"
@@ -831,6 +865,14 @@ export const RiegoView: React.FC<RiegoViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Matriz Rápida Cuartel ↔ Sector de Riego */}
+      <MatrizCuartelesSectoresPanel
+        parcelas={parcelas}
+        sectores={sectoresRiego}
+        canEdit={canEdit}
+        onUpdateParcela={onUpdateParcela}
+      />
 
       {/* Bitácora de Turnos de Riego */}
       <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs overflow-hidden space-y-0">

@@ -24,6 +24,7 @@ import {
   getSectorRealColor,
 } from '../utils/sectoresPlanoReal';
 import { PlanoRiegoRealPanel } from './PlanoRiegoRealPanel';
+import { MatrizCuartelesSectoresPanel } from './MatrizCuartelesSectoresPanel';
 import {
   BBCH_SUGERENCIAS,
   combinarCatalogoFenologico,
@@ -2032,6 +2033,16 @@ export const ParcelasView: React.FC<ParcelasViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Matriz Rápida Cuartel ↔ Sector de Riego */}
+      <MatrizCuartelesSectoresPanel
+        parcelas={parcelas}
+        sectores={sectoresDisponibles}
+        canEdit={canEdit}
+        onUpdateParcela={onUpdateParcela}
+        onOpenMapa={() => setMapLayer('plano_real_riego')}
+        defaultCollapsed={mapLayer !== 'plano_real_riego'}
+      />
 
       {/* LISTA DE PUNTOS IMPORTANTES DEL PREDIO (Lugares) */}
       <div className="p-5 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs space-y-4">
