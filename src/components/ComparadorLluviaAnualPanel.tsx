@@ -17,6 +17,7 @@ import {
   MESES_CORTOS_ES,
   MESES_LARGOS_ES,
   type ComparacionLluviaAnualResult,
+  type LluviaFuenteMeta,
 } from '../utils/lluviaAnualHistorica';
 
 interface ComparadorLluviaAnualPanelProps {
@@ -62,6 +63,7 @@ export const ComparadorLluviaAnualPanel: React.FC<ComparadorLluviaAnualPanelProp
   const currentYear = new Date().getFullYear();
   const [startYear] = useState<number>(currentYear - 8);
   const [dailyByDate, setDailyByDate] = useState<Record<string, number> | null>(null);
+  const [fuenteMeta, setFuenteMeta] = useState<LluviaFuenteMeta | null>(null);
   const [hoyChile, setHoyChile] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [endYear, setEndYear] = useState<number>(currentYear);
   const [loading, setLoading] = useState<boolean>(true);
@@ -98,6 +100,7 @@ export const ComparadorLluviaAnualPanel: React.FC<ComparadorLluviaAnualPanelProp
         setErrorMsg('No se pudieron obtener registros históricos de lluvia para estas coordenadas.');
       }
       setDailyByDate(res.dailyByDate);
+      setFuenteMeta(res.meta);
       setHoyChile(res.hoyChile);
       setEndYear(res.endYear);
     } catch (err) {
@@ -272,6 +275,33 @@ export const ComparadorLluviaAnualPanel: React.FC<ComparadorLluviaAnualPanelProp
                 : 'Totales anuales completos (1 Ene – 31 Dic)'}
             </span>
           </p>
+          {fuenteMeta && (
+            <p className="text-[11px] text-stone-500 dark:text-stone-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="font-semibold text-stone-700 dark:text-stone-300">
+                {fuenteMeta.modeloLabel}
+              </span>
+              {fuenteMeta.celdaLat !== null && fuenteMeta.celdaLng !== null && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums">
+                    Celda {fuenteMeta.celdaLat.toFixed(4)}°, {fuenteMeta.celdaLng.toFixed(4)}°
+                  </span>
+                </>
+              )}
+              {fuenteMeta.distanciaKm !== null && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums">a {fuenteMeta.distanciaKm} km</span>
+                </>
+              )}
+              {fuenteMeta.celdaElevacionM !== null && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums">{fuenteMeta.celdaElevacionM} m s.n.m.</span>
+                </>
+              )}
+            </p>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">

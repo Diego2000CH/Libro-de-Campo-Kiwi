@@ -68,6 +68,15 @@ export const MESES_LARGOS_ES = [
   'Diciembre',
 ] as const;
 
+export interface LluviaFuenteMeta {
+  modeloId: 'ecmwf_ifs' | 'default';
+  modeloLabel: string;
+  celdaLat: number | null;
+  celdaLng: number | null;
+  celdaElevacionM: number | null;
+  distanciaKm: number | null;
+}
+
 interface RawDailyPrecipitationCache {
   cachedDay: string;
   latKey: string;
@@ -75,15 +84,31 @@ interface RawDailyPrecipitationCache {
   startYear: number;
   endYear: number;
   dailyByDate: Record<string, number>;
+  meta?: LluviaFuenteMeta;
 }
 
-const CACHE_KEY_PREFIX = 'fundo_lluvia_historica_v1';
+const CACHE_KEY_PREFIX = 'fundo_lluvia_historica_v2';
 
 interface OpenMeteoDailyRainJson {
+  latitude?: number;
+  longitude?: number;
+  elevation?: number;
   daily?: {
     time?: string[];
     precipitation_sum?: Array<number | null>;
   };
+}
+
+function calcDistanceKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLng / 2) ** 2;
+  return Number((R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(1));
 }
 
 async function fetchRainJsonWithTimeout(
@@ -105,7 +130,8 @@ async function fetchRainJsonWithTimeout(
 
 function mergeDailyRainIntoMap(
   json: OpenMeteoDailyRainJson | null,
-  map: Record<string, number>
+  map: Record<string, number>,
+  onlyIfMissing = false
 ) {
   const times = json?.daily?.time;
   const rains = json?.daily?.precipitation_sum;
@@ -114,12 +140,19 @@ function mergeDailyRainIntoMap(
     const fecha = times[i];
     const mm = rains[i];
     if (typeof fecha === 'string' && fecha.length >= 10 && typeof mm === 'number' && Number.isFinite(mm)) {
-      map[fecha.slice(0, 10)] = Number(Math.max(0, mm).toFixed(2));
+      const key = fecha.slice(0, 10);
+      if (onlyIfMissing && key in map) continue;
+      map[key] = Number(Math.max(0, mm).toFixed(2));
     }
   }
 }
 
-function readRainCache(latKey: string, lngKey: string, startYear: number, hoyChile: string): Record<string, number> | null {
+function readRainCache(
+  latKey: string,
+  lngKey: string,
+  startYear: number,
+  hoyChile: string
+): { dailyByDate: Record<string, number>; meta?: LluviaFuenteMeta } | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = localStorage.getItem(`${CACHE_KEY_PREFIX}_${latKey}_${lngKey}`);
@@ -132,7 +165,7 @@ function readRainCache(latKey: string, lngKey: string, startYear: number, hoyChi
       parsed.dailyByDate &&
       Object.keys(parsed.dailyByDate).length > 0
     ) {
-      return parsed.dailyByDate;
+      return { dailyByDate: parsed.dailyByDate, meta: parsed.meta };
     }
   } catch {
     // ignore cache errors
@@ -146,7 +179,8 @@ function writeRainCache(
   startYear: number,
   endYear: number,
   hoyChile: string,
-  dailyByDate: Record<string, number>
+  dailyByDate: Record<string, number>,
+  meta: LluviaFuenteMeta
 ) {
   if (typeof window === 'undefined') return;
   try {
@@ -157,6 +191,7 @@ function writeRainCache(
       startYear,
       endYear,
       dailyByDate,
+      meta,
     };
     localStorage.setItem(`${CACHE_KEY_PREFIX}_${latKey}_${lngKey}`, JSON.stringify(payload));
   } catch {
@@ -169,7 +204,12 @@ export async function fetchDailyPrecipitationMultiYear(params: {
   lng: number;
   startYear?: number;
   forceRefresh?: boolean;
-}): Promise<{ dailyByDate: Record<string, number>; hoyChile: string; endYear: number }> {
+}): Promise<{
+  dailyByDate: Record<string, number>;
+  hoyChile: string;
+  endYear: number;
+  meta: LluviaFuenteMeta;
+}> {
   const hoyChile = getChileTodayISO();
   const endYear = parseInt(hoyChile.slice(0, 4), 10) || new Date().getFullYear();
   const startYear = Math.min(endYear, params.startYear ?? endYear - 8); // 9 años por defecto (ej. 2018-2026)
@@ -177,10 +217,19 @@ export async function fetchDailyPrecipitationMultiYear(params: {
   const latKey = params.lat.toFixed(3);
   const lngKey = params.lng.toFixed(3);
 
+  const defaultMeta: LluviaFuenteMeta = {
+    modeloId: 'ecmwf_ifs',
+    modeloLabel: 'Open-Meteo · ECMWF IFS (9 km)',
+    celdaLat: null,
+    celdaLng: null,
+    celdaElevacionM: null,
+    distanciaKm: null,
+  };
+
   if (!params.forceRefresh) {
     const cached = readRainCache(latKey, lngKey, startYear, hoyChile);
-    if (cached) {
-      return { dailyByDate: cached, hoyChile, endYear };
+    if (cached && cached.meta) {
+      return { dailyByDate: cached.dailyByDate, hoyChile, endYear, meta: cached.meta };
     }
   }
 
@@ -188,39 +237,78 @@ export async function fetchDailyPrecipitationMultiYear(params: {
   const startDate = `${startYear}-01-01`;
   const archiveEnd = addDaysISO(hoyChile, -1);
 
-  const requests: Promise<void>[] = [];
+  let archiveJson: OpenMeteoDailyRainJson | null = null;
+  let forecastJson: OpenMeteoDailyRainJson | null = null;
+  let modeloId: LluviaFuenteMeta['modeloId'] = 'ecmwf_ifs';
 
-  if (archiveEnd >= startDate) {
-    const archiveUrl = `https://archive-api.open-meteo.com/v1/archive?latitude=${encodeURIComponent(
-      params.lat.toFixed(6)
-    )}&longitude=${encodeURIComponent(
-      params.lng.toFixed(6)
-    )}&start_date=${startDate}&end_date=${archiveEnd}&daily=precipitation_sum&timezone=America%2FSantiago`;
-    requests.push(
-      fetchRainJsonWithTimeout(archiveUrl, 22000).then((json) => {
-        mergeDailyRainIntoMap(json, dailyByDate);
-      })
+  const latStr = encodeURIComponent(params.lat.toFixed(6));
+  const lngStr = encodeURIComponent(params.lng.toFixed(6));
+
+  const archivePromise =
+    archiveEnd >= startDate
+      ? fetchRainJsonWithTimeout(
+          `https://archive-api.open-meteo.com/v1/archive?latitude=${latStr}&longitude=${lngStr}&start_date=${startDate}&end_date=${archiveEnd}&daily=precipitation_sum&timezone=America%2FSantiago&models=ecmwf_ifs`,
+          22000
+        )
+      : Promise.resolve(null);
+
+  const forecastPromise = fetchRainJsonWithTimeout(
+    `https://api.open-meteo.com/v1/forecast?latitude=${latStr}&longitude=${lngStr}&daily=precipitation_sum&timezone=America%2FSantiago&past_days=14&forecast_days=1&models=ecmwf_ifs`,
+    16000
+  );
+
+  [archiveJson, forecastJson] = await Promise.all([archivePromise, forecastPromise]);
+
+  // Respaldo automático si ECMWF IFS no devuelve registros para una coordenada específica
+  const archiveCount = Array.isArray(archiveJson?.daily?.precipitation_sum)
+    ? archiveJson!.daily!.precipitation_sum!.filter((v) => typeof v === 'number' && Number.isFinite(v)).length
+    : 0;
+  if (archiveEnd >= startDate && archiveCount === 0) {
+    modeloId = 'default';
+    archiveJson = await fetchRainJsonWithTimeout(
+      `https://archive-api.open-meteo.com/v1/archive?latitude=${latStr}&longitude=${lngStr}&start_date=${startDate}&end_date=${archiveEnd}&daily=precipitation_sum&timezone=America%2FSantiago`,
+      22000
     );
   }
 
-  const forecastUrl = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(
-    params.lat.toFixed(6)
-  )}&longitude=${encodeURIComponent(
-    params.lng.toFixed(6)
-  )}&daily=precipitation_sum&timezone=America%2FSantiago&past_days=14&forecast_days=1`;
-  requests.push(
-    fetchRainJsonWithTimeout(forecastUrl, 16000).then((json) => {
-      mergeDailyRainIntoMap(json, dailyByDate);
-    })
-  );
+  // Primero archivo histórico (fuente principal), luego forecast solo para días faltantes / más recientes
+  mergeDailyRainIntoMap(archiveJson, dailyByDate, false);
+  mergeDailyRainIntoMap(forecastJson, dailyByDate, true);
 
-  await Promise.all(requests);
+  const metaSource = archiveJson?.latitude !== undefined ? archiveJson : forecastJson;
+  const celdaLat =
+    typeof metaSource?.latitude === 'number' && Number.isFinite(metaSource.latitude)
+      ? Number(metaSource.latitude.toFixed(4))
+      : null;
+  const celdaLng =
+    typeof metaSource?.longitude === 'number' && Number.isFinite(metaSource.longitude)
+      ? Number(metaSource.longitude.toFixed(4))
+      : null;
+  const celdaElevacionM =
+    typeof metaSource?.elevation === 'number' && Number.isFinite(metaSource.elevation)
+      ? Math.round(metaSource.elevation)
+      : null;
+
+  const meta: LluviaFuenteMeta = {
+    modeloId,
+    modeloLabel:
+      modeloId === 'ecmwf_ifs'
+        ? 'Open-Meteo · ECMWF IFS (9 km)'
+        : 'Open-Meteo · Archivo Histórico',
+    celdaLat,
+    celdaLng,
+    celdaElevacionM,
+    distanciaKm:
+      celdaLat !== null && celdaLng !== null
+        ? calcDistanceKm(params.lat, params.lng, celdaLat, celdaLng)
+        : null,
+  };
 
   if (Object.keys(dailyByDate).length > 0) {
-    writeRainCache(latKey, lngKey, startYear, endYear, hoyChile, dailyByDate);
+    writeRainCache(latKey, lngKey, startYear, endYear, hoyChile, dailyByDate, meta);
   }
 
-  return { dailyByDate, hoyChile, endYear };
+  return { dailyByDate, hoyChile, endYear, meta: meta || defaultMeta };
 }
 
 export function buildComparacionLluviaAnual(params: {
