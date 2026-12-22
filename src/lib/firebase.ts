@@ -70,12 +70,13 @@ const resolvedDatabaseId = (resolvedFirebaseConfig.firestoreDatabaseId || '').tr
 const useNamedDatabase = Boolean(resolvedDatabaseId && resolvedDatabaseId !== '(default)');
 
 // CRITICAL: Include firestoreDatabaseId when targeting named/Enterprise databases.
-// Use experimentalForceLongPolling so WebChannel streaming does not fail behind proxies, iframes, or iOS Safari.
+// Use experimentalAutoDetectLongPolling so Firestore uses fast streaming when available
+// and automatically falls back to long-polling behind restrictive proxies, iframes, or iOS Safari.
 export const db = (() => {
   try {
     return useNamedDatabase
-      ? initializeFirestore(app, { experimentalForceLongPolling: true }, resolvedDatabaseId)
-      : initializeFirestore(app, { experimentalForceLongPolling: true });
+      ? initializeFirestore(app, { experimentalAutoDetectLongPolling: true }, resolvedDatabaseId)
+      : initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
   } catch {
     return useNamedDatabase ? getFirestore(app, resolvedDatabaseId) : getFirestore(app);
   }
@@ -96,7 +97,7 @@ export const authPersistenceReady: Promise<void> =
       })
     : Promise.resolve();
 
-async function testConnection() {
+async function testConnection(retried = false): Promise<void> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return;
   }
@@ -104,9 +105,13 @@ async function testConnection() {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
+      if (!retried) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        return testConnection(true);
+      }
       console.error('Please check your Firebase configuration.');
     }
   }
 }
 
-testConnection();
+void testConnection();

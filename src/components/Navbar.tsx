@@ -306,27 +306,32 @@ export const Navbar: React.FC<NavbarProps> = ({
     <>
       <header className="no-print bg-white dark:bg-stone-900 border-b border-stone-200 dark:border-stone-800 sticky top-0 z-40 transition-colors">
         {/* Fila 1: Identidad del fundo, ubicación actual, tema y cuenta */}
-        <div className="bg-gradient-to-r from-emerald-950 via-stone-900 to-emerald-950 text-white px-safe pt-safe-bar pb-1.5 sm:pb-2">
+        <div className="bg-emerald-950 text-white px-safe pt-safe-bar pb-1.5 sm:pb-2 border-b border-emerald-900/60">
           <div className="max-w-7xl mx-auto flex items-center justify-between gap-2 sm:gap-3 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={() => handleSelectTab('dashboard')}
-                className="w-7 h-7 rounded-lg bg-emerald-600 hover:bg-emerald-500 flex items-center justify-center font-black text-white text-xs shadow-xs shrink-0 cursor-pointer transition-colors"
+                className="w-7 h-7 rounded-lg bg-emerald-800/80 hover:bg-emerald-700 border border-emerald-600/40 flex items-center justify-center text-emerald-100 shrink-0 cursor-pointer transition-colors"
                 title="Ir a Resumen"
                 aria-label="Ir a Resumen"
               >
-                🥝
+                <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 20c4.5-2.2 7-6.2 7-11a14 14 0 0 0-7-4 14 14 0 0 0-7 4c0 4.8 2.5 8.8 7 11Z" />
+                  <path d="M12 20V9" />
+                  <path d="M12 13l3-2" />
+                  <path d="M12 15l-3-2" />
+                </svg>
               </button>
               <div className="min-w-0 flex items-center gap-1.5">
-                <span className="font-extrabold tracking-wide text-xs sm:text-sm text-emerald-100 truncate">
+                <span className="font-bold tracking-tight text-xs sm:text-sm text-white truncate whitespace-nowrap">
                   {fundoNombre}
                 </span>
-                <span className="hidden lg:inline-flex items-center gap-1.5 text-emerald-300/75 text-[11px] whitespace-nowrap">
-                  <ChevronRight className="w-3 h-3 opacity-60 shrink-0" />
+                <span className="hidden lg:inline-flex items-center gap-1.5 text-emerald-200/70 text-[11px] whitespace-nowrap">
+                  <ChevronRight className="w-3 h-3 opacity-50 shrink-0" />
                   <span>{activeGroup.label}</span>
-                  <ChevronRight className="w-3 h-3 opacity-60 shrink-0" />
-                  <span className="text-white font-semibold">{activeItem.label}</span>
+                  <ChevronRight className="w-3 h-3 opacity-50 shrink-0" />
+                  <span className="text-emerald-50 font-medium">{activeItem.label}</span>
                 </span>
               </div>
             </div>
@@ -372,20 +377,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                   title="Usuario activo y nivel de acceso"
                 >
                   <UserCheck className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                  <span className="max-w-[82px] sm:max-w-[140px] truncate text-[11px] font-bold">
+                  <span className="max-w-[82px] sm:max-w-[140px] truncate text-[11px] font-semibold">
                     {activeUser ? activeUser.nombre.split(' ')[0] : 'Sesión'}
                   </span>
-                  <span
-                    className={`hidden sm:inline-block text-[10px] px-1.5 py-0.5 rounded uppercase font-mono font-bold ${
-                      nivelAcceso === 'admin'
-                        ? 'bg-purple-700 text-purple-100'
-                        : nivelAcceso === 'editor_campo'
-                        ? 'bg-emerald-700 text-emerald-100'
-                        : nivelAcceso === 'editor_selectivo'
-                        ? 'bg-sky-700 text-sky-100'
-                        : 'bg-amber-700 text-amber-100'
-                    }`}
-                  >
+                  <span className="hidden sm:inline text-emerald-200/60" aria-hidden="true">·</span>
+                  <span className="hidden sm:inline text-[11px] text-emerald-100/85 font-normal">
                     {nivelMeta.shortLabel}
                   </span>
                   <ChevronDown className="w-3 h-3 opacity-70 shrink-0" />
@@ -521,7 +517,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <nav
               ref={desktopNavRef}
               aria-label="Navegación principal"
-              className="hidden lg:flex items-center h-full gap-1 text-xs"
+              className="hidden lg:flex items-center h-full gap-1 text-[13px]"
             >
               {NAV_GROUPS.map((grp) => {
                 const { items, totalCount, hasFrostAlert } = getGroupAlertMeta(grp.id);
@@ -537,25 +533,27 @@ export const Navbar: React.FC<NavbarProps> = ({
                         setUserDropdownOpen(false);
                       }}
                       aria-expanded={isOpen}
-                      className={`h-full px-3 flex items-center gap-1.5 whitespace-nowrap cursor-pointer border-b-2 transition-colors ${
+                      className={`h-full px-3 flex items-center gap-1.5 whitespace-nowrap cursor-pointer border-b-2 transition-colors duration-150 ${
                         isActiveGroup
-                          ? 'border-emerald-700 dark:border-emerald-400 text-emerald-900 dark:text-emerald-200 font-bold'
+                          ? 'border-emerald-700 dark:border-emerald-400 text-emerald-950 dark:text-emerald-100 font-semibold'
                           : isOpen
-                          ? 'border-stone-300 dark:border-stone-600 text-stone-900 dark:text-stone-100 font-semibold'
+                          ? 'border-stone-300 dark:border-stone-600 text-stone-900 dark:text-stone-100 font-medium'
                           : 'border-transparent text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100 hover:border-stone-300 dark:hover:border-stone-700 font-medium'
                       }`}
                     >
                       <span>{grp.label}</span>
                       {hasFrostAlert && (
-                        <span className="w-2 h-2 rounded-full bg-rose-600 shrink-0" title="Alerta de helada activa" />
+                        <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400" title="Alerta de helada activa">
+                          !
+                        </span>
                       )}
                       {totalCount > 0 && (
-                        <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-mono tabular-nums font-bold leading-none">
+                        <span className="font-mono tabular-nums text-[11px] font-semibold text-rose-600 dark:text-rose-400">
                           {totalCount}
                         </span>
                       )}
                       <ChevronDown
-                        className={`w-3.5 h-3.5 opacity-60 transition-transform duration-150 ${
+                        className={`w-3.5 h-3.5 opacity-50 transition-transform duration-150 ${
                           isOpen ? 'rotate-180 opacity-100' : ''
                         }`}
                       />
@@ -563,12 +561,12 @@ export const Navbar: React.FC<NavbarProps> = ({
 
                     {/* Panel desplegable ordenado */}
                     {isOpen && (
-                      <div className="absolute left-0 top-full mt-1 w-72 bg-white dark:bg-stone-900 rounded-xl shadow-xl border border-stone-200 dark:border-stone-800 p-2 z-50">
-                        <div className="px-2.5 pt-1 pb-2 border-b border-stone-100 dark:border-stone-800 mb-1 flex items-center justify-between">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400 dark:text-stone-500">
+                      <div className="absolute left-0 top-full mt-1 w-72 bg-white dark:bg-stone-900 rounded-xl shadow-lg border border-stone-200 dark:border-stone-800 p-1.5 z-50">
+                        <div className="px-2.5 pt-1.5 pb-2 border-b border-stone-100 dark:border-stone-800 mb-1 flex items-center justify-between text-[11px] text-stone-500 dark:text-stone-400">
+                          <span className="font-semibold text-stone-700 dark:text-stone-200">
                             {grp.label}
                           </span>
-                          <span className="text-[10px] text-stone-400 dark:text-stone-500 font-mono">
+                          <span className="font-mono tabular-nums">
                             {items.length} módulos
                           </span>
                         </div>

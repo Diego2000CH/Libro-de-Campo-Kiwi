@@ -40,8 +40,6 @@ function getEstadoMeta(estado: SectorBalanceHidrico['estado']) {
     case 'deficit':
       return {
         label: 'Déficit',
-        badge:
-          'bg-rose-100 dark:bg-rose-950/70 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800',
         bar: 'bg-rose-500',
         text: 'text-rose-700 dark:text-rose-400',
         Icon: AlertTriangle,
@@ -49,28 +47,22 @@ function getEstadoMeta(estado: SectorBalanceHidrico['estado']) {
     case 'equilibrado':
       return {
         label: 'Equilibrado',
-        badge:
-          'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800',
-        bar: 'bg-emerald-500',
+        bar: 'bg-emerald-600',
         text: 'text-emerald-700 dark:text-emerald-400',
         Icon: CheckCircle2,
       };
     case 'holgura':
       return {
         label: 'Holgura',
-        badge:
-          'bg-cyan-100 dark:bg-cyan-950/70 text-cyan-800 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800',
-        bar: 'bg-cyan-500',
-        text: 'text-cyan-700 dark:text-cyan-400',
+        bar: 'bg-sky-500',
+        text: 'text-sky-700 dark:text-sky-400',
         Icon: Waves,
       };
     default:
       return {
         label: 'Sin ETo',
-        badge:
-          'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 border border-stone-200 dark:border-stone-700',
         bar: 'bg-stone-400',
-        text: 'text-stone-600 dark:text-stone-400',
+        text: 'text-stone-500 dark:text-stone-400',
         Icon: Activity,
       };
   }
@@ -169,37 +161,37 @@ export const BalanceHidricoPanel: React.FC<BalanceHidricoPanelProps> = ({
         </div>
       </div>
 
-      {/* KPIs de referencia del período */}
-      <div className="p-4 bg-stone-50/70 dark:bg-stone-800/40 border-b border-stone-200 dark:border-stone-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="p-3 rounded-xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 space-y-0.5">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
-            ETc Diaria Huerto
+      {/* KPIs de referencia del período (franja dividida por líneas finas) */}
+      <div className="bg-stone-50/50 dark:bg-stone-800/30 border-b border-stone-100 dark:border-stone-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-stone-100 dark:divide-stone-800">
+        <div className="p-4 space-y-0.5">
+          <div className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
+            ETc diaria huerto
           </div>
-          <div className="text-lg font-black text-emerald-800 dark:text-emerald-300 font-mono tabular-nums">
-            {resumen.etcMmDia.toFixed(1)} mm/día
+          <div className="text-xl font-bold text-stone-900 dark:text-stone-100 font-mono tabular-nums">
+            {resumen.etcMmDia.toFixed(1)} <span className="text-xs font-medium text-stone-500">mm/día</span>
           </div>
-          <div className="text-[10px] text-stone-500 dark:text-stone-400 font-mono tabular-nums truncate" title={resumen.kcEtiqueta}>
+          <div className="text-[11px] text-stone-500 dark:text-stone-400 font-mono tabular-nums truncate" title={resumen.kcEtiqueta}>
             ETo {resumen.etoMmDia.toFixed(1)} × Kc {resumen.kcAplicado.toFixed(2)}
           </div>
         </div>
 
-        <div className="p-3 rounded-xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 space-y-0.5">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
-            Demanda del Período
+        <div className="p-4 space-y-0.5">
+          <div className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
+            Demanda del período
           </div>
-          <div className="text-lg font-black text-stone-900 dark:text-stone-100 font-mono tabular-nums">
-            {resumen.demandaPeriodoMm.toFixed(1)} mm
+          <div className="text-xl font-bold text-stone-900 dark:text-stone-100 font-mono tabular-nums">
+            {resumen.demandaPeriodoMm.toFixed(1)} <span className="text-xs font-medium text-stone-500">mm</span>
           </div>
-          <div className="text-[10px] text-stone-500 dark:text-stone-400 font-mono tabular-nums">
+          <div className="text-[11px] text-stone-500 dark:text-stone-400 font-mono tabular-nums">
             ≈ {Math.round(resumen.demandaPeriodoMm * 10).toLocaleString('es-CL')} m³/ha
           </div>
         </div>
 
-        <div className="p-3 rounded-xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 space-y-1">
+        <div className="p-4 space-y-1">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400 inline-flex items-center gap-1">
-              <CloudRain className="w-3 h-3 text-sky-600 dark:text-sky-400" />
-              Lluvia Efectiva (80%)
+            <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400 inline-flex items-center gap-1">
+              <CloudRain className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+              Lluvia efectiva (80%)
             </span>
             {lluviaManualValida !== null && (
               <button
@@ -212,7 +204,7 @@ export const BalanceHidricoPanel: React.FC<BalanceHidricoPanelProps> = ({
                   })
                 }
                 title={`Volver al valor automático (${lluviaAutoMm} mm)`}
-                className="text-[10px] font-bold text-cyan-700 dark:text-cyan-400 inline-flex items-center gap-0.5 hover:underline cursor-pointer"
+                className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-0.5 hover:underline cursor-pointer"
               >
                 <RotateCcw className="w-2.5 h-2.5" />
                 Auto
@@ -220,11 +212,11 @@ export const BalanceHidricoPanel: React.FC<BalanceHidricoPanelProps> = ({
             )}
           </div>
           <div className="flex items-center justify-between gap-2">
-            <div className="text-lg font-black text-sky-800 dark:text-sky-300 font-mono tabular-nums">
-              {resumen.lluviaEfectivaMm.toFixed(1)} mm
+            <div className="text-xl font-bold text-sky-700 dark:text-sky-400 font-mono tabular-nums">
+              {resumen.lluviaEfectivaMm.toFixed(1)} <span className="text-xs font-medium text-stone-500">mm</span>
             </div>
-            <label className="flex items-center gap-1 text-[10px] text-stone-500 dark:text-stone-400">
-              <span>Pluv.:</span>
+            <label className="flex items-center gap-1 text-[11px] text-stone-500 dark:text-stone-400">
+              <span>Pluv.</span>
               <input
                 type="number"
                 min={0}
@@ -237,19 +229,18 @@ export const BalanceHidricoPanel: React.FC<BalanceHidricoPanelProps> = ({
                   }))
                 }
                 aria-label="Lluvia registrada en pluviómetro (mm)"
-                className="w-16 px-1.5 py-0.5 rounded-md border border-stone-300 dark:border-stone-600 bg-stone-50 dark:bg-stone-800 text-stone-900 dark:text-stone-100 font-mono tabular-nums text-right text-[11px]"
+                className="w-16 px-1.5 py-0.5 rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 font-mono tabular-nums text-right text-xs"
               />
-              <span>mm</span>
             </label>
           </div>
         </div>
 
-        <div className="p-3 rounded-xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 space-y-0.5">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
-            Reposición Sugerida
+        <div className="p-4 space-y-0.5">
+          <div className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
+            Reposición sugerida
           </div>
           <div
-            className={`text-lg font-black font-mono tabular-nums ${
+            className={`text-xl font-bold font-mono tabular-nums ${
               resumen.sectoresEnDeficit > 0
                 ? 'text-rose-700 dark:text-rose-400'
                 : 'text-emerald-700 dark:text-emerald-400'
@@ -259,18 +250,18 @@ export const BalanceHidricoPanel: React.FC<BalanceHidricoPanelProps> = ({
               ? `~${resumen.totalDeficitM3.toLocaleString('es-CL')} m³`
               : 'Al día'}
           </div>
-          <div className="text-[10px] text-stone-500 dark:text-stone-400">
+          <div className="text-[11px] text-stone-500 dark:text-stone-400">
             {resumen.etoMmDia <= 0
-              ? 'Registra ETo en Clima para calcular déficit'
+              ? 'Registra ETo en Clima'
               : resumen.sectoresEnDeficit > 0
               ? `${resumen.sectoresEnDeficit} ${resumen.sectoresEnDeficit === 1 ? 'sector en déficit' : 'sectores en déficit'}`
-              : 'Ningún sector en déficit crítico'}
+              : 'Ningún sector en déficit'}
           </div>
         </div>
       </div>
 
-      {/* Tarjetas por sector */}
-      <div className="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
+      {/* Columnas por sector divididas por líneas finas */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-stone-100 dark:divide-stone-800">
         {resumen.sectores.map((item) => {
           const meta = getEstadoMeta(item.estado);
           const StatusIcon = meta.Icon;
@@ -280,30 +271,29 @@ export const BalanceHidricoPanel: React.FC<BalanceHidricoPanelProps> = ({
           return (
             <div
               key={item.sector.id}
-              className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/40 dark:bg-stone-800/40 flex flex-col gap-3"
+              className="p-4 flex flex-col gap-3"
             >
               {/* Header sector */}
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-2 text-xs">
                     <span
-                      className="px-2 py-0.5 rounded-md text-white text-[10px] font-extrabold shadow-2xs shrink-0"
+                      className="w-2.5 h-2.5 rounded-sm shrink-0"
                       style={{ backgroundColor: color }}
-                    >
-                      Sector {item.sector.id}
-                    </span>
-                    <span className="text-[11px] font-mono tabular-nums font-bold text-stone-600 dark:text-stone-300">
-                      {item.superficieHa.toFixed(2)} ha
+                      aria-hidden="true"
+                    />
+                    <span className="font-semibold text-stone-900 dark:text-stone-100 truncate">
+                      {item.sector.nombre}
                     </span>
                   </div>
-                  <div className="text-xs font-extrabold text-stone-900 dark:text-stone-100 mt-1 truncate">
-                    {item.sector.nombre}
+                  <div className="text-[11px] font-mono tabular-nums text-stone-500 dark:text-stone-400 mt-0.5 pl-4.5">
+                    {item.superficieHa.toFixed(2)} ha
                   </div>
                 </div>
                 <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${meta.badge}`}
+                  className={`inline-flex items-center gap-1 text-[11px] font-semibold shrink-0 ${meta.text}`}
                 >
-                  <StatusIcon className="w-3 h-3" />
+                  <StatusIcon className="w-3.5 h-3.5" />
                   {meta.label}
                 </span>
               </div>
@@ -327,27 +317,27 @@ export const BalanceHidricoPanel: React.FC<BalanceHidricoPanelProps> = ({
               </div>
 
               {/* Desglose mm */}
-              <div className="p-2.5 rounded-lg bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-700/80 space-y-1 text-[11px]">
-                <div className="flex justify-between text-stone-600 dark:text-stone-400">
-                  <span>Demanda ETc:</span>
+              <div className="divide-y divide-stone-100 dark:divide-stone-800 text-[11px]">
+                <div className="py-1 flex justify-between text-stone-500 dark:text-stone-400">
+                  <span>Demanda ETc</span>
                   <strong className="font-mono tabular-nums text-stone-900 dark:text-stone-100">
                     {item.demandaEtcMm.toFixed(1)} mm
                   </strong>
                 </div>
-                <div className="flex justify-between text-stone-600 dark:text-stone-400">
-                  <span>Riego neto:</span>
-                  <strong className="font-mono tabular-nums text-cyan-800 dark:text-cyan-300">
+                <div className="py-1 flex justify-between text-stone-500 dark:text-stone-400">
+                  <span>Riego neto</span>
+                  <strong className="font-mono tabular-nums text-stone-900 dark:text-stone-100">
                     {item.laminaNetaMm.toFixed(1)} mm
                   </strong>
                 </div>
-                <div className="flex justify-between text-stone-600 dark:text-stone-400">
-                  <span>Lluvia ef.:</span>
-                  <strong className="font-mono tabular-nums text-sky-700 dark:text-sky-300">
+                <div className="py-1 flex justify-between text-stone-500 dark:text-stone-400">
+                  <span>Lluvia ef.</span>
+                  <strong className="font-mono tabular-nums text-sky-700 dark:text-sky-400">
                     {item.lluviaEfectivaMm.toFixed(1)} mm
                   </strong>
                 </div>
-                <div className="pt-1 mt-1 border-t border-stone-100 dark:border-stone-800 flex justify-between font-bold">
-                  <span className="text-stone-700 dark:text-stone-200">Balance:</span>
+                <div className="pt-1.5 flex justify-between font-semibold">
+                  <span className="text-stone-700 dark:text-stone-200">Balance</span>
                   <span className={`font-mono tabular-nums ${meta.text}`}>
                     {item.balanceMm > 0 ? '+' : ''}
                     {item.balanceMm.toFixed(1)} mm

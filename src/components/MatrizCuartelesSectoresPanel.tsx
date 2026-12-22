@@ -153,13 +153,13 @@ export const MatrizCuartelesSectoresPanel: React.FC<MatrizCuartelesSectoresPanel
                 {titulo}
               </h2>
               {stats.sinAsignar > 0 ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                  <AlertTriangle className="w-3 h-3" />
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                  <AlertTriangle className="w-3.5 h-3.5" />
                   {stats.sinAsignar} sin asignar
                 </span>
               ) : parcelas.length > 0 ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                  <CheckCircle2 className="w-3 h-3" />
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
                   Todos asignados
                 </span>
               ) : null}
@@ -298,15 +298,15 @@ export const MatrizCuartelesSectoresPanel: React.FC<MatrizCuartelesSectoresPanel
                           })}
                           <td className="p-3 text-center">
                             {matchedCount === 0 ? (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300">
+                              <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">
                                 Sin asignar
                               </span>
                             ) : matchedCount === 1 ? (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300">
+                              <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
                                 Asignado
                               </span>
                             ) : (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-100 dark:bg-cyan-950/70 text-cyan-800 dark:text-cyan-300">
+                              <span className="text-[11px] font-semibold text-sky-700 dark:text-sky-400">
                                 {matchedCount} sectores
                               </span>
                             )}
