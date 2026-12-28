@@ -20,17 +20,21 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import {
-  CAPACIDADES_SUGERIDAS,
   DEFAULT_DESTINO_NOMBRE,
   DEFAULT_ZONA_DESTINO,
   TIPOS_ENVASE_OPCIONES,
   TODAS_ZONAS_ENVASES,
+  UNIDADES_CAPACIDAD_ENVASE,
+  UnidadCapacidadEnvase,
   ZONAS_BODEGA_FITOSANITARIA,
   ZONAS_EXTERNAS_ENVASES,
   buildCentroAcopioSyncText,
+  calcTotalCapacidadLabel,
   exportTripleLavadoCsv,
+  formatCapacidadUnidad,
   getDestinoDisplayLabel,
   getZonaConfig,
+  parseCapacidadUnidad,
   resolveEstadoEnvase,
   resolveZonaEnvase,
 } from '../utils/tripleLavado';
@@ -52,7 +56,8 @@ interface EnvaseFormState {
   productoNombre: string;
   tipoEnvase: string;
   cantidadEnvases: number;
-  capacidadUnidad: string;
+  capacidadValor: string;
+  capacidadUnidadTipo: UnidadCapacidadEnvase;
   tripleLavadoRealizado: boolean;
   perforadoInutilizado: boolean;
   zonaBodegaDestino: ZonaBodegaFitosanitaria;
@@ -77,7 +82,8 @@ function createEmptyForm(activeUserName?: string, defaultZona?: ZonaBodegaFitosa
     productoNombre: '',
     tipoEnvase: 'Bidón plástico',
     cantidadEnvases: 1,
-    capacidadUnidad: '1 L',
+    capacidadValor: '',
+    capacidadUnidadTipo: 'L',
     tripleLavadoRealizado: true,
     perforadoInutilizado: true,
     zonaBodegaDestino: zona,
@@ -96,13 +102,15 @@ function formFromRegistro(r: RegistroEnvaseLimpio, activeUserName?: string): Env
   const zona = resolveZonaEnvase(r);
   const estado = resolveEstadoEnvase(r);
   const label = getDestinoDisplayLabel(r);
+  const parsedCap = parseCapacidadUnidad(r.capacidadUnidad);
   return {
     fecha: r.fecha || todayISO(),
     insumoId: r.insumoId || '',
     productoNombre: r.productoNombre || '',
     tipoEnvase: r.tipoEnvase || 'Bidón plástico',
     cantidadEnvases: Number(r.cantidadEnvases) || 1,
-    capacidadUnidad: r.capacidadUnidad || '1 L',
+    capacidadValor: parsedCap.valor,
+    capacidadUnidadTipo: parsedCap.unidad,
     tripleLavadoRealizado: Boolean(r.tripleLavadoRealizado),
     perforadoInutilizado: Boolean(r.perforadoInutilizado),
     zonaBodegaDestino: zona,
@@ -273,22 +281,22 @@ export const TripleLavadoView: React.FC<TripleLavadoViewProps> = ({
     }
     const found = productosBodega.find((p) => p.id === insumoId);
     if (!found) return;
-    const unidadSugerida =
-      found.unidad === 'Litros' || found.unidad === 'L'
-        ? '1 L'
-        : found.unidad === 'Kg' || found.unidad === 'kg'
-        ? '1 Kg'
-        : found.unidad === 'cc' || found.unidad === 'ml'
-        ? '500 cc'
+    const unidadTipoSugerida: UnidadCapacidadEnvase =
+      found.unidad === 'Kg' || found.unidad === 'kg'
+        ? 'Kg'
         : found.unidad === 'gramos'
-        ? '500 g'
-        : form.capacidadUnidad;
+        ? 'g'
+        : found.unidad === 'cc'
+        ? 'cc'
+        : found.unidad === 'ml'
+        ? 'ml'
+        : 'L';
     setForm((prev) => ({
       ...prev,
       insumoId: found.id,
       productoNombre: found.nombreComercial,
-      capacidadUnidad: unidadSugerida,
-      // Mantiene Bodega Fitosanitaria como destino general, pero respeta si el usuario eligió otro
+      // Solo sugiere la unidad; el usuario especifica libremente el número exacto de capacidad
+      capacidadUnidadTipo: prev.capacidadValor.trim() ? prev.capacidadUnidadTipo : unidadTipoSugerida,
       zonaBodegaDestino: prev.zonaBodegaDestino,
       destinoBodegaNombre: prev.destinoBodegaNombre,
     }));
@@ -331,6 +339,9 @@ export const TripleLavadoView: React.FC<TripleLavadoViewProps> = ({
     const estadoFinal: 'en_bodega' | 'entregado_acopio' =
       form.zonaBodegaDestino === 'campo_limpio' ? 'entregado_acopio' : form.estadoEnvase;
 
+    const capacidadFormateada = formatCapacidadUnidad(form.capacidadValor, form.capacidadUnidadTipo);
+    if (!capacidadFormateada) return;
+
     const payload: RegistroEnvaseLimpio = {
       id: editingId || `env-${Date.now()}`,
       fecha: form.fecha || todayISO(),
@@ -338,7 +349,7 @@ export const TripleLavadoView: React.FC<TripleLavadoViewProps> = ({
       productoNombre: form.productoNombre.trim(),
       tipoEnvase: form.tipoEnvase.trim() || undefined,
       cantidadEnvases: Math.max(1, Number(form.cantidadEnvases) || 1),
-      capacidadUnidad: form.capacidadUnidad.trim() || '1 L',
+      capacidadUnidad: capacidadFormateada,
       tripleLavadoRealizado: form.tripleLavadoRealizado,
       perforadoInutilizado: form.perforadoInutilizado,
       zonaBodegaDestino: form.zonaBodegaDestino,
@@ -1151,23 +1162,59 @@ export const TripleLavadoView: React.FC<TripleLavadoViewProps> = ({
                   </div>
                   <div>
                     <label className="block font-semibold text-stone-700 dark:text-stone-300 mb-1">
-                      Capacidad unitaria:
+                      Capacidad unitaria *:
                     </label>
-                    <input
-                      type="text"
-                      list="capacidades-envase-list"
-                      value={form.capacidadUnidad}
-                      onChange={(e) => setForm({ ...form, capacidadUnidad: e.target.value })}
-                      placeholder="1 L, 5 L, 20 Kg"
-                      className="w-full min-h-[38px] p-2 border border-stone-300 dark:border-stone-700 rounded-lg bg-white dark:bg-stone-900 dark:text-stone-100 font-mono"
-                    />
-                    <datalist id="capacidades-envase-list">
-                      {CAPACIDADES_SUGERIDAS.map((c) => (
-                        <option key={c} value={c} />
-                      ))}
-                    </datalist>
+                    <div className="flex items-stretch gap-1.5">
+                      <input
+                        type="number"
+                        step="any"
+                        min={0.01}
+                        value={form.capacidadValor}
+                        onChange={(e) => setForm({ ...form, capacidadValor: e.target.value })}
+                        placeholder="Ej. 2.5"
+                        className="flex-1 min-w-0 min-h-[38px] p-2 border border-stone-300 dark:border-stone-700 rounded-lg bg-white dark:bg-stone-900 dark:text-stone-100 font-mono font-bold"
+                        required
+                      />
+                      <select
+                        value={form.capacidadUnidadTipo}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            capacidadUnidadTipo: e.target.value as UnidadCapacidadEnvase,
+                          })
+                        }
+                        aria-label="Unidad de capacidad"
+                        className="w-20 shrink-0 min-h-[38px] px-2 py-2 border border-stone-300 dark:border-stone-700 rounded-lg bg-white dark:bg-stone-900 dark:text-stone-100 font-mono font-semibold cursor-pointer"
+                      >
+                        {UNIDADES_CAPACIDAD_ENVASE.map((u) => (
+                          <option key={u} value={u}>
+                            {u}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                 </div>
+
+                {(() => {
+                  const totalLabel = calcTotalCapacidadLabel(
+                    form.cantidadEnvases,
+                    form.capacidadValor,
+                    form.capacidadUnidadTipo
+                  );
+                  if (totalLabel) {
+                    return (
+                      <p className="text-[11px] font-mono text-emerald-800 dark:text-emerald-400">
+                        {totalLabel}
+                      </p>
+                    );
+                  }
+                  return (
+                    <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                      Ingresa la capacidad exacta de cada envase (ej: 0.5 L, 2.5 L, 4 L, 750 cc, 15 Kg, 25 Kg).
+                    </p>
+                  );
+                })()}
               </div>
 
               {/* Destino en Bodega Fitosanitaria */}

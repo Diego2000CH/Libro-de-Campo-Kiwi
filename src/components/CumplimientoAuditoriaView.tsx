@@ -44,9 +44,12 @@ import { ExportDocButtons } from './ExportDocButtons';
 import {
   DEFAULT_DESTINO_NOMBRE,
   DEFAULT_ZONA_DESTINO,
+  UNIDADES_CAPACIDAD_ENVASE,
+  UnidadCapacidadEnvase,
   ZONAS_BODEGA_FITOSANITARIA,
   ZONAS_EXTERNAS_ENVASES,
   buildCentroAcopioSyncText,
+  formatCapacidadUnidad,
   getDestinoDisplayLabel,
   getZonaConfig,
   resolveZonaEnvase,
@@ -146,7 +149,8 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
     fecha: string;
     productoNombre: string;
     cantidadEnvases: number;
-    capacidadUnidad: string;
+    capacidadValor: string;
+    capacidadUnidadTipo: UnidadCapacidadEnvase;
     tripleLavadoRealizado: boolean;
     perforadoInutilizado: boolean;
     zonaBodegaDestino: ZonaBodegaFitosanitaria;
@@ -158,7 +162,8 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
     fecha: todayISO(),
     productoNombre: '',
     cantidadEnvases: 1,
-    capacidadUnidad: '1 L',
+    capacidadValor: '',
+    capacidadUnidadTipo: 'L',
     tripleLavadoRealizado: true,
     perforadoInutilizado: true,
     zonaBodegaDestino: DEFAULT_ZONA_DESTINO,
@@ -670,6 +675,11 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
 
   const handleSaveEnvase = (e: React.FormEvent) => {
     e.preventDefault();
+    const capacidadFormateada = formatCapacidadUnidad(
+      envaseForm.capacidadValor,
+      envaseForm.capacidadUnidadTipo
+    );
+    if (!capacidadFormateada) return;
     const zonaCfg = getZonaConfig(envaseForm.zonaBodegaDestino);
     const destinoNombre = envaseForm.destinoBodegaNombre.trim() || zonaCfg.label;
     const estadoEnvase: 'en_bodega' | 'entregado_acopio' =
@@ -679,7 +689,7 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
       fecha: envaseForm.fecha,
       productoNombre: envaseForm.productoNombre.trim(),
       cantidadEnvases: Number(envaseForm.cantidadEnvases) || 1,
-      capacidadUnidad: envaseForm.capacidadUnidad,
+      capacidadUnidad: capacidadFormateada,
       tripleLavadoRealizado: envaseForm.tripleLavadoRealizado,
       perforadoInutilizado: envaseForm.perforadoInutilizado,
       zonaBodegaDestino: envaseForm.zonaBodegaDestino,
@@ -699,6 +709,7 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
     setEnvaseForm((prev) => ({
       ...prev,
       productoNombre: '',
+      capacidadValor: '',
       numeroComprobante: '',
       observaciones: '',
     }));
@@ -1900,14 +1911,36 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
                   />
                 </div>
                 <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Capacidad Unitaria:</label>
-                  <input
-                    type="text"
-                    value={envaseForm.capacidadUnidad}
-                    onChange={(e) => setEnvaseForm({ ...envaseForm, capacidadUnidad: e.target.value })}
-                    placeholder="1 L, 5 L, 20 Kg"
-                    className="w-full p-2 border border-stone-300 dark:border-stone-700 rounded-lg bg-white dark:bg-stone-800 dark:text-stone-100"
-                  />
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Capacidad Unitaria *:</label>
+                  <div className="flex items-stretch gap-1.5">
+                    <input
+                      type="number"
+                      step="any"
+                      min={0.01}
+                      value={envaseForm.capacidadValor}
+                      onChange={(e) => setEnvaseForm({ ...envaseForm, capacidadValor: e.target.value })}
+                      placeholder="Ej. 2.5"
+                      className="flex-1 min-w-0 p-2 border border-stone-300 dark:border-stone-700 rounded-lg bg-white dark:bg-stone-800 dark:text-stone-100 font-mono font-bold"
+                      required
+                    />
+                    <select
+                      value={envaseForm.capacidadUnidadTipo}
+                      onChange={(e) =>
+                        setEnvaseForm({
+                          ...envaseForm,
+                          capacidadUnidadTipo: e.target.value as UnidadCapacidadEnvase,
+                        })
+                      }
+                      aria-label="Unidad de capacidad"
+                      className="w-20 shrink-0 px-2 py-2 border border-stone-300 dark:border-stone-700 rounded-lg bg-white dark:bg-stone-800 dark:text-stone-100 font-mono font-semibold cursor-pointer"
+                    >
+                      {UNIDADES_CAPACIDAD_ENVASE.map((u) => (
+                        <option key={u} value={u}>
+                          {u}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </div>
               <div className="flex flex-wrap gap-4 p-2.5 bg-emerald-50 dark:bg-emerald-950/40 rounded-xl border border-emerald-200 dark:border-emerald-800/80">

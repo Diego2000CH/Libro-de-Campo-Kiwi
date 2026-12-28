@@ -127,6 +127,45 @@ export const TIPOS_ENVASE_OPCIONES = [
   'Otro',
 ] as const;
 
+export const UNIDADES_CAPACIDAD_ENVASE = ['L', 'cc', 'ml', 'Kg', 'g'] as const;
+export type UnidadCapacidadEnvase = (typeof UNIDADES_CAPACIDAD_ENVASE)[number];
+
+export function parseCapacidadUnidad(raw?: string): {
+  valor: string;
+  unidad: UnidadCapacidadEnvase;
+} {
+  const s = (raw || '').trim();
+  if (!s) return { valor: '', unidad: 'L' };
+  const match = s.match(/^([\d.,]+)\s*(l|lt|lts|litro|litros|cc|ml|kg|kilo|kilos|g|gr|gramo|gramos)?$/i);
+  if (!match) return { valor: '', unidad: 'L' };
+  const valor = match[1].replace(',', '.');
+  const uRaw = (match[2] || '').toLowerCase();
+  if (uRaw === 'cc') return { valor, unidad: 'cc' };
+  if (uRaw === 'ml') return { valor, unidad: 'ml' };
+  if (uRaw === 'kg' || uRaw === 'kilo' || uRaw === 'kilos') return { valor, unidad: 'Kg' };
+  if (uRaw === 'g' || uRaw === 'gr' || uRaw === 'gramo' || uRaw === 'gramos') return { valor, unidad: 'g' };
+  return { valor, unidad: 'L' };
+}
+
+export function formatCapacidadUnidad(valor: string, unidad: UnidadCapacidadEnvase): string {
+  const num = Number(String(valor).replace(',', '.'));
+  if (!Number.isFinite(num) || num <= 0) return '';
+  const clean = Number.isInteger(num) ? String(num) : String(num);
+  return `${clean} ${unidad}`;
+}
+
+export function calcTotalCapacidadLabel(
+  cantidad: number,
+  valor: string,
+  unidad: UnidadCapacidadEnvase
+): string | null {
+  const c = Number(cantidad);
+  const v = Number(String(valor).replace(',', '.'));
+  if (!Number.isFinite(c) || c <= 0 || !Number.isFinite(v) || v <= 0) return null;
+  const total = Math.round(c * v * 100) / 100;
+  return `${c} × ${v} ${unidad} = ${total} ${unidad} total`;
+}
+
 export const CAPACIDADES_SUGERIDAS = [
   '100 cc',
   '250 cc',
