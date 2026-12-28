@@ -20,6 +20,12 @@ export const MODULOS_EDITABLES_CATALOGO: ModuloEditableItem[] = [
     descripcion: 'Agregar, editar o quitar fitosanitarios, fertilizantes y enmiendas',
   },
   {
+    id: 'triple_lavado',
+    label: 'Triple Lavado',
+    categoria: 'Bodega & Sanidad',
+    descripcion: 'Registrar envases con triple lavado y su destino en bodega o acopio',
+  },
+  {
     id: 'ordenes',
     label: 'Órdenes & Recetas',
     categoria: 'Bodega & Sanidad',

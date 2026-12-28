@@ -2049,15 +2049,15 @@ function buildLaboratorioBpaSection(b: ReportBuilder, data: Partial<AppStateData
     colWidthsMm: [28, 28, 34, 28, 40, 30],
   });
 
-  b.addBanner('MANEJO DE ENVASES VACÍOS (TRIPLE LAVADO & CAMPO LIMPIO)', `${envases.length} entregas`, [79, 70, 229]);
+  b.addBanner('MANEJO DE ENVASES VACÍOS (TRIPLE LAVADO & CAMPO LIMPIO)', `${envases.length} registros`, [79, 70, 229]);
   b.addTable({
-    head: ['Fecha', 'Producto / Envase', 'Cant. & Cap.', 'Triple Lav. / Perf.', 'Centro Acopio / Comp.', 'Responsable & Obs.'],
+    head: ['Fecha', 'Producto / Envase', 'Cant. & Cap.', 'Triple Lav. / Perf.', 'Destino / Comprobante', 'Responsable & Obs.'],
     body: envases.map((e) => [
       e.fecha,
-      e.productoNombre,
+      `${e.productoNombre}${e.tipoEnvase ? `\n(${e.tipoEnvase})` : ''}`,
       `${e.cantidadEnvases} × ${e.capacidadUnidad}`,
       `Lavado: ${e.tripleLavadoRealizado ? 'Sí' : 'No'}\nPerforado: ${e.perforadoInutilizado ? 'Sí' : 'No'}`,
-      `${e.centroAcopioDestino}${e.numeroComprobante ? `\nComp: ${e.numeroComprobante}` : ''}`,
+      `${e.destinoBodegaNombre || e.centroAcopioDestino}${e.ubicacionDetalle ? `\n${e.ubicacionDetalle}` : ''}${e.numeroComprobante ? `\nComp: ${e.numeroComprobante}` : ''}`,
       `${str(e.responsable)}${e.observaciones ? `\n${e.observaciones}` : ''}`,
     ]),
     emptyText: 'Sin entregas de envases vacíos registradas.',

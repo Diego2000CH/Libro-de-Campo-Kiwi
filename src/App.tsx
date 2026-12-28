@@ -8,6 +8,7 @@ import { HorasFrioFenologiaView } from './components/HorasFrioFenologiaView';
 import { LaboresView } from './components/LaboresView';
 import { InventarioView } from './components/InventarioView';
 import { FitosanitariosView } from './components/FitosanitariosView';
+import { TripleLavadoView } from './components/TripleLavadoView';
 import { MaterialesRiegoView } from './components/MaterialesRiegoView';
 import { PozoView } from './components/PozoView';
 import { RiegoView } from './components/RiegoView';
@@ -3566,6 +3567,23 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'triple_lavado' && (
+          <TripleLavadoView
+            registrosEnvases={registrosEnvases}
+            inventario={inventario}
+            onAddEnvase={guardTabEdit('triple_lavado', (r) => setRegistrosEnvases((prev) => [r, ...prev]))}
+            onUpdateEnvase={guardTabEdit('triple_lavado', (r) =>
+              setRegistrosEnvases((prev) => prev.map((item) => (item.id === r.id ? r : item)))
+            )}
+            onDeleteEnvase={guardTabEdit('triple_lavado', (id) =>
+              setRegistrosEnvases((prev) => prev.filter((e) => e.id !== id))
+            )}
+            fundoNombre={explotacion.nombreFundo}
+            activeUserName={activeUser?.nombre}
+            canEdit={canEditTab(activeUser, 'triple_lavado')}
+          />
+        )}
+
         {activeTab === 'materiales' && (
           <MaterialesRiegoView
             inventario={inventario}
@@ -3911,7 +3929,11 @@ export default function App() {
             parcelas={parcelas}
             registrosEnvases={registrosEnvases}
             onAddEnvase={guardTabEdit('auditoria', (r) => setRegistrosEnvases((prev) => [r, ...prev]))}
+            onUpdateEnvase={guardTabEdit('auditoria', (r) =>
+              setRegistrosEnvases((prev) => prev.map((item) => (item.id === r.id ? r : item)))
+            )}
             onDeleteEnvase={guardTabEdit('auditoria', (id) => setRegistrosEnvases((prev) => prev.filter((e) => e.id !== id)))}
+            onNavigateTripleLavado={() => setActiveTab('triple_lavado')}
             calibracionesEquipo={calibracionesEquipo}
             onAddCalibracion={guardTabEdit('auditoria', (c) => setCalibracionesEquipo((prev) => [c, ...prev]))}
             onDeleteCalibracion={guardTabEdit('auditoria', (id) => setCalibracionesEquipo((prev) => prev.filter((c) => c.id !== id)))}

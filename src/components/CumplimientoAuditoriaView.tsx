@@ -41,6 +41,17 @@ import { createBlankPlanillaBpa, PREFORMED_BPA_TEMPLATE_ITEMS } from '../utils/s
 import { getLotesEfectivosInsumo, isLoteVencido } from '../utils/fefoInventario';
 import { exportAuditoriaBpaPDF } from '../utils/pdfExport';
 import { ExportDocButtons } from './ExportDocButtons';
+import {
+  DEFAULT_DESTINO_NOMBRE,
+  DEFAULT_ZONA_DESTINO,
+  ZONAS_BODEGA_FITOSANITARIA,
+  ZONAS_EXTERNAS_ENVASES,
+  buildCentroAcopioSyncText,
+  getDestinoDisplayLabel,
+  getZonaConfig,
+  resolveZonaEnvase,
+} from '../utils/tripleLavado';
+import type { ZonaBodegaFitosanitaria } from '../types/campo';
 
 interface CumplimientoAuditoriaViewProps {
   usuarios: UsuarioPredio[];
@@ -52,7 +63,9 @@ interface CumplimientoAuditoriaViewProps {
   parcelas: Parcela[];
   registrosEnvases: RegistroEnvaseLimpio[];
   onAddEnvase: (r: RegistroEnvaseLimpio) => void;
+  onUpdateEnvase?: (r: RegistroEnvaseLimpio) => void;
   onDeleteEnvase: (id: string) => void;
+  onNavigateTripleLavado?: () => void;
   calibracionesEquipo: CalibracionEquipo[];
   onAddCalibracion: (c: CalibracionEquipo) => void;
   onDeleteCalibracion: (id: string) => void;
@@ -81,7 +94,9 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
   muestreosMadurez,
   registrosEnvases,
   onAddEnvase,
+  onUpdateEnvase,
   onDeleteEnvase,
+  onNavigateTripleLavado,
   calibracionesEquipo,
   onAddCalibracion,
   onDeleteCalibracion,
@@ -127,14 +142,28 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
     criticidad: 'Mayor',
   });
 
-  const [envaseForm, setEnvaseForm] = useState({
+  const [envaseForm, setEnvaseForm] = useState<{
+    fecha: string;
+    productoNombre: string;
+    cantidadEnvases: number;
+    capacidadUnidad: string;
+    tripleLavadoRealizado: boolean;
+    perforadoInutilizado: boolean;
+    zonaBodegaDestino: ZonaBodegaFitosanitaria;
+    destinoBodegaNombre: string;
+    centroAcopioDestino: string;
+    numeroComprobante: string;
+    observaciones: string;
+  }>({
     fecha: todayISO(),
     productoNombre: '',
     cantidadEnvases: 1,
     capacidadUnidad: '1 L',
     tripleLavadoRealizado: true,
     perforadoInutilizado: true,
-    centroAcopioDestino: 'Campo Limpio - Centro de Acopio Comunal',
+    zonaBodegaDestino: DEFAULT_ZONA_DESTINO,
+    destinoBodegaNombre: DEFAULT_DESTINO_NOMBRE,
+    centroAcopioDestino: DEFAULT_DESTINO_NOMBRE,
     numeroComprobante: '',
     observaciones: '',
   });
@@ -641,6 +670,10 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
 
   const handleSaveEnvase = (e: React.FormEvent) => {
     e.preventDefault();
+    const zonaCfg = getZonaConfig(envaseForm.zonaBodegaDestino);
+    const destinoNombre = envaseForm.destinoBodegaNombre.trim() || zonaCfg.label;
+    const estadoEnvase: 'en_bodega' | 'entregado_acopio' =
+      envaseForm.zonaBodegaDestino === 'campo_limpio' ? 'entregado_acopio' : 'en_bodega';
     onAddEnvase({
       id: `env-${Date.now()}`,
       fecha: envaseForm.fecha,
@@ -649,7 +682,15 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
       capacidadUnidad: envaseForm.capacidadUnidad,
       tripleLavadoRealizado: envaseForm.tripleLavadoRealizado,
       perforadoInutilizado: envaseForm.perforadoInutilizado,
-      centroAcopioDestino: envaseForm.centroAcopioDestino.trim(),
+      zonaBodegaDestino: envaseForm.zonaBodegaDestino,
+      destinoBodegaNombre: destinoNombre,
+      estadoEnvase,
+      centroAcopioDestino: buildCentroAcopioSyncText({
+        zona: envaseForm.zonaBodegaDestino,
+        destinoNombre,
+        estadoEnvase,
+        centroAcopioExterno: envaseForm.centroAcopioDestino,
+      }),
       numeroComprobante: envaseForm.numeroComprobante.trim() || undefined,
       responsable: activeUserName || 'Responsable de Bodega',
       observaciones: envaseForm.observaciones.trim() || undefined,
@@ -1450,16 +1491,28 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
                 Trazabilidad exigida por SAG y Campo Limpio para disposición final de envases fitosanitarios.
               </p>
             </div>
-            {canEdit && (
-              <button
-                type="button"
-                onClick={() => setIsEnvaseModalOpen(true)}
-                className="px-3.5 py-2 bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Registrar Entrega</span>
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {onNavigateTripleLavado && (
+                <button
+                  type="button"
+                  onClick={onNavigateTripleLavado}
+                  className="px-3.5 py-2 bg-white dark:bg-stone-900 hover:bg-stone-50 dark:hover:bg-stone-800 text-stone-700 dark:text-stone-200 border border-stone-300 dark:border-stone-700 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Recycle className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                  <span>Abrir módulo Triple Lavado</span>
+                </button>
+              )}
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => setIsEnvaseModalOpen(true)}
+                  className="px-3.5 py-2 bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Registrar Envase</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {registrosEnvases.length === 0 ? (
@@ -1493,7 +1546,53 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
                         {r.perforadoInutilizado ? ' · Perforado' : ''}
                       </td>
                       <td className="px-4 py-3">
-                        <div className="font-medium text-stone-800 dark:text-stone-200">{r.centroAcopioDestino}</div>
+                        {canEdit && onUpdateEnvase ? (
+                          <select
+                            value={resolveZonaEnvase(r)}
+                            onChange={(e) => {
+                              const nextZona = e.target.value as ZonaBodegaFitosanitaria;
+                              const cfg = getZonaConfig(nextZona);
+                              const nextEstado: 'en_bodega' | 'entregado_acopio' =
+                                nextZona === 'campo_limpio' ? 'entregado_acopio' : 'en_bodega';
+                              const nextNombre =
+                                nextZona === 'campo_limpio'
+                                  ? 'Campo Limpio - Centro de Acopio Comunal'
+                                  : cfg.label;
+                              onUpdateEnvase({
+                                ...r,
+                                zonaBodegaDestino: nextZona,
+                                destinoBodegaNombre: nextNombre,
+                                estadoEnvase: nextEstado,
+                                centroAcopioDestino: buildCentroAcopioSyncText({
+                                  zona: nextZona,
+                                  destinoNombre: nextNombre,
+                                  ubicacionDetalle: nextZona === 'campo_limpio' ? '' : r.ubicacionDetalle,
+                                  estadoEnvase: nextEstado,
+                                }),
+                              });
+                            }}
+                            className="px-2 py-1 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-[11px] font-semibold text-stone-800 dark:text-stone-200 cursor-pointer"
+                          >
+                            <optgroup label="Bodega Fitosanitaria">
+                              {ZONAS_BODEGA_FITOSANITARIA.map((z) => (
+                                <option key={z.id} value={z.id}>
+                                  {z.orden}. {z.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                            <optgroup label="Externo">
+                              {ZONAS_EXTERNAS_ENVASES.map((z) => (
+                                <option key={z.id} value={z.id}>
+                                  {z.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                          </select>
+                        ) : (
+                          <div className="font-medium text-stone-800 dark:text-stone-200">
+                            {getDestinoDisplayLabel(r)}
+                          </div>
+                        )}
                         {r.numeroComprobante && (
                           <div className="font-mono text-[10px] text-stone-500 dark:text-stone-400">Comp: {r.numeroComprobante}</div>
                         )}
@@ -1833,19 +1932,59 @@ export const CumplimientoAuditoriaView: React.FC<CumplimientoAuditoriaViewProps>
                   Envase perforado e inutilizado
                 </label>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Centro de Acopio:</label>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Sector de Destino:</label>
+                  <select
+                    value={envaseForm.zonaBodegaDestino}
+                    onChange={(e) => {
+                      const z = e.target.value as ZonaBodegaFitosanitaria;
+                      const cfg = getZonaConfig(z);
+                      setEnvaseForm({
+                        ...envaseForm,
+                        zonaBodegaDestino: z,
+                        destinoBodegaNombre:
+                          z === 'campo_limpio' ? 'Campo Limpio - Centro de Acopio Comunal' : cfg.label,
+                        centroAcopioDestino:
+                          z === 'campo_limpio' ? 'Campo Limpio - Centro de Acopio Comunal' : cfg.label,
+                      });
+                    }}
+                    className="w-full p-2 border border-stone-300 dark:border-stone-700 rounded-lg bg-white dark:bg-stone-800 dark:text-stone-100 cursor-pointer"
+                  >
+                    <optgroup label="Bodega Fitosanitaria">
+                      {ZONAS_BODEGA_FITOSANITARIA.map((z) => (
+                        <option key={z.id} value={z.id}>
+                          {z.orden}. {z.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Externo / Personalizado">
+                      {ZONAS_EXTERNAS_ENVASES.map((z) => (
+                        <option key={z.id} value={z.id}>
+                          {z.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">Nombre del Destino (editable):</label>
                   <input
                     type="text"
-                    value={envaseForm.centroAcopioDestino}
+                    value={envaseForm.destinoBodegaNombre}
                     onChange={(e) =>
-                      setEnvaseForm({ ...envaseForm, centroAcopioDestino: e.target.value })
+                      setEnvaseForm({
+                        ...envaseForm,
+                        destinoBodegaNombre: e.target.value,
+                        centroAcopioDestino: e.target.value,
+                      })
                     }
                     className="w-full p-2 border border-stone-300 dark:border-stone-700 rounded-lg bg-white dark:bg-stone-800 dark:text-stone-100"
                     required
                   />
                 </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3">
                 <div>
                   <label className="block font-bold text-stone-700 dark:text-stone-300 mb-1">N° Comprobante / Guía:</label>
                   <input

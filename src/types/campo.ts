@@ -15,6 +15,7 @@ export type ModuloPestanaId =
   | 'cosecha'
   | 'ordenes'
   | 'fitosanitarios'
+  | 'triple_lavado'
   | 'materiales'
   | 'inventario'
   | 'pozo'
@@ -989,15 +990,31 @@ export interface AnalisisLaboratorio {
   observaciones?: string;
 }
 
+export type ZonaBodegaFitosanitaria =
+  | 'bodega_fertilizantes'
+  | 'bodega_fitosanitaria'
+  | 'vestidor'
+  | 'bombas_espalda'
+  | 'espacio_triple_lavado'
+  | 'campo_limpio'
+  | 'otro';
+
 export interface RegistroEnvaseLimpio {
   id: string;
   fecha: string;
+  insumoId?: string;
   productoNombre: string;
+  tipoEnvase?: string; // ej. 'Bidón plástico', 'Botella', 'Saco', 'Bolsa', 'Tambor'
   cantidadEnvases: number;
   capacidadUnidad: string; // ej. '1 L', '5 L', '20 Kg'
   tripleLavadoRealizado: boolean;
   perforadoInutilizado: boolean;
-  centroAcopioDestino: string; // ej. 'Campo Limpio / Punto Acopio Comunal'
+  zonaBodegaDestino?: ZonaBodegaFitosanitaria;
+  destinoBodegaNombre?: string; // Nombre editable del destino (default: 'Bodega Fitosanitaria')
+  ubicacionDetalle?: string; // Detalle interno (ej. 'Estante 2, jaula norte')
+  estadoEnvase?: 'en_bodega' | 'entregado_acopio';
+  fechaEntregaAcopio?: string;
+  centroAcopioDestino: string; // ej. 'Bodega Fitosanitaria' o 'Campo Limpio - Acopio Comunal'
   numeroComprobante?: string;
   responsable: string;
   observaciones?: string;

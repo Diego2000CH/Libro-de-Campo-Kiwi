@@ -40,6 +40,7 @@ import {
   Search,
   Check,
   ChevronRight,
+  Recycle,
 } from 'lucide-react';
 import { ModuloPestanaId, UsuarioPredio } from '../types/campo';
 import { SyncStatusBadge } from './SyncStatusBadge';
@@ -199,6 +200,13 @@ export const Navbar: React.FC<NavbarProps> = ({
         group: 'bodegas',
         icon: FlaskConical,
         badgeCount: lowStockFitoCount,
+      },
+      {
+        id: 'triple_lavado',
+        label: 'Triple Lavado',
+        description: 'Envases y destino en bodega',
+        group: 'bodegas',
+        icon: Recycle,
       },
       {
         id: 'materiales',
